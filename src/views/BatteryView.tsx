@@ -9,6 +9,7 @@ import {
   Cpu,
   Flame,
   Moon,
+  ShieldCheck,
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatMinutesShort, formatPercent } from '../lib/format'
@@ -84,10 +85,14 @@ export function BatteryView({
     return match ? match.isProtected : false
   }
 
-  const handleKeepAwake = async (enabled: boolean, mins: number | null) => {
+  const handleKeepAwake = async (
+    enabled: boolean,
+    mins: number | null,
+    modeOverride?: 'display' | 'system'
+  ) => {
     setBusyAwake(true)
     try {
-      await onSetKeepAwake(enabled, mins, awakeMode)
+      await onSetKeepAwake(enabled, mins, modeOverride ?? awakeMode)
     } finally {
       setBusyAwake(false)
     }
@@ -138,13 +143,13 @@ export function BatteryView({
         <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-xs font-medium text-ink-secondary">当前电量</span>
-              <div className="flex items-center gap-1.5">
-                {snapshot?.lowPowerMode && <Badge tone="warn">低电量模式</Badge>}
-                <span className="mg-icon-chip inline-flex h-6 w-6 items-center justify-center rounded-sm text-emerald">
-                  <BatteryIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-emerald">
+                  <BatteryIcon className="h-3 w-3" strokeWidth={1.75} />
                 </span>
-              </div>
+                当前电量
+              </span>
+              {snapshot?.lowPowerMode && <Badge tone="warn">低电量模式</Badge>}
             </div>
             <div className="flex items-baseline gap-2">
               <span className="font-display text-xl font-semibold text-ink-primary">
@@ -173,9 +178,14 @@ export function BatteryView({
           </div>
 
           <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-ink-secondary">电池健康度</span>
-              <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-sky">
+                  <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+                电池健康度
+              </span>
+              <div className="flex items-center gap-1">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -217,29 +227,44 @@ export function BatteryView({
           </div>
 
           <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-ink-secondary">实时功耗</span>
-              <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-accent">
+                  <Zap className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+                实时功耗
+              </span>
+              <Badge tone={(snapshot?.powerWatts ?? 0) > 0.5 ? 'safe' : 'neutral'}>
+                {powerDirection}
+              </Badge>
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-xl font-semibold text-ink-primary">
                 {snapshot?.present ? `${powerAbs.toFixed(1)}` : '—'}
               </span>
               <span className="text-xs font-medium text-ink-tertiary">W</span>
-              <Badge tone={(snapshot?.powerWatts ?? 0) > 0.5 ? 'safe' : 'neutral'}>
-                {powerDirection}
-              </Badge>
             </div>
-            <div className="pt-1.5 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
+            <MicroBar
+              percent={Math.min(100, (powerAbs / 65) * 100)}
+              tone={powerAbs >= 35 ? 'danger' : 'accent'}
+            />
+            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
               <span>电压 {((snapshot?.voltageMv ?? 0) / 1000).toFixed(2)} V</span>
               <span>电流 {snapshot?.amperageMa ?? 0} mA</span>
             </div>
           </div>
 
           <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-ink-secondary">循环与温控</span>
-              <Flame className="h-3.5 w-3.5 text-warn" strokeWidth={1.75} />
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-warn">
+                  <Flame className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+                循环与温控
+              </span>
+              <span className="text-2xs font-medium text-ink-tertiary font-num">
+                {snapshot?.thermalStatus ?? '正常'}
+              </span>
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-xl font-semibold text-ink-primary">
@@ -344,7 +369,32 @@ export function BatteryView({
             )}
 
             <div className="space-y-1.5">
-              <div className="text-2xs font-medium text-ink-tertiary">选择时长</div>
+              <div className="text-2xs font-medium text-ink-tertiary">常用场景</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAwake}
+                  onClick={() => {
+                    setAwakeMode('display')
+                    void handleKeepAwake(true, 120, 'display')
+                  }}
+                >
+                  会议演示 · 亮屏 2h
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAwake}
+                  onClick={() => {
+                    setAwakeMode('system')
+                    void handleKeepAwake(true, 240, 'system')
+                  }}
+                >
+                  编译下载 · 后台 4h
+                </Button>
+              </div>
+              <div className="text-2xs font-medium text-ink-tertiary pt-1">选择时长</div>
               <div className="grid grid-cols-5 gap-1.5">
                 <Button
                   size="sm"
@@ -431,7 +481,7 @@ export function BatteryView({
 
           {/* Right: Real-time Power Consumption Curve / Battery Health History */}
           <div className="mg-card overflow-hidden lg:col-span-6 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2 border-b border-line bg-chrome/60 px-3 py-2">
+            <div className="flex items-center justify-between gap-2 border-b border-line bg-chrome px-3 py-2">
               <div className="flex items-center gap-2">
                 <Zap className="h-4 w-4 text-accent" strokeWidth={1.75} />
                 <h2 className="text-sm font-semibold text-ink-primary">
@@ -560,7 +610,7 @@ export function BatteryView({
         {/* Row 3: Balanced 6:6 Top Energy Consumers + Sleep Assertions */}
         <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
           <div className="mg-card flex flex-col overflow-hidden lg:col-span-6">
-            <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+            <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
                 <h2 className="text-sm font-semibold text-ink-primary">高耗电应用</h2>
@@ -626,7 +676,7 @@ export function BatteryView({
 
         {/* Right: Live Sleep Assertions List */}
         <div className="mg-card flex flex-col overflow-hidden lg:col-span-6">
-          <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+          <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
             <div className="flex items-center gap-2">
               <Moon className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
               <h2 className="text-sm font-semibold text-ink-primary">阻止休眠的进程</h2>
@@ -644,7 +694,7 @@ export function BatteryView({
                   description="电脑可正常息屏与休眠"
                 />
                 {snapshot?.present && (
-                  <div className="grid grid-cols-2 gap-2 border-t border-line-hairline bg-chrome/40 p-2.5 font-num text-2xs">
+                  <div className="grid grid-cols-2 gap-2 border-t border-line-hairline bg-chrome p-2.5 font-num text-2xs">
                     <div className="mg-subtile px-2.5 py-1.5">
                       <div className="text-ink-tertiary">实际 / 设计容量</div>
                       <div className="font-semibold text-ink-primary">

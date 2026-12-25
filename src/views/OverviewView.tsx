@@ -7,13 +7,17 @@ import {
   Cpu,
   Globe,
   HardDrive,
-  Monitor,
+  Lock,
   MonitorOff,
+  Moon,
   ShieldCheck,
   Sparkles,
+  Sun,
+  Volume2,
+  VolumeX,
   Zap
 } from 'lucide-react'
-import { formatBytes, formatPercent, formatRate, formatTimeShort } from '../lib/format'
+import { formatBytes, formatDurationSecs, formatPercent, formatRate, formatTimeShort } from '../lib/format'
 import type {
   AppProcessGroup,
   CheckupReport,
@@ -38,6 +42,9 @@ interface OverviewViewProps {
   caffeinateActive: boolean
   pureDesktopActive: boolean
   systemDarkMode: boolean
+  proxySummary?: string | null
+  systemMuted?: boolean
+  uptimeSecs?: number | null
   onRunCheckup: () => void
   onNavigate: (view: NavView) => void
   onOpenApp: (groupId: string) => void
@@ -70,6 +77,9 @@ export function OverviewView({
   caffeinateActive,
   pureDesktopActive,
   systemDarkMode,
+  proxySummary = null,
+  systemMuted = false,
+  uptimeSecs = null,
   onRunCheckup,
   onNavigate,
   onOpenApp,
@@ -368,15 +378,31 @@ export function OverviewView({
               variant={systemDarkMode ? 'accent' : 'secondary'}
               onClick={() => onExecuteQuickAction('toggle_system_dark_mode')}
             >
-              <Monitor className="h-3 w-3" strokeWidth={1.75} />
+              {systemDarkMode ? (
+                <Moon className="h-3 w-3" strokeWidth={1.75} />
+              ) : (
+                <Sun className="h-3 w-3" strokeWidth={1.75} />
+              )}
               {systemDarkMode ? '系统深色' : '系统浅色'}
+            </Button>
+            <Button
+              size="sm"
+              variant={systemMuted ? 'accent' : 'secondary'}
+              onClick={() => onExecuteQuickAction('toggle_mute')}
+            >
+              {systemMuted ? (
+                <VolumeX className="h-3 w-3" strokeWidth={1.75} />
+              ) : (
+                <Volume2 className="h-3 w-3" strokeWidth={1.75} />
+              )}
+              {systemMuted ? '已静音' : '系统静音'}
             </Button>
             <Button
               size="sm"
               variant="secondary"
               onClick={() => onExecuteQuickAction('sleep_display')}
             >
-              <Monitor className="h-3 w-3" strokeWidth={1.75} />
+              <Lock className="h-3 w-3" strokeWidth={1.75} />
               立即息屏
             </Button>
             <Button size="sm" variant="ghost" onClick={() => onNavigate('storage')}>
@@ -656,7 +682,7 @@ export function OverviewView({
         {/* Row 3: Equal-Height 7:5 Structured Bottom Ledger (Findings + System State) */}
         <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
           <div className="mg-card overflow-hidden lg:col-span-7 flex flex-col">
-            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome/60 px-3 py-2">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">安全检查</h2>
               <div className="flex items-center gap-2">
                 <Badge tone={actionableCount > 0 ? 'warn' : 'safe'}>
@@ -744,10 +770,14 @@ export function OverviewView({
                 ))
               )}
             </div>
+            <div className="flex items-center justify-between border-t border-line-hairline bg-chrome px-3 py-1.5 text-2xs text-ink-tertiary font-num">
+              <span>共 {findings.length} 项检测</span>
+              <span>纯本地离线扫描</span>
+            </div>
           </div>
 
           <div className="mg-card overflow-hidden lg:col-span-5 flex flex-col">
-            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome/60 px-3 py-2">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">本机状态</h2>
               <span className="text-2xs text-ink-tertiary">{livePaused ? '已暂停' : '实时'}</span>
             </div>
@@ -889,6 +919,48 @@ export function OverviewView({
                   <ChevronRight className="h-3 w-3 text-ink-tertiary" strokeWidth={1.75} />
                 </span>
               </div>
+
+              <div
+                data-composite-row="true"
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  if (proxySummary) {
+                    void navigator.clipboard.writeText(proxySummary)
+                    onNotify('ok', `已复制代理：${proxySummary}`)
+                  } else {
+                    onNavigate('network')
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    if (proxySummary) {
+                      void navigator.clipboard.writeText(proxySummary)
+                      onNotify('ok', `已复制代理：${proxySummary}`)
+                    } else {
+                      onNavigate('network')
+                    }
+                  }
+                }}
+                className="flex cursor-pointer items-center justify-between gap-2 py-2 hover:text-accent-ink transition-colors mg-focus"
+              >
+                <span className="text-ink-secondary shrink-0">网络代理</span>
+                <span className="inline-flex items-center gap-1 min-w-0 font-medium text-ink-primary">
+                  <span className="truncate font-mono-code text-2xs">
+                    {proxySummary ?? '直连'}
+                  </span>
+                  <ChevronRight className="h-3 w-3 shrink-0 text-ink-tertiary" strokeWidth={1.75} />
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-line-hairline bg-chrome px-3 py-1.5 text-2xs text-ink-tertiary font-num">
+              <span className="truncate">
+                {overview ? `${overview.hostName} · ${overview.osName} ${overview.osVersion}` : '本机'}
+              </span>
+              <span className="shrink-0">
+                {uptimeSecs ? `运行 ${formatDurationSecs(uptimeSecs)}` : '实时采集'}
+              </span>
             </div>
           </div>
         </section>

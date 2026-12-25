@@ -584,7 +584,7 @@ export function StorageView({
                     const hasDetails = cat.entries.length > 1
                     return (
                       <div key={cat.id}>
-                        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors">
+                        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-hover transition-colors">
                           <div className="flex items-start gap-3 min-w-0 flex-1">
                             <input
                               type="checkbox"
@@ -693,7 +693,7 @@ export function StorageView({
           {/* Tab 2: Visual Disk Space Lens (MarkVault Donut Ring + Interactive Drill-Down) */}
           {tab === 'lens' && (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-3.5 py-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {dirSnapshot?.parentPath && (
                     <Button
@@ -787,7 +787,7 @@ export function StorageView({
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12">
                   {/* Left: Interactive Donut Ring Visualization */}
-                  <div className="border-b lg:border-b-0 lg:border-r border-line-hairline p-4 lg:col-span-5 flex items-center justify-center bg-chrome/40">
+                  <div className="border-b lg:border-b-0 lg:border-r border-line-hairline p-4 lg:col-span-5 flex items-center justify-center bg-chrome">
                     <DonutRingChart
                       slices={donutSlices}
                       centerTitle={dirSnapshot.displayName}
@@ -1043,7 +1043,7 @@ export function StorageView({
           {/* Tab 4: Large Files & Exact Duplicate Finder */}
           {tab === 'large' && (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-3.5 py-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <div
                     role="tablist"

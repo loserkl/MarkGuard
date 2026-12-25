@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Radio, Search, Settings, ShieldCheck, Zap } from 'lucide-react'
 import { formatBytes } from '../lib/format'
@@ -26,7 +26,9 @@ const QUICK_ACTIONS: QuickActionDef[] = [
   { id: 'toggle_system_dark_mode', label: '切换系统深色外观', hint: '系统浅色 / 深色', keywords: 'dark light 深色 浅色 外观' },
   { id: 'flush_dns', label: '刷新 DNS 缓存', hint: '重置解析缓存', keywords: 'dns 缓存 刷新 网络' },
   { id: 'restart_finder', label: '重启访达', hint: '恢复卡顿的 Finder', keywords: 'finder 访达 重启' },
-  { id: 'restart_dock', label: '重启程序坞', hint: '恢复卡顿的 Dock', keywords: 'dock 程序坞 重启' }
+  { id: 'restart_dock', label: '重启程序坞', hint: '恢复卡顿的 Dock', keywords: 'dock 程序坞 重启' },
+  { id: 'toggle_dock_autohide', label: '切换程序坞自动隐藏', hint: '腾出更多屏幕工作空间', keywords: 'dock hide 程序坞 隐藏' },
+  { id: 'restart_menubar', label: '重启系统菜单栏', hint: '恢复卡顿的顶部菜单栏', keywords: 'menubar controlcenter 菜单栏 重启' }
 ]
 
 interface CommandPaletteProps {
@@ -64,6 +66,9 @@ export function CommandPalette({
   onOpenSettings,
   onExecuteQuickAction
 }: CommandPaletteProps) {
+  const [activeIndex, setActiveIndex] = useState(0)
+  const listRef = useRef<HTMLDivElement | null>(null)
+
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase()
     const matchedNav = q
@@ -106,6 +111,91 @@ export function CommandPalette({
     return { nav: matchedNav, actions, apps, ports: matchedPorts, startups }
   }, [query, appGroups, ports, startupItems])
 
+  const flatItems = useMemo(() => {
+    const items: { key: string; run: () => void }[] = []
+    for (const app of searchResults.apps) {
+      items.push({ key: `app:${app.groupId}`, run: () => onOpenApp(app.groupId) })
+    }
+    for (const p of searchResults.ports) {
+      items.push({
+        key: `port:${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`,
+        run: () => onOpenPorts()
+      })
+    }
+    for (const s of searchResults.startups) {
+      items.push({ key: `startup:${s.id}`, run: () => onOpenStartup(s.id) })
+    }
+    for (const action of searchResults.actions) {
+      items.push({
+        key: `action:${action.id}`,
+        run: () => {
+          onOpenChange(false)
+          onExecuteQuickAction(action.id)
+        }
+      })
+    }
+    for (const item of searchResults.nav) {
+      items.push({
+        key: `nav:${item.id}`,
+        run: () => {
+          onSelectView(item.id)
+          onOpenChange(false)
+        }
+      })
+    }
+    if (searchResults.nav.length > 0) {
+      items.push({
+        key: 'settings',
+        run: () => {
+          onOpenChange(false)
+          onOpenSettings()
+        }
+      })
+    }
+    return items
+  }, [
+    searchResults,
+    onOpenApp,
+    onOpenPorts,
+    onOpenStartup,
+    onOpenChange,
+    onExecuteQuickAction,
+    onSelectView,
+    onOpenSettings
+  ])
+
+  const keyToIndex = useMemo(() => {
+    const map = new Map<string, number>()
+    flatItems.forEach((item, idx) => map.set(item.key, idx))
+    return map
+  }, [flatItems])
+
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [query, open])
+
+  useEffect(() => {
+    if (!open || !listRef.current) return
+    const target = listRef.current.querySelector(`[data-palette-idx="${activeIndex}"]`)
+    if (target instanceof HTMLElement) {
+      target.scrollIntoView({ block: 'nearest' })
+    }
+  }, [activeIndex, open])
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (flatItems.length === 0) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActiveIndex((prev) => (prev + 1) % flatItems.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActiveIndex((prev) => (prev - 1 + flatItems.length) % flatItems.length)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      flatItems[activeIndex]?.run()
+    }
+  }
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -119,6 +209,7 @@ export function CommandPalette({
               type="text"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
+              onKeyDown={handleInputKeyDown}
               placeholder="搜索应用、端口、启动项或快捷操作…"
               className="w-full bg-transparent text-xs text-ink-primary placeholder:text-ink-tertiary outline-none"
             />
@@ -127,18 +218,25 @@ export function CommandPalette({
             </span>
           </div>
 
-          <div className="max-h-96 overflow-y-auto p-1.5 space-y-1.5">
+          <div ref={listRef} className="max-h-96 overflow-y-auto p-1.5 space-y-1.5">
             {searchResults.apps.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">运行中应用</div>
-                {searchResults.apps.map((app) => (
+                {searchResults.apps.map((app) => {
+                  const idx = keyToIndex.get(`app:${app.groupId}`) ?? -1
+                  const active = idx === activeIndex
+                  return (
                   <button
                     key={app.groupId}
                     type="button"
                     role="option"
-                    aria-selected={false}
+                    aria-selected={active}
+                    data-palette-idx={idx}
+                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => onOpenApp(app.groupId)}
-                    className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                      active ? 'mg-row-selected' : 'hover:bg-hover'
+                    }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <AppGlyph
@@ -155,21 +253,30 @@ export function CommandPalette({
                       {formatBytes(app.totalMemoryBytes)}
                     </span>
                   </button>
-                ))}
+                  )
+                })}
               </div>
             )}
 
             {searchResults.ports.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">监听端口</div>
-                {searchResults.ports.map((p) => (
+                {searchResults.ports.map((p) => {
+                  const rowKey = `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`
+                  const idx = keyToIndex.get(`port:${rowKey}`) ?? -1
+                  const active = idx === activeIndex
+                  return (
                   <button
-                    key={`${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`}
+                    key={rowKey}
                     type="button"
                     role="option"
-                    aria-selected={false}
+                    aria-selected={active}
+                    data-palette-idx={idx}
+                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={onOpenPorts}
-                    className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                      active ? 'mg-row-selected' : 'hover:bg-hover'
+                    }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <Radio className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
@@ -180,21 +287,29 @@ export function CommandPalette({
                     </span>
                     <Badge tone={p.risk}>{p.exposure}</Badge>
                   </button>
-                ))}
+                  )
+                })}
               </div>
             )}
 
             {searchResults.startups.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">开机启动项</div>
-                {searchResults.startups.map((s) => (
+                {searchResults.startups.map((s) => {
+                  const idx = keyToIndex.get(`startup:${s.id}`) ?? -1
+                  const active = idx === activeIndex
+                  return (
                   <button
                     key={s.id}
                     type="button"
                     role="option"
-                    aria-selected={false}
+                    aria-selected={active}
+                    data-palette-idx={idx}
+                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => onOpenStartup(s.id)}
-                    className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                      active ? 'mg-row-selected' : 'hover:bg-hover'
+                    }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <ShieldCheck className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
@@ -206,24 +321,32 @@ export function CommandPalette({
                       {s.isOrphan ? '文件缺失' : s.running ? '运行中' : '未运行'}
                     </Badge>
                   </button>
-                ))}
+                  )
+                })}
               </div>
             )}
 
             {searchResults.actions.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">快捷操作</div>
-                {searchResults.actions.map((action) => (
+                {searchResults.actions.map((action) => {
+                  const idx = keyToIndex.get(`action:${action.id}`) ?? -1
+                  const active = idx === activeIndex
+                  return (
                   <button
                     key={action.id}
                     type="button"
                     role="option"
-                    aria-selected={false}
+                    aria-selected={active}
+                    data-palette-idx={idx}
+                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => {
                       onOpenChange(false)
                       onExecuteQuickAction(action.id)
                     }}
-                    className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                      active ? 'mg-row-selected' : 'hover:bg-hover'
+                    }`}
                   >
                     <span className="flex items-center gap-2 font-medium text-ink-primary">
                       <Zap className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
@@ -231,43 +354,60 @@ export function CommandPalette({
                     </span>
                     <span className="text-2xs text-ink-tertiary">{action.hint}</span>
                   </button>
-                ))}
+                  )
+                })}
               </div>
             )}
 
             {searchResults.nav.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">页面</div>
-                {searchResults.nav.map((item, idx) => (
+                {searchResults.nav.map((item, navIdx) => {
+                  const idx = keyToIndex.get(`nav:${item.id}`) ?? -1
+                  const active = idx === activeIndex
+                  return (
                   <button
                     key={item.id}
                     type="button"
                     role="option"
-                    aria-selected={view === item.id}
+                    aria-selected={active || view === item.id}
+                    data-palette-idx={idx}
+                    onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => {
                       onSelectView(item.id)
                       onOpenChange(false)
                     }}
-                    className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                      active ? 'mg-row-selected' : 'hover:bg-hover'
+                    }`}
                   >
                     <span className="flex items-center gap-2 font-medium text-ink-primary">
                       <NavIcon id={item.id} active={view === item.id} />
                       {item.label}
                     </span>
                     <span className="text-2xs text-ink-tertiary font-num">
-                      {item.subtitle} · ⌘{idx + 1}
+                      {item.subtitle} · ⌘{navIdx + 1}
                     </span>
                   </button>
-                ))}
+                  )
+                })}
+                {(() => {
+                  const idx = keyToIndex.get('settings') ?? -1
+                  const active = idx === activeIndex
+                  return (
                 <button
                   type="button"
                   role="option"
-                  aria-selected={settingsOpen}
+                  aria-selected={active || settingsOpen}
+                  data-palette-idx={idx}
+                  onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => {
                     onOpenChange(false)
                     onOpenSettings()
                   }}
-                  className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                  className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                    active ? 'mg-row-selected' : 'hover:bg-hover'
+                  }`}
                 >
                   <span className="flex items-center gap-2 font-medium text-ink-primary">
                     <Settings className="h-4 w-4 shrink-0 text-ink-tertiary" strokeWidth={1.75} />
@@ -275,6 +415,8 @@ export function CommandPalette({
                   </span>
                   <span className="text-2xs text-ink-tertiary">⌘ ,</span>
                 </button>
+                  )
+                })()}
               </div>
             )}
 
@@ -289,9 +431,9 @@ export function CommandPalette({
                 </div>
               )}
           </div>
-          <div className="flex items-center justify-between border-t border-line-hairline bg-chrome/60 px-3.5 py-1.5 text-2xs text-ink-tertiary">
+          <div className="flex items-center justify-between border-t border-line-hairline bg-chrome px-3.5 py-1.5 text-2xs text-ink-tertiary">
             <span>全局快速跳转与指令</span>
-            <span className="font-num">⌘1-8 切页 · ESC 关闭</span>
+            <span className="font-num">↑↓ 选择 · ↵ 执行 · ⌘1-8 切页 · ESC 关闭</span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -798,6 +798,7 @@ export function App() {
       actionId === 'toggle_hidden_files' ||
       actionId === 'toggle_system_dark_mode' ||
       actionId === 'toggle_finder_pathbar' ||
+      actionId === 'toggle_dock_autohide' ||
       actionId === 'toggle_mute'
     ) {
       let current = hardwareProfile
@@ -817,6 +818,8 @@ export function App() {
         await handleRunLaptopTool('toggle_system_dark_mode', !current.systemDarkMode)
       } else if (actionId === 'toggle_finder_pathbar') {
         await handleRunLaptopTool('toggle_finder_pathbar', !current.showFinderPathbar)
+      } else if (actionId === 'toggle_dock_autohide') {
+        await handleRunLaptopTool('toggle_dock_autohide', !current.dockAutohide)
       } else {
         await handleRunLaptopTool('toggle_mute', !(current.systemMuted ?? false))
       }
@@ -1116,6 +1119,15 @@ export function App() {
 
   const unreadAlerts = overview?.unreadAlertCount ?? 0
 
+  const currentViewBusy =
+    (view === 'overview' && runningCheckup) ||
+    (view === 'processes' && loadingProcesses) ||
+    (view === 'battery' && loadingBattery) ||
+    (view === 'storage' && (loadingStorage || loadingDir || loadingDev || loadingDup)) ||
+    (view === 'toolbox' && loadingHardware) ||
+    (view === 'startup' && (loadingApps || loadingStartup || loadingResidue)) ||
+    (view === 'network' && (loadingNetwork || loadingNetworkEnv))
+
   const statusText = livePaused
     ? '已暂停'
     : prefs.powerMode === 'eco' && !windowFocused
@@ -1180,8 +1192,16 @@ export function App() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button size="md" variant="secondary" onClick={handleManualRefreshCurrent}>
-                <RefreshCw className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={1.75} />
+              <Button
+                size="md"
+                variant="secondary"
+                title="刷新当前页 (⌘R)"
+                onClick={handleManualRefreshCurrent}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-ink-secondary ${currentViewBusy ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
                 刷新
               </Button>
 
@@ -1244,6 +1264,9 @@ export function App() {
                 }
                 pureDesktopActive={hardwareProfile?.showDesktopIcons === false}
                 systemDarkMode={hardwareProfile?.systemDarkMode ?? false}
+                proxySummary={hardwareProfile?.proxySummary ?? networkEnv?.proxySummary ?? null}
+                systemMuted={hardwareProfile?.systemMuted ?? false}
+                uptimeSecs={hardwareProfile?.uptimeSecs ?? null}
                 onRunCheckup={handleRunCheckup}
                 onNavigate={navigateTo}
                 onOpenApp={jumpToApp}
@@ -1318,6 +1341,7 @@ export function App() {
                 loading={loadingHardware}
                 onRefresh={() => void loadHardware()}
                 onRunTool={handleRunLaptopTool}
+                onSetKeepAwake={handleSetKeepAwake}
                 onNotify={notify}
               />
             )}

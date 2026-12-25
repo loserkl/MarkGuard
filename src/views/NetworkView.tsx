@@ -393,7 +393,7 @@ export function NetworkView({
             </div>
 
             <section className="mg-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line bg-card-foot px-3 py-2">
+              <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
                 <h2 className="text-sm font-semibold text-ink-primary">每日流量走势</h2>
                 <span className="text-2xs text-ink-tertiary font-num">
                   近 7 天本地持久化统计
@@ -431,7 +431,7 @@ export function NetworkView({
             </section>
 
             <section className="mg-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line bg-card-foot px-3 py-2">
+              <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
                 <h2 className="text-sm font-semibold text-ink-primary">7日应用流量排行</h2>
                 <span className="text-2xs text-ink-tertiary">Top 15</span>
               </div>
@@ -505,7 +505,7 @@ export function NetworkView({
             </section>
 
             <section className="mg-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+              <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
                 <h2 className="text-sm font-semibold text-ink-primary">网络接口</h2>
                 <span className="text-2xs text-ink-tertiary font-num">
                   {networkEnv?.interfaces.length ?? 0} 个接口
@@ -552,7 +552,7 @@ export function NetworkView({
             </section>
 
             <section className="mg-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+              <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
                 <h2 className="text-sm font-semibold text-ink-primary">自定义 Hosts 映射</h2>
                 <Button
                   size="sm"
@@ -654,7 +654,7 @@ export function NetworkView({
               onMouseEnter={() => setHoveringList(true)}
               onMouseLeave={() => setHoveringList(false)}
             >
-          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
             <div className="flex items-center gap-2">
               <span>联网应用</span>
               {hoveringList && (

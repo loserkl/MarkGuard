@@ -16,6 +16,7 @@ export default {
         window: 'var(--bg-window)',
         inspector: 'var(--bg-inspector)',
         sidebar: 'var(--bg-sidebar)',
+        chrome: 'var(--bg-chrome)',
         stone: 'var(--bg-stone)',
         putty: 'var(--bg-putty)',
         hero: {

@@ -4,6 +4,7 @@ import {
   Camera,
   Check,
   ClipboardX,
+  Coffee,
   Copy,
   Eye,
   FileCode2,
@@ -18,9 +19,11 @@ import {
   RotateCcw,
   Scissors,
   SlidersHorizontal,
+  Sparkles,
   Volume2,
   VolumeX,
-  Wifi
+  Wifi,
+  Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs } from '../lib/format'
 import type { HardwareProfile } from '../lib/types'
@@ -36,11 +39,24 @@ interface ToolboxViewProps {
   loading: boolean
   onRefresh: () => void
   onRunTool: (action: string, flag?: boolean, value?: string) => Promise<void>
+  onSetKeepAwake: (
+    enabled: boolean,
+    durationMinutes: number | null,
+    mode: 'display' | 'system'
+  ) => Promise<void>
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
-export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }: ToolboxViewProps) {
+export function ToolboxView({
+  profile,
+  loading,
+  onRefresh,
+  onRunTool,
+  onSetKeepAwake,
+  onNotify
+}: ToolboxViewProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [busyScene, setBusyScene] = useState<string | null>(null)
   const [copiedSpec, setCopiedSpec] = useState(false)
 
   const execTool = async (action: string, flag?: boolean, value?: string) => {
@@ -51,6 +67,42 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
       setBusyAction(null)
     }
   }
+
+  const runScene = async (scene: 'present' | 'dev' | 'away' | 'normal') => {
+    setBusyScene(scene)
+    try {
+      if (scene === 'present') {
+        await onRunTool('toggle_desktop_icons', false)
+        await onRunTool('toggle_mute', true)
+        await onSetKeepAwake(true, 120, 'display')
+        onNotify('ok', '已进入演示投屏模式：隐藏桌面图标 · 静音 · 亮屏 2 小时')
+      } else if (scene === 'dev') {
+        await onRunTool('toggle_hidden_files', true)
+        await onRunTool('toggle_file_extensions', true)
+        await onRunTool('toggle_finder_pathbar', true)
+        onNotify('ok', '已进入开发专注模式：显示隐藏文件 · 扩展名 · 访达路径栏')
+      } else if (scene === 'away') {
+        await onRunTool('clear_clipboard')
+        await onRunTool('toggle_mute', true)
+        await onRunTool('sleep_display')
+        onNotify('ok', '已执行离开工位：清空剪贴板 · 静音 · 息屏锁机')
+      } else {
+        await onRunTool('toggle_desktop_icons', true)
+        await onRunTool('toggle_mute', false)
+        await onSetKeepAwake(false, null, 'display')
+        onNotify('ok', '已恢复日常模式：显示桌面图标 · 取消静音 · 关闭防休眠')
+      }
+    } finally {
+      setBusyScene(null)
+    }
+  }
+
+  const activeAppearanceCount = [
+    profile?.showDesktopIcons === false,
+    profile?.showHiddenFiles === true,
+    profile?.showFileExtensions === true,
+    profile?.systemDarkMode === true
+  ].filter(Boolean).length
 
   const copyHardwareSummary = async () => {
     if (!profile) return
@@ -290,13 +342,62 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           )}
         </section>
 
-        {/* Categorized 3×4 Daily Mac Management Toolbox */}
+        {/* One-Click Scene Presets Bar */}
+        <section className="mg-card flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+          <div className="inline-flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
+            <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+            <span>快捷场景</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busyScene !== null}
+              onClick={() => void runScene('present')}
+            >
+              <Coffee className="h-3 w-3 text-accent" strokeWidth={1.75} />
+              {busyScene === 'present' ? '切换中…' : '演示投屏'}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busyScene !== null}
+              onClick={() => void runScene('dev')}
+            >
+              <Sparkles className="h-3 w-3 text-emerald" strokeWidth={1.75} />
+              {busyScene === 'dev' ? '切换中…' : '开发专注'}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busyScene !== null}
+              onClick={() => void runScene('away')}
+            >
+              <Monitor className="h-3 w-3 text-warn" strokeWidth={1.75} />
+              {busyScene === 'away' ? '执行中…' : '离开工位'}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busyScene !== null}
+              onClick={() => void runScene('normal')}
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+              恢复日常
+            </Button>
+          </div>
+        </section>
+
+        {/* Categorized 4×4 Daily Mac Management Toolbox */}
         <section className="space-y-1.5">
-          <div className="px-0.5 text-2xs font-medium text-ink-tertiary">外观与访达</div>
+          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
+            <span>桌面与外观</span>
+            <span className="font-num">{activeAppearanceCount} / 4 已开启</span>
+          </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {/* 1. Pure Desktop */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.showDesktopIcons === false ? 'border-accent-bd' : ''
             }`}
           >
@@ -319,7 +420,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
 
           {/* 2. Hidden Files */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.showHiddenFiles ? 'border-accent-bd' : ''
             }`}
           >
@@ -342,7 +443,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
 
           {/* 3. File Extensions */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.showFileExtensions ? 'border-accent-bd' : ''
             }`}
           >
@@ -365,7 +466,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
 
           {/* 4. System Dark Mode */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.systemDarkMode ? 'border-accent-bd' : ''
             }`}
           >
@@ -389,11 +490,14 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
         </section>
 
         <section className="space-y-1.5">
-          <div className="px-0.5 text-2xs font-medium text-ink-tertiary">系统与访达</div>
+          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
+            <span>访达与窗口</span>
+            <span className="font-num">4 项工具</span>
+          </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {/* 5. Finder Pathbar */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.showFinderPathbar ? 'border-accent-bd' : ''
             }`}
           >
@@ -416,7 +520,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
 
           {/* 6. Dock Autohide */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.dockAutohide ? 'border-accent-bd' : ''
             }`}
           >
@@ -438,7 +542,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           </div>
 
           {/* 7. Sleep Display Now */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
@@ -459,7 +563,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           </div>
 
           {/* 8. Reset Shell UI */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                 <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -500,11 +604,14 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
         </section>
 
         <section className="space-y-1.5">
-          <div className="px-0.5 text-2xs font-medium text-ink-tertiary">剪贴板、音频与截屏</div>
+          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
+            <span>剪贴板与视听</span>
+            <span className="font-num">4 项工具</span>
+          </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
 
           {/* 9. Clear Clipboard */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
@@ -525,7 +632,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           </div>
 
           {/* 10. Strip Clipboard Formatting */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
@@ -547,7 +654,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
 
           {/* 11. System Mute */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.systemMuted ? 'border-warn-bd' : ''
             }`}
           >
@@ -577,7 +684,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           </div>
 
           {/* 12. Screenshot Format & Shadow */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
@@ -610,12 +717,15 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
         </section>
 
         <section className="space-y-1.5">
-          <div className="px-0.5 text-2xs font-medium text-ink-tertiary">网络与快捷设置</div>
+          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
+            <span>网络与快捷入口</span>
+            <span className="font-num">4 项工具</span>
+          </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
 
           {/* 13. Wi-Fi Switch */}
           <div
-            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
               profile?.wifiEnabled ? 'border-accent-bd' : ''
             }`}
           >
@@ -645,7 +755,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           </div>
 
           {/* 14. Flush DNS */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
@@ -666,7 +776,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           </div>
 
           {/* 15. Copy Proxy / IP */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
@@ -697,7 +807,7 @@ export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }
           </div>
 
           {/* 16. System Settings Quick Jump */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                 <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />

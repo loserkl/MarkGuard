@@ -576,7 +576,12 @@ export function StartupView({
 
         {/* Tab 1: Full App Uninstaller */}
         {tab === 'apps' && (
-          <div className="mg-scroll-pane flex-1 border-t border-line">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+              <span>应用名称与版本</span>
+              <span>关联数据 / 总占用</span>
+            </div>
+            <div className="mg-scroll-pane flex-1">
             {loadingApps && installedApps.length === 0 ? (
               <div className="py-16 text-center text-xs text-ink-tertiary">
                 正在扫描已安装应用及其关联配置、缓存目录…
@@ -633,13 +638,14 @@ export function StartupView({
                 })}
               </div>
             )}
+            </div>
           </div>
         )}
 
         {/* Tab 2: Startup Table */}
         {tab === 'startup' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-startup h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-startup h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
               <div>启动项名称</div>
               <div>位置</div>
               <div className="text-right">状态</div>
@@ -725,7 +731,12 @@ export function StartupView({
 
         {/* Tab 3: App Residues */}
         {tab === 'residue' && (
-          <div className="mg-scroll-pane flex-1 border-t border-line">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+              <span>残留归属应用</span>
+              <span>项目数 / 占用空间</span>
+            </div>
+            <div className="mg-scroll-pane flex-1">
             {loadingResidue && residueGroups.length === 0 ? (
               <div className="p-8 text-center text-xs text-ink-tertiary">
                 正在扫描资源库中的历史卸载残留…
@@ -774,6 +785,7 @@ export function StartupView({
                 })}
               </div>
             )}
+            </div>
           </div>
         )}
       </div>

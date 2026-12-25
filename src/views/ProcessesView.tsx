@@ -511,7 +511,7 @@ export function ProcessesView({
             onMouseEnter={() => setHoveringList(true)}
             onMouseLeave={() => setHoveringList(false)}
           >
-            <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
               <div className="flex items-center gap-2">
                 <span>应用</span>
                 {hoveringList && (
@@ -622,7 +622,7 @@ export function ProcessesView({
         {/* Tab 2: Ports Table */}
         {tab === 'ports' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-port h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-port h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
               <div>端口</div>
               <div>所属进程</div>
               <div>监听地址</div>
@@ -656,7 +656,7 @@ export function ProcessesView({
                             key={key}
                             data-composite-row="true"
                             onClick={() => setSelectedPortKey(key)}
-                            className={`mg-grid-port h-10 cursor-pointer px-4 text-xs transition-colors ${
+                            className={`mg-grid-port h-9 cursor-pointer px-3.5 text-xs transition-colors ${
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
                           >
@@ -699,7 +699,12 @@ export function ProcessesView({
 
         {/* Tab 3: Sleep Blockers */}
         {tab === 'sleep' && (
-          <div className="mg-scroll-pane flex-1 border-t border-line">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+              <span>进程与休眠锁原因</span>
+              <span>持续时间 / 操作</span>
+            </div>
+            <div className="mg-scroll-pane flex-1">
             {sleepList.length === 0 ? (
               <EmptyState
                 icon={<Moon className="h-5 w-5" strokeWidth={1.75} />}
@@ -764,6 +769,7 @@ export function ProcessesView({
                 })}
               </div>
             )}
+            </div>
           </div>
         )}
       </div>

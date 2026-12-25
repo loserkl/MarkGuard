@@ -66,7 +66,7 @@ export function ConfirmDialog({
             </pre>
           )}
 
-          <div className="-mx-4 -mb-4 mt-4 flex items-center justify-end gap-2 rounded-b-xl border-t border-line-hairline bg-chrome/60 px-4 py-2.5">
+          <div className="-mx-4 -mb-4 mt-4 flex items-center justify-end gap-2 rounded-b-xl border-t border-line-hairline bg-chrome px-4 py-2.5">
             <Button variant="secondary" onClick={onCancel} disabled={busy}>
               取消
             </Button>
