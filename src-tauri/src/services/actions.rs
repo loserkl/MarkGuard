@@ -92,6 +92,8 @@ pub fn disable_startup_item(svc: &GuardServices, item_id: &str) -> GuardResult<R
 }
 
 /// Safely moves user-selected app residue paths into QuarantineVault (never silent rm -rf).
+/// Uses 2-pass batching: normal user-owned paths move immediately; admin-owned paths
+/// (such as Mac App Store `.app` bundles) share a single macOS Touch ID / password prompt.
 pub fn quarantine_residue_paths(
     svc: &GuardServices,
     app_name: &str,
@@ -102,35 +104,93 @@ pub fn quarantine_residue_paths(
     }
     let home = dirs::home_dir();
     let mut created = Vec::new();
+    let mut elevated_queue = Vec::new();
+    let mut first_err: Option<GuardError> = None;
 
     for raw_path in paths {
         let rollback_id = Uuid::new_v4().to_string();
         let src = Path::new(&raw_path);
-        let art = svc
+        match svc
             .quarantine
-            .quarantine_path(&rollback_id, src, home.as_deref())?;
-        let now = Utc::now().to_rfc3339();
-        let record = RollbackRecord {
-            id: rollback_id,
-            action_type: "quarantine_residue".to_string(),
-            target_label: format!(
-                "{app_name} · {}",
-                src.file_name().and_then(|n| n.to_str()).unwrap_or("残留项")
-            ),
-            original_path: raw_path,
-            quarantine_path: art.quarantine_path.to_string_lossy().into_owned(),
-            sha256: art.sha256,
-            size_bytes: art.size_bytes,
-            metadata_json: json!({ "appName": app_name }).to_string(),
-            status: RollbackStatus::Quarantined,
-            created_at: now.clone(),
-            updated_at: now,
-        };
-        svc.db.insert_rollback_record(&record)?;
-        created.push(record);
+            .quarantine_path(&rollback_id, src, home.as_deref())
+        {
+            Ok(art) => {
+                let record = build_residue_record(rollback_id, app_name, raw_path, art);
+                svc.db.insert_rollback_record(&record)?;
+                created.push(record);
+            }
+            Err(GuardError::ElevationRequired(_)) => {
+                elevated_queue.push((rollback_id, src.to_path_buf()));
+            }
+            Err(GuardError::NotFound(_)) => continue,
+            Err(err) => {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+    }
+
+    if !elevated_queue.is_empty() {
+        match svc
+            .quarantine
+            .quarantine_paths_elevated(&elevated_queue, home.as_deref())
+        {
+            Ok(moved) => {
+                for (rollback_id, src, art) in moved {
+                    let raw_path = src.to_string_lossy().into_owned();
+                    let record = build_residue_record(rollback_id, app_name, raw_path, art);
+                    svc.db.insert_rollback_record(&record)?;
+                    created.push(record);
+                }
+            }
+            Err(err) => {
+                if created.is_empty() {
+                    return Err(err);
+                }
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+    }
+
+    if created.is_empty() {
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+        return Err(GuardError::NotFound(
+            "所选路径已不存在，无需清理".to_string(),
+        ));
     }
 
     Ok(created)
+}
+
+fn build_residue_record(
+    rollback_id: String,
+    app_name: &str,
+    raw_path: String,
+    art: crate::quarantine::QuarantinedArtifact,
+) -> RollbackRecord {
+    let now = Utc::now().to_rfc3339();
+    let label_suffix = Path::new(&raw_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("残留项");
+    RollbackRecord {
+        id: rollback_id,
+        action_type: "quarantine_residue".to_string(),
+        target_label: format!("{app_name} · {label_suffix}"),
+        original_path: raw_path,
+        quarantine_path: art.quarantine_path.to_string_lossy().into_owned(),
+        sha256: art.sha256,
+        size_bytes: art.size_bytes,
+        metadata_json: json!({ "appName": app_name }).to_string(),
+        status: RollbackStatus::Quarantined,
+        created_at: now.clone(),
+        updated_at: now,
+    }
 }
 
 /// One-click undo: restores quarantined files/startup items back to their original path & OS state.

@@ -607,6 +607,12 @@ export function StartupView({
                       </div>
                     )}
 
+                    {activeInstalledApp.requiresElevation && (
+                      <div className="rounded-sm border border-line bg-subtle px-3 py-2 text-2xs text-ink-secondary">
+                        该应用来自 App Store 或为管理员安装，卸载移入隔离箱时将弹出 macOS 触控 ID / 密码授权。
+                      </div>
+                    )}
+
                     <div className="flex items-center gap-2 pt-1">
                       <Button
                         size="sm"

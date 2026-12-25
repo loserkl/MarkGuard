@@ -61,9 +61,28 @@ impl QuarantineVault {
         let dest = slot_dir.join(file_name);
 
         let (sha256, size_bytes) = if source.is_file() {
-            let len = fs::metadata(source)?.len();
+            let len = match fs::metadata(source) {
+                Ok(meta) => meta.len(),
+                Err(err) if is_permission_error(&err) => {
+                    let _ = fs::remove_dir(&slot_dir);
+                    return Err(GuardError::ElevationRequired(format!(
+                        "需要系统管理员权限读取 {}",
+                        source.display()
+                    )));
+                }
+                Err(err) => {
+                    let _ = fs::remove_dir(&slot_dir);
+                    return Err(GuardError::Io(err));
+                }
+            };
             let digest = if len <= MAX_HASH_FILE_BYTES {
-                Some(compute_file_sha256(source)?)
+                match compute_file_sha256(source) {
+                    Ok(h) => Some(h),
+                    Err(err) => {
+                        let _ = fs::remove_dir(&slot_dir);
+                        return Err(err);
+                    }
+                }
             } else {
                 None
             };
@@ -72,13 +91,136 @@ impl QuarantineVault {
             (None, dir_size_bytes(source))
         };
 
-        move_entry_safely(source, &dest)?;
+        if let Err(err) = move_entry_safely(source, &dest) {
+            let _ = fs::remove_dir_all(&slot_dir);
+            return Err(err);
+        }
 
         Ok(QuarantinedArtifact {
             quarantine_path: dest,
             sha256,
             size_bytes,
         })
+    }
+
+    /// Moves one or more admin-owned entries (e.g. App Store `.app` bundles) into quarantine
+    /// using a single macOS Touch ID / password elevation prompt.
+    pub fn quarantine_paths_elevated(
+        &self,
+        items: &[(String, PathBuf)],
+        home_dir: Option<&Path>,
+    ) -> GuardResult<Vec<(String, PathBuf, QuarantinedArtifact)>> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut prepared = Vec::with_capacity(items.len());
+        for (rollback_id, source) in items {
+            if is_protected_path(source, home_dir) {
+                return Err(GuardError::ProtectedResource(format!(
+                    "路径受安全规则保护，禁止移入隔离区: {}",
+                    source.display()
+                )));
+            }
+            if !source.exists() {
+                return Err(GuardError::NotFound(format!(
+                    "目标文件不存在: {}",
+                    source.display()
+                )));
+            }
+            let file_name = source
+                .file_name()
+                .ok_or_else(|| GuardError::UnsafePath("无法解析目标文件名".to_string()))?;
+            let slot_dir = self.root_dir.join(rollback_id);
+            let dest = slot_dir.join(file_name);
+            prepared.push((rollback_id.clone(), source.clone(), slot_dir, dest));
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            for (_, _, slot_dir, _) in &prepared {
+                fs::create_dir_all(slot_dir)?;
+            }
+            let uid = unsafe { libc::getuid() };
+            let gid = unsafe { libc::getgid() };
+            let shell_cmds: Vec<String> = prepared
+                .iter()
+                .map(|(_, src, _, dst)| {
+                    let s = shell_quote(&src.to_string_lossy());
+                    let d = shell_quote(&dst.to_string_lossy());
+                    format!("(mv -f {s} {d} && chown -R {uid}:{gid} {d}) || true")
+                })
+                .collect();
+            let combined = shell_cmds.join("; ");
+            let as_escaped = applescript_quote(&combined);
+            let script = format!("do shell script \"{as_escaped}\" with administrator privileges");
+
+            let output = match std::process::Command::new("/usr/bin/osascript")
+                .args(["-e", &script])
+                .output()
+            {
+                Ok(out) => out,
+                Err(err) => {
+                    for (_, _, slot_dir, _) in &prepared {
+                        let _ = fs::remove_dir(slot_dir);
+                    }
+                    return Err(GuardError::Io(err));
+                }
+            };
+
+            if !output.status.success() {
+                for (_, _, slot_dir, _) in &prepared {
+                    let _ = fs::remove_dir(slot_dir);
+                }
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let lower = stderr.to_ascii_lowercase();
+                if lower.contains("-128")
+                    || lower.contains("user canceled")
+                    || lower.contains("canceled")
+                {
+                    return Err(GuardError::ElevationRequired(
+                        "已取消系统管理员授权，未做任何改动".to_string(),
+                    ));
+                }
+                return Err(GuardError::QuarantineFailed(format!(
+                    "管理员授权移动失败: {}",
+                    stderr.trim()
+                )));
+            }
+
+            let mut moved = Vec::new();
+            for (rollback_id, src, slot_dir, dest) in prepared {
+                if dest.exists() {
+                    let size_bytes = dir_size_bytes(&dest);
+                    moved.push((
+                        rollback_id,
+                        src,
+                        QuarantinedArtifact {
+                            quarantine_path: dest,
+                            sha256: None,
+                            size_bytes,
+                        },
+                    ));
+                } else {
+                    let _ = fs::remove_dir(&slot_dir);
+                }
+            }
+
+            if moved.is_empty() {
+                return Err(GuardError::QuarantineFailed(
+                    "目标受 macOS 系统保护，请在访达中手动移到废纸篓或在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中授权".to_string(),
+                ));
+            }
+            Ok(moved)
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = prepared;
+            Err(GuardError::ElevationRequired(
+                "当前操作需要管理员权限".to_string(),
+            ))
+        }
     }
 
     /// Restores a quarantined file or directory back to its exact original location.
@@ -118,7 +260,13 @@ impl QuarantineVault {
         if let Some(parent) = original_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        move_entry_safely(quarantine_path, original_path)?;
+        match move_entry_safely(quarantine_path, original_path) {
+            Ok(()) => {}
+            Err(GuardError::ElevationRequired(_)) => {
+                restore_entry_elevated(quarantine_path, original_path)?;
+            }
+            Err(err) => return Err(err),
+        }
         if let Some(slot_dir) = quarantine_path.parent() {
             if slot_dir.starts_with(&self.root_dir) && slot_dir != self.root_dir {
                 let _ = fs::remove_dir(slot_dir);
@@ -176,17 +324,107 @@ fn compute_file_sha256(path: &Path) -> GuardResult<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-fn move_entry_safely(src: &Path, dst: &Path) -> GuardResult<()> {
-    if fs::rename(src, dst).is_ok() {
-        return Ok(());
+fn is_permission_error(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied || matches!(err.raw_os_error(), Some(1 | 13))
+}
+
+fn is_cross_device_error(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(18)
+}
+
+pub(crate) fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn applescript_quote(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+#[cfg(target_os = "macos")]
+fn restore_entry_elevated(quarantine_path: &Path, original_path: &Path) -> GuardResult<()> {
+    let q = shell_quote(&quarantine_path.to_string_lossy());
+    let orig = shell_quote(&original_path.to_string_lossy());
+    let as_escaped = applescript_quote(&format!("mv -f {q} {orig}"));
+    let script = format!("do shell script \"{as_escaped}\" with administrator privileges");
+
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", &script])
+        .output()?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("-128") || lower.contains("user canceled") || lower.contains("canceled") {
+            return Err(GuardError::ElevationRequired(
+                "已取消系统管理员授权，未做任何改动".to_string(),
+            ));
+        }
+        return Err(GuardError::QuarantineFailed(format!(
+            "管理员授权还原失败: {}",
+            stderr.trim()
+        )));
     }
-    // Cross-volume fallback: copy then remove source
+    if !original_path.exists() {
+        return Err(GuardError::QuarantineFailed(
+            "目标未能还原到原路径，请检查目录权限".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn restore_entry_elevated(_quarantine_path: &Path, _original_path: &Path) -> GuardResult<()> {
+    Err(GuardError::ElevationRequired(
+        "当前操作需要管理员权限".to_string(),
+    ))
+}
+
+fn move_entry_safely(src: &Path, dst: &Path) -> GuardResult<()> {
+    match fs::rename(src, dst) {
+        Ok(()) => return Ok(()),
+        Err(err) if is_permission_error(&err) => {
+            return Err(GuardError::ElevationRequired(format!(
+                "需要系统管理员权限移动 {}",
+                src.display()
+            )));
+        }
+        Err(err) if !is_cross_device_error(&err) => {
+            return Err(GuardError::Io(err));
+        }
+        Err(_) => {}
+    }
+
+    // Cross-volume (EXDEV) fallback: copy then remove source; clean up dst if removal fails
     if src.is_dir() {
-        copy_dir_recursive(src, dst)?;
-        fs::remove_dir_all(src)?;
+        if let Err(err) = copy_dir_recursive(src, dst) {
+            let _ = fs::remove_dir_all(dst);
+            return Err(err);
+        }
+        if let Err(err) = fs::remove_dir_all(src) {
+            let _ = fs::remove_dir_all(dst);
+            if is_permission_error(&err) {
+                return Err(GuardError::ElevationRequired(format!(
+                    "需要系统管理员权限移动 {}",
+                    src.display()
+                )));
+            }
+            return Err(GuardError::Io(err));
+        }
     } else {
-        fs::copy(src, dst)?;
-        fs::remove_file(src)?;
+        if let Err(err) = fs::copy(src, dst) {
+            let _ = fs::remove_file(dst);
+            return Err(GuardError::Io(err));
+        }
+        if let Err(err) = fs::remove_file(src) {
+            let _ = fs::remove_file(dst);
+            if is_permission_error(&err) {
+                return Err(GuardError::ElevationRequired(format!(
+                    "需要系统管理员权限移动 {}",
+                    src.display()
+                )));
+            }
+            return Err(GuardError::Io(err));
+        }
     }
     Ok(())
 }
@@ -196,10 +434,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> GuardResult<()> {
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let ty = entry.file_type()?;
+        let target = dst.join(entry.file_name());
         if ty.is_symlink() {
+            #[cfg(unix)]
+            {
+                let link_target = fs::read_link(entry.path())?;
+                std::os::unix::fs::symlink(link_target, &target)?;
+            }
             continue;
         }
-        let target = dst.join(entry.file_name());
         if ty.is_dir() {
             copy_dir_recursive(&entry.path(), &target)?;
         } else {
@@ -257,5 +500,33 @@ mod tests {
             .unwrap();
         assert!(file_path.exists());
         assert_eq!(fs::read(&file_path).unwrap(), b"hello mavltguard");
+    }
+
+    #[test]
+    fn shell_quote_handles_spaces_unicode_and_single_quotes() {
+        assert_eq!(
+            shell_quote("/Applications/优酷.app"),
+            "'/Applications/优酷.app'"
+        );
+        assert_eq!(
+            shell_quote("/Applications/O'Reilly Reader.app"),
+            "'/Applications/O'\\''Reilly Reader.app'"
+        );
+        assert_eq!(
+            applescript_quote("mv -f 'a' \"b\\c\""),
+            "mv -f 'a' \\\"b\\\\c\\\""
+        );
+    }
+
+    #[test]
+    fn failed_quarantine_leaves_no_empty_slot_directory() {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("home");
+        let missing = home.join("Library/Caches/does-not-exist");
+        let vault = QuarantineVault::new(tmp.path().join("quarantine")).unwrap();
+
+        let err = vault.quarantine_path("rb-missing", &missing, Some(&home));
+        assert!(err.is_err());
+        assert!(!vault.root_dir().join("rb-missing").exists());
     }
 }

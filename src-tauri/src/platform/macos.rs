@@ -1625,6 +1625,13 @@ impl PlatformProbe for MacOsPlatform {
                 let data_size_bytes: u64 = related_entries.iter().map(|e| e.size_bytes).sum();
                 let total_size_bytes = app_size_bytes.saturating_add(data_size_bytes);
                 let can_uninstall = !is_protected_path(&p, Some(&home));
+                let requires_elevation = {
+                    use std::os::unix::fs::MetadataExt;
+                    let current_uid = unsafe { libc::getuid() };
+                    fs::metadata(&p)
+                        .map(|m| m.uid() != current_uid)
+                        .unwrap_or(false)
+                };
 
                 apps.push(InstalledAppSummary {
                     id: format!(
@@ -1640,6 +1647,7 @@ impl PlatformProbe for MacOsPlatform {
                     total_size_bytes,
                     is_running,
                     can_uninstall,
+                    requires_elevation,
                     related_entries,
                 });
             }

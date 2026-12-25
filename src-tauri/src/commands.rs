@@ -123,45 +123,82 @@ pub fn stop_process(state: State<'_, Arc<GuardServices>>, pid: u32, force: bool)
 }
 
 #[tauri::command]
-pub fn disable_startup_item(
+pub async fn disable_startup_item(
     state: State<'_, Arc<GuardServices>>,
     item_id: String,
 ) -> CmdResult<RollbackRecord> {
-    let rec = actions::disable_startup_item(&state, &item_id).map_err(IpcErrorPayload::from)?;
+    let svc = Arc::clone(&state);
+    let rec = tokio::task::spawn_blocking(move || actions::disable_startup_item(&svc, &item_id))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("禁用启动项任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)?;
     state.invalidate_startup_cache();
     Ok(rec)
 }
 
 #[tauri::command]
-pub fn quarantine_residues(
+pub async fn quarantine_residues(
     state: State<'_, Arc<GuardServices>>,
     app_name: String,
     paths: Vec<String>,
 ) -> CmdResult<Vec<RollbackRecord>> {
-    actions::quarantine_residue_paths(&state, &app_name, paths).map_err(IpcErrorPayload::from)
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || actions::quarantine_residue_paths(&svc, &app_name, paths))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("移入隔离箱任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
 }
 
 #[tauri::command]
-pub fn rollback_action(
+pub async fn rollback_action(
     state: State<'_, Arc<GuardServices>>,
     record_id: String,
 ) -> CmdResult<RollbackRecord> {
-    let rec = actions::rollback_action(&state, &record_id).map_err(IpcErrorPayload::from)?;
+    let svc = Arc::clone(&state);
+    let rec = tokio::task::spawn_blocking(move || actions::rollback_action(&svc, &record_id))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("还原隔离项任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)?;
     state.invalidate_startup_cache();
     Ok(rec)
 }
 
 #[tauri::command]
-pub fn purge_quarantine_record(
+pub async fn purge_quarantine_record(
     state: State<'_, Arc<GuardServices>>,
     record_id: String,
 ) -> CmdResult<()> {
-    actions::purge_quarantine_record(&state, &record_id).map_err(IpcErrorPayload::from)
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || actions::purge_quarantine_record(&svc, &record_id))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("彻底清理任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
 }
 
 #[tauri::command]
-pub fn purge_all_quarantined(state: State<'_, Arc<GuardServices>>) -> CmdResult<(usize, u64)> {
-    actions::purge_all_quarantined(&state).map_err(IpcErrorPayload::from)
+pub async fn purge_all_quarantined(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<(usize, u64)> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || actions::purge_all_quarantined(&svc))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("清空隔离箱任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
 }
 
 #[tauri::command]

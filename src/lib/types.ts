@@ -373,6 +373,7 @@ export interface InstalledAppSummary {
   totalSizeBytes: number
   isRunning: boolean
   canUninstall: boolean
+  requiresElevation: boolean
   relatedEntries: ResidueEntry[]
 }
 

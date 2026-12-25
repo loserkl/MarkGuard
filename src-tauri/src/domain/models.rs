@@ -493,6 +493,7 @@ pub struct InstalledAppSummary {
     pub total_size_bytes: u64,
     pub is_running: bool,
     pub can_uninstall: bool,
+    pub requires_elevation: bool,
     pub related_entries: Vec<ResidueEntry>,
 }
 
