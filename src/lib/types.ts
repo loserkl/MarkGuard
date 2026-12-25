@@ -253,24 +253,6 @@ export interface AppPreferences {
   powerMode: 'eco' | 'balanced'
   healthAlertsEnabled: boolean
   lowDiskAlertGb: number
-  showFloatingBall: boolean
-}
-
-export interface FloatBallVitals {
-  cpuPercent: number
-  memoryPercent: number
-  memoryUsedBytes: number
-  memoryTotalBytes: number
-  memoryPressureLevel: string
-  uploadBps: number
-  downloadBps: number
-  batteryPercent: number | null
-  batteryCharging: boolean
-  diskAvailableBytes: number
-  caffeinateActive: boolean
-  systemMuted: boolean | null
-  unreadAlertCount: number
-  theme: 'light' | 'dark' | 'auto'
 }
 
 export interface FirewallBlockedApp {

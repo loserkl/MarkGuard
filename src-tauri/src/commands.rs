@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use crate::domain::error::IpcErrorPayload;
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
-    FloatBallVitals, HardwareProfile, InstalledAppSummary, LaptopToolResult, NetworkEnvSnapshot,
+    HardwareProfile, InstalledAppSummary, LaptopToolResult, NetworkEnvSnapshot,
     NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RollbackRecord, SelfDiagnostics,
     SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
 };
@@ -303,12 +303,9 @@ pub fn save_prefs(
     state: State<'_, Arc<GuardServices>>,
     prefs: AppPreferences,
 ) -> CmdResult<()> {
-    let show_float = prefs.show_floating_ball;
     state
-        .save_preferences(prefs.clone())
+        .save_preferences(prefs)
         .map_err(IpcErrorPayload::from)?;
-    crate::tray::set_float_ball_visible(&app, show_float);
-    let _ = app.emit("mavltguard:prefs-updated", &prefs);
     let svc = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || {
         let vitals = svc.get_tray_vitals();
@@ -539,52 +536,6 @@ pub async fn set_launch_at_login(
             message: format!("更新开机启动设置中断: {e}"),
         })?
         .map_err(IpcErrorPayload::from)
-}
-
-#[tauri::command]
-pub async fn get_float_vitals(state: State<'_, Arc<GuardServices>>) -> CmdResult<FloatBallVitals> {
-    let svc = Arc::clone(&state);
-    tokio::task::spawn_blocking(move || svc.get_float_vitals())
-        .await
-        .map_err(|e| IpcErrorPayload {
-            code: "JOIN_ERROR",
-            message: format!("悬浮球状态采集中断: {e}"),
-        })
-}
-
-#[tauri::command]
-pub fn toggle_floating_ball(
-    app: AppHandle,
-    state: State<'_, Arc<GuardServices>>,
-    visible: Option<bool>,
-) -> CmdResult<bool> {
-    let next = visible.unwrap_or_else(|| !state.is_float_ball_visible());
-    crate::tray::set_float_ball_visible(&app, next);
-    if let Ok(mut prefs) = state.get_preferences() {
-        prefs.show_floating_ball = next;
-        let _ = state.save_preferences(prefs.clone());
-        let _ = app.emit("mavltguard:prefs-updated", &prefs);
-    }
-    let svc = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        let vitals = svc.get_tray_vitals();
-        crate::tray::update_tray_vitals(&app, &vitals);
-    });
-    Ok(next)
-}
-
-#[tauri::command]
-pub fn set_float_ball_expanded(app: AppHandle, expanded: bool) -> CmdResult<()> {
-    crate::tray::set_float_ball_expanded(&app, expanded).map_err(|e| IpcErrorPayload {
-        code: "WINDOW_ERROR",
-        message: format!("调整悬浮球尺寸失败: {e}"),
-    })
-}
-
-#[tauri::command]
-pub fn show_main_window(app: AppHandle, target_view: Option<String>) -> CmdResult<()> {
-    crate::tray::reveal_main_window_to(&app, target_view.as_deref());
-    Ok(())
 }
 
 #[tauri::command]

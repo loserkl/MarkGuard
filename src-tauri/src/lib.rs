@@ -85,12 +85,6 @@ pub fn run() {
 
             tray::setup_tray(app.handle())?;
 
-            // Show floating ball widget on startup if enabled in user preferences
-            let boot_prefs = tray_svc.get_preferences().unwrap_or_default();
-            if boot_prefs.show_floating_ball {
-                tray::set_float_ball_visible(app.handle(), true);
-            }
-
             // Ultra-low-power adaptive menu bar updater:
             // - Window visible + balanced: 8s
             // - Window visible + eco / hidden + menubar on: 18s (zero subprocesses via C FFI + cached battery)
@@ -158,12 +152,6 @@ pub fn run() {
                     }
                     _ => {}
                 }
-            } else if window.label() == tray::FLOAT_BALL_LABEL {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    win_svc.set_float_ball_visible(false);
-                    let _ = window.hide();
-                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -205,10 +193,6 @@ pub fn run() {
             commands::block_app_firewall,
             commands::get_launch_at_login,
             commands::set_launch_at_login,
-            commands::get_float_vitals,
-            commands::toggle_floating_ball,
-            commands::set_float_ball_expanded,
-            commands::show_main_window,
             commands::get_network_environment,
             commands::open_app_bundle,
         ]);

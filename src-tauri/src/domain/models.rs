@@ -335,8 +335,6 @@ pub struct AppPreferences {
     pub health_alerts_enabled: bool,
     #[serde(default = "default_low_disk_gb")]
     pub low_disk_alert_gb: u32,
-    #[serde(default = "default_true")]
-    pub show_floating_ball: bool,
 }
 
 impl Default for AppPreferences {
@@ -351,28 +349,8 @@ impl Default for AppPreferences {
             power_mode: "eco".to_string(),
             health_alerts_enabled: true,
             low_disk_alert_gb: 15,
-            show_floating_ball: true,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FloatBallVitals {
-    pub cpu_percent: f32,
-    pub memory_percent: f32,
-    pub memory_used_bytes: u64,
-    pub memory_total_bytes: u64,
-    pub memory_pressure_level: String,
-    pub upload_bps: u64,
-    pub download_bps: u64,
-    pub battery_percent: Option<u8>,
-    pub battery_charging: bool,
-    pub disk_available_bytes: u64,
-    pub caffeinate_active: bool,
-    pub system_muted: Option<bool>,
-    pub unread_alert_count: usize,
-    pub theme: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

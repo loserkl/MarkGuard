@@ -1,17 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default MavltGuard main and floating ball window capability",
-  "windows": ["main", "float-ball"],
+  "description": "Default MavltGuard main window capability",
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-focus",
-    "core:window:allow-unminimize",
-    "core:window:allow-start-dragging",
-    "core:window:allow-set-size",
-    "core:window:allow-outer-position",
-    "core:window:allow-set-position"
+    "core:window:allow-unminimize"
   ]
 }

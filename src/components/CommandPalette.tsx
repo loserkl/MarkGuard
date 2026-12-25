@@ -15,7 +15,6 @@ export interface QuickActionDef {
 }
 
 const QUICK_ACTIONS: QuickActionDef[] = [
-  { id: 'toggle_floating_ball', label: '切换桌面悬浮球', hint: '显示或隐藏置顶浮球', keywords: 'float ball orb 悬浮球 小浮球' },
   { id: 'run_checkup', label: '系统体检', hint: '扫描端口与启动项', keywords: 'checkup audit 体检 安全 检查' },
   { id: 'sleep_display', label: '立即息屏锁机', hint: '离开座位快速息屏', keywords: 'sleep lock 息屏 锁屏' },
   { id: 'toggle_mute', label: '切换系统静音', hint: '静音或恢复输出', keywords: 'mute sound 静音 声音' },

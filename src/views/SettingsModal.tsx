@@ -211,22 +211,6 @@ export function SettingsModal({
 
                     <div className="flex items-center justify-between gap-4 py-3">
                       <div>
-                        <div className="font-medium text-ink-primary">桌面悬浮球</div>
-                        <div className="text-2xs text-ink-tertiary">
-                          常驻置顶小浮球，单击展开快捷面板，双击直达主窗口
-                        </div>
-                      </div>
-                      <Switch
-                        label="切换桌面悬浮球"
-                        checked={prefs.showFloatingBall}
-                        onChange={(showFloatingBall) =>
-                          void onSavePrefs({ ...prefs, showFloatingBall })
-                        }
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4 py-3">
-                      <div>
                         <div className="font-medium text-ink-primary">登录系统时自动启动</div>
                         <div className="text-2xs text-ink-tertiary">
                           开机登录后静默在菜单栏守护本机状态

@@ -16,10 +16,10 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
-    FloatBallVitals, HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult,
-    ListeningPort, NetworkAppSummary, NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot,
-    ProcessEntry, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics,
-    SentinelEvent, SleepAssertion, StartupItem, StorageInsightSnapshot, SystemOverview,
+    HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult, ListeningPort,
+    NetworkAppSummary, NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot, ProcessEntry,
+    ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent,
+    SleepAssertion, StartupItem, StorageInsightSnapshot, SystemOverview,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -54,7 +54,6 @@ struct KeepAwakeState {
 #[derive(Debug, Clone)]
 pub struct TrayVitals {
     pub show_menubar_metrics: bool,
-    pub show_floating_ball: bool,
     pub cpu_percent: f32,
     pub memory_used_bytes: u64,
     pub memory_pressure_level: String,
@@ -87,7 +86,6 @@ pub struct GuardServices {
     startup_cache: Mutex<Option<(Instant, Vec<StartupItem>)>>,
     alert_cooldowns: Mutex<HashMap<String, Instant>>,
     window_visible: AtomicBool,
-    float_ball_visible: AtomicBool,
 }
 
 impl GuardServices {
@@ -115,7 +113,6 @@ impl GuardServices {
             startup_cache: Mutex::new(None),
             alert_cooldowns: Mutex::new(HashMap::new()),
             window_visible: AtomicBool::new(true),
-            float_ball_visible: AtomicBool::new(false),
         })
     }
 
@@ -125,14 +122,6 @@ impl GuardServices {
 
     pub fn is_window_visible(&self) -> bool {
         self.window_visible.load(Ordering::Relaxed)
-    }
-
-    pub fn set_float_ball_visible(&self, visible: bool) {
-        self.float_ball_visible.store(visible, Ordering::Relaxed);
-    }
-
-    pub fn is_float_ball_visible(&self) -> bool {
-        self.float_ball_visible.load(Ordering::Relaxed)
     }
 
     pub fn invalidate_process_cache(&self) {
@@ -653,7 +642,6 @@ impl GuardServices {
             },
             health_alerts_enabled: prefs.health_alerts_enabled,
             low_disk_alert_gb: prefs.low_disk_alert_gb.clamp(5, 200),
-            show_floating_ball: prefs.show_floating_ball,
         };
         self.db.save_preferences(&clamped)
     }
@@ -741,7 +729,6 @@ impl GuardServices {
         let (caffeinate_active, _, _) = self.keep_awake_status();
         TrayVitals {
             show_menubar_metrics: prefs.show_menubar_metrics,
-            show_floating_ball: self.is_float_ball_visible(),
             cpu_percent: hw.cpu_percent,
             memory_used_bytes: hw.memory_used_bytes,
             memory_pressure_level: mem.pressure_level,
@@ -751,45 +738,6 @@ impl GuardServices {
             disk_available_bytes: disk.available_bytes,
             caffeinate_active,
             show_desktop_icons,
-        }
-    }
-
-    /// Lightweight floating ball telemetry (zero heavy subprocesses).
-    pub fn get_float_vitals(&self) -> FloatBallVitals {
-        let prefs = self.db.load_preferences().unwrap_or_default();
-        let hw = self.platform.host_hardware();
-        let mem = self.platform.get_memory_pressure();
-        let batt = self.platform.get_battery_power_cached(20);
-        let disk = self.platform.get_disk_volume();
-        let (caffeinate_active, _, _) = self.keep_awake_status();
-        let (upload_bps, download_bps) = self
-            .net_tracker
-            .lock()
-            .map(|t| (t.last_total_up_bps, t.last_total_down_bps))
-            .unwrap_or((0, 0));
-        let memory_percent = if hw.memory_total_bytes > 0 {
-            (hw.memory_used_bytes as f64 / hw.memory_total_bytes as f64 * 100.0) as f32
-        } else {
-            0.0
-        };
-        let unread_alert_count = self.db.unread_alert_count();
-        let system_muted = self.platform.is_system_muted();
-
-        FloatBallVitals {
-            cpu_percent: hw.cpu_percent,
-            memory_percent,
-            memory_used_bytes: hw.memory_used_bytes,
-            memory_total_bytes: hw.memory_total_bytes,
-            memory_pressure_level: mem.pressure_level,
-            upload_bps,
-            download_bps,
-            battery_percent: batt.present.then_some(batt.charge_percent),
-            battery_charging: batt.is_charging,
-            disk_available_bytes: disk.available_bytes,
-            caffeinate_active,
-            system_muted,
-            unread_alert_count,
-            theme: prefs.theme,
         }
     }
 

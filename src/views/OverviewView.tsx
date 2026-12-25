@@ -9,7 +9,6 @@ import {
   HardDrive,
   Monitor,
   MonitorOff,
-  Orbit,
   ShieldCheck,
   Sparkles,
   Zap
@@ -39,7 +38,6 @@ interface OverviewViewProps {
   caffeinateActive: boolean
   pureDesktopActive: boolean
   systemDarkMode: boolean
-  floatingBallActive: boolean
   onRunCheckup: () => void
   onNavigate: (view: NavView) => void
   onOpenApp: (groupId: string) => void
@@ -47,7 +45,6 @@ interface OverviewViewProps {
   onOpenOrphanStartups: () => void
   onOpenSystemPane: (pane: string) => void
   onToggleKeepAwake: () => Promise<void>
-  onToggleFloatingBall: () => void
   onExecuteQuickAction: (actionId: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
@@ -73,7 +70,6 @@ export function OverviewView({
   caffeinateActive,
   pureDesktopActive,
   systemDarkMode,
-  floatingBallActive,
   onRunCheckup,
   onNavigate,
   onOpenApp,
@@ -81,7 +77,6 @@ export function OverviewView({
   onOpenOrphanStartups,
   onOpenSystemPane,
   onToggleKeepAwake,
-  onToggleFloatingBall,
   onExecuteQuickAction,
   onNotify
 }: OverviewViewProps) {
@@ -367,14 +362,6 @@ export function OverviewView({
             >
               <Globe className="h-3 w-3" strokeWidth={1.75} />
               刷新 DNS
-            </Button>
-            <Button
-              size="sm"
-              variant={floatingBallActive ? 'accent' : 'secondary'}
-              onClick={onToggleFloatingBall}
-            >
-              <Orbit className="h-3 w-3" strokeWidth={1.75} />
-              {floatingBallActive ? '悬浮球已开' : '小浮球'}
             </Button>
             <Button
               size="sm"

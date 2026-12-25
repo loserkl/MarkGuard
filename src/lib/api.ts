@@ -9,7 +9,6 @@ import type {
   DuplicateScanSnapshot,
   FirewallBlockedApp,
   FirewallRuleSuggestion,
-  FloatBallVitals,
   HardwareProfile,
   InstalledAppSummary,
   LaptopToolResult,
@@ -94,13 +93,6 @@ export const guardApi = {
   blockAppFirewall: (exePath: string) => invoke<string>('block_app_firewall', { exePath }),
   getLaunchAtLogin: () => invoke<boolean>('get_launch_at_login'),
   setLaunchAtLogin: (enabled: boolean) => invoke<boolean>('set_launch_at_login', { enabled }),
-  getFloatVitals: () => invoke<FloatBallVitals>('get_float_vitals'),
-  toggleFloatingBall: (visible?: boolean) =>
-    invoke<boolean>('toggle_floating_ball', { visible: visible ?? null }),
-  setFloatBallExpanded: (expanded: boolean) =>
-    invoke<void>('set_float_ball_expanded', { expanded }),
-  showMainWindow: (targetView?: string) =>
-    invoke<void>('show_main_window', { targetView: targetView ?? null }),
   getNetworkEnvironment: () => invoke<NetworkEnvSnapshot>('get_network_environment'),
   openAppBundle: (appPath: string) => invoke<void>('open_app_bundle', { appPath })
 }

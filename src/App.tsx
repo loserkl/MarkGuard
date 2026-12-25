@@ -1,6 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
-import { listen } from '@tauri-apps/api/event'
-import { Bell, Monitor, Moon, Orbit, Pause, Play, RefreshCw, Search, Sun } from 'lucide-react'
+import { Bell, Monitor, Moon, Pause, Play, RefreshCw, Search, Sun } from 'lucide-react'
 import { CommandPalette } from './components/CommandPalette'
 import { ALL_NAV, Sidebar } from './components/Sidebar'
 import { extractErrorMessage, guardApi } from './lib/api'
@@ -52,8 +51,7 @@ const DEFAULT_PREFS: AppPreferences = {
   showMenubarMetrics: true,
   powerMode: 'eco',
   healthAlertsEnabled: true,
-  lowDiskAlertGb: 15,
-  showFloatingBall: true
+  lowDiskAlertGb: 15
 }
 
 function nowClockLabel(): string {
@@ -252,29 +250,6 @@ export function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [toggleRail, loadSettingsMeta, navigateTo])
-
-  useEffect(() => {
-    let unlistenNav: (() => void) | undefined
-    let unlistenPrefs: (() => void) | undefined
-    void listen<NavView>('mavltguard:navigate', (ev) => {
-      if (ev.payload && ALL_NAV.some((n) => n.id === ev.payload)) {
-        navigateTo(ev.payload)
-      }
-    }).then((fn) => {
-      unlistenNav = fn
-    })
-    void listen<AppPreferences>('mavltguard:prefs-updated', (ev) => {
-      if (ev.payload) {
-        setPrefs(ev.payload)
-      }
-    }).then((fn) => {
-      unlistenPrefs = fn
-    })
-    return () => {
-      if (unlistenNav) unlistenNav()
-      if (unlistenPrefs) unlistenPrefs()
-    }
-  }, [navigateTo])
 
   const loadOverview = useCallback(
     async (includeNet = false) => {
@@ -738,10 +713,6 @@ export function App() {
       await handleRunCheckup()
       return
     }
-    if (actionId === 'toggle_floating_ball') {
-      await handleToggleFloatingBall()
-      return
-    }
     if (
       actionId === 'toggle_desktop_icons' ||
       actionId === 'toggle_hidden_files' ||
@@ -772,16 +743,6 @@ export function App() {
       return
     }
     await handleRunLaptopTool(actionId)
-  }
-
-  const handleToggleFloatingBall = async () => {
-    try {
-      const next = await guardApi.toggleFloatingBall(!prefs.showFloatingBall)
-      setPrefs((prev) => ({ ...prev, showFloatingBall: next }))
-      notify('ok', next ? '已显示桌面悬浮球' : '已隐藏桌面悬浮球')
-    } catch (err) {
-      notify('danger', extractErrorMessage(err))
-    }
   }
 
   const handleOpenAppBundle = async (appPath: string) => {
@@ -1171,17 +1132,6 @@ export function App() {
 
               <IconButton
                 surface="subtle"
-                label={prefs.showFloatingBall ? '隐藏桌面悬浮球' : '显示桌面悬浮球'}
-                onClick={() => void handleToggleFloatingBall()}
-              >
-                <Orbit
-                  className={`h-3.5 w-3.5 ${prefs.showFloatingBall ? 'text-accent' : ''}`}
-                  strokeWidth={1.75}
-                />
-              </IconButton>
-
-              <IconButton
-                surface="subtle"
                 label={`外观主题（当前：${prefs.theme === 'light' ? '浅色' : prefs.theme === 'dark' ? '深色' : '跟随系统'}）`}
                 onClick={cycleTheme}
               >
@@ -1211,7 +1161,6 @@ export function App() {
                 }
                 pureDesktopActive={hardwareProfile?.showDesktopIcons === false}
                 systemDarkMode={hardwareProfile?.systemDarkMode ?? false}
-                floatingBallActive={prefs.showFloatingBall}
                 onRunCheckup={handleRunCheckup}
                 onNavigate={navigateTo}
                 onOpenApp={jumpToApp}
@@ -1219,7 +1168,6 @@ export function App() {
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
                 onOpenSystemPane={handleOpenSystemPane}
                 onToggleKeepAwake={handleToggleOverviewKeepAwake}
-                onToggleFloatingBall={() => void handleToggleFloatingBall()}
                 onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
                 onNotify={notify}
               />
