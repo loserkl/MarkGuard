@@ -296,7 +296,7 @@ export function StorageView({
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">空间清理</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary">
-              可视化空间透视、智能缓存清理、沉睡开发产物（node_modules / target）与重复大文件一站式治理，全程可逆隔离
+              清理系统缓存、查看目录占比、定位开发依赖与大文件，清理前自动备份到隔离箱
             </p>
           </div>
           <Button
@@ -346,7 +346,7 @@ export function StorageView({
               </div>
               {devArtifacts !== null && (
                 <div>
-                  <div className="text-2xs text-ink-tertiary">沉睡开发产物</div>
+                  <div className="text-2xs text-ink-tertiary">开发依赖</div>
                   <div className="mt-0.5 text-sm font-semibold text-violet">
                     {formatBytes(devTotal)}
                   </div>
@@ -370,24 +370,24 @@ export function StorageView({
         <section className="mg-card overflow-hidden">
           <div className="px-4 pt-3">
             <UnderlineTabs
-              ariaLabel="切换智能清理、空间透视、开发产物与大文件"
+              ariaLabel="切换缓存清理、目录占比、开发依赖与大文件"
               value={tab}
               onChange={setTab}
               options={[
                 {
                   value: 'caches',
-                  label: '智能清理',
+                  label: '缓存清理',
                   count: snapshot?.categories.length ?? 0,
                   icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
                   value: 'lens',
-                  label: '空间透视',
+                  label: '目录占比',
                   icon: <PieChart className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
                   value: 'dev',
-                  label: '开发产物清理',
+                  label: '开发依赖',
                   count: devArtifacts ? devArtifacts.length : undefined,
                   icon: <Code2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
@@ -413,7 +413,7 @@ export function StorageView({
               <EmptyState
                 icon={<HardDrive className="h-5 w-5" strokeWidth={1.75} />}
                 title="未发现明显可清理的缓存目录"
-                description="你的缓存目录非常干净，可切换至「空间透视」或「开发产物清理」继续深度排查。"
+                description="缓存很干净，可切换至「目录占比」或「开发依赖」继续查看。"
               />
             ) : (
               <div>
@@ -439,7 +439,7 @@ export function StorageView({
                       onClick={() =>
                         setConfirmBatch({
                           title: `确认一键清理 ${selectedCategories.length} 类缓存`,
-                          label: '智能缓存批量清理',
+                          label: '缓存清理',
                           description: `将把勾选的 ${selectedCategories.map((c) => c.name).join('、')}（共 ${selectedCatPaths.length} 个项目，约 ${formatBytes(selectedCatBytes)}）移入本地隔离箱，随时可恢复。`,
                           detailCode: selectedCategories.map((c) => c.path).join('\n'),
                           paths: selectedCatPaths,
@@ -758,8 +758,8 @@ export function StorageView({
                     variant="accent"
                     onClick={() =>
                       setConfirmBatch({
-                        title: `确认清理 ${selectedDevItems.length} 个沉睡开发产物`,
-                        label: '开发产物批量清理',
+                        title: `确认清理 ${selectedDevItems.length} 个开发依赖目录`,
+                        label: '开发依赖清理',
                         description: `将把勾选的 ${selectedDevItems.length} 个依赖/构建目录（共 ${formatBytes(selectedDevBytes)}）移入本地隔离箱。不影响源码，后续可通过 npm install / cargo build 随时重建，也可从隔离箱原位恢复。`,
                         detailCode: selectedDevItems.map((d) => d.path).join('\n'),
                         paths: selectedDevItems.map((d) => d.path),
@@ -782,7 +782,7 @@ export function StorageView({
               ) : !devArtifacts || devArtifacts.length === 0 ? (
                 <EmptyState
                   icon={<Code2 className="h-5 w-5" strokeWidth={1.75} />}
-                  title="未发现超过 5 MB 的沉睡开发依赖目录"
+                  title="未发现超过 5 MB 的开发依赖目录"
                   description="你可以在上方输入你的代码工作区路径（如 ~/Work）定向扫描 node_modules、target 和 .venv。"
                 />
               ) : (
@@ -812,7 +812,7 @@ export function StorageView({
                                 {item.kind}
                               </Badge>
                               <span className="text-2xs text-ink-tertiary font-num">
-                                {item.idleDays === 0 ? '今天活跃' : `已沉睡 ${item.idleDays} 天`}
+                                {item.idleDays === 0 ? '今天改动' : `${item.idleDays} 天未改动`}
                               </span>
                             </div>
                             <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">

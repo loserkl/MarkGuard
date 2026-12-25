@@ -226,7 +226,7 @@ export function BatteryView({
                 </Badge>
               </div>
               <p className="text-xs leading-relaxed text-ink-secondary">
-                可选择屏幕常亮（投屏/看文档）或仅阻止系统休眠（允许息屏、持续下载与编译）。退出应用时自动释放。
+                支持屏幕常亮或息屏防休眠，退出应用后自动恢复。
               </p>
 
               <div

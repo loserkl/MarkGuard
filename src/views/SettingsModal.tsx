@@ -421,12 +421,12 @@ export function SettingsModal({
                           </div>
                         </div>
                         <div className="rounded-md border border-line bg-card px-3 py-2.5">
-                          <div className="text-2xs text-ink-tertiary">采集引擎</div>
-                          <div className="mt-1 font-medium text-ok">原生 FFI 低功耗</div>
+                          <div className="text-2xs text-ink-tertiary">采集方式</div>
+                          <div className="mt-1 font-medium text-ok">原生接口 · 低功耗</div>
                         </div>
                         <div className="rounded-md border border-line bg-card px-3 py-2.5">
-                          <div className="text-2xs text-ink-tertiary">隐私与遥测</div>
-                          <div className="mt-1 font-medium text-ok">纯本地 · 零外联</div>
+                          <div className="text-2xs text-ink-tertiary">隐私保护</div>
+                          <div className="mt-1 font-medium text-ok">纯本地 · 不联网</div>
                         </div>
                       </div>
                     ) : (

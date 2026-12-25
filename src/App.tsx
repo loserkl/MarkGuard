@@ -72,7 +72,7 @@ const MONITOR_NAV: { id: NavView; label: string; subtitle: string }[] = [
 ]
 
 const CLEANUP_NAV: { id: NavView; label: string; subtitle: string }[] = [
-  { id: 'storage', label: '空间清理', subtitle: '智能缓存清理、空间透视与大文件查找' },
+  { id: 'storage', label: '空间清理', subtitle: '缓存清理、目录占比与大文件查找' },
   { id: 'startup', label: '应用与启动项', subtitle: '应用完整卸载、开机启动与残留清理' }
 ]
 
@@ -977,7 +977,7 @@ export function App() {
       <div className="flex h-screen w-screen overflow-hidden bg-window text-ink-primary">
         {/* MarkVault-style persistent collapsible navigation rail */}
         <aside
-          className={`flex shrink-0 flex-col border-r border-line bg-sidebar select-none z-sidebar transition-[width] duration-200 ${
+          className={`flex shrink-0 flex-col overflow-hidden border-r border-line bg-sidebar select-none z-sidebar transition-[width] duration-200 ${
             railCollapsed ? 'w-14' : 'w-52'
           }`}
         >

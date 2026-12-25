@@ -77,7 +77,7 @@ export function ToolboxView({
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">本机工具箱</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary">
-              查看笔记本完整硬件、存储卷与蓝牙外设电量，一键处理开会投屏、截图压缩与访达异常
+              查看本机硬件、磁盘与蓝牙电量，常用系统开关一键切换
             </p>
           </div>
           <div className="flex items-center gap-2">

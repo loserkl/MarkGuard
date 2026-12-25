@@ -108,9 +108,11 @@ export function OverviewView({
             <h1 className="font-display text-xl font-semibold text-ink-primary">概览</h1>
             <p className="mt-0.5 truncate text-xs text-ink-tertiary font-num">
               {overview
-                ? `${overview.hostName} · ${overview.osName} ${overview.osVersion} · ${overview.processCount} 进程${
-                    overview.proxySummary ? ` · 代理 ${overview.proxySummary}` : ''
-                  } · ${livePaused ? '已暂停' : '实时更新'}`
+                ? `${overview.hostName.replace(/\.local$/i, '')} · ${overview.osName} ${overview.osVersion} · ${overview.processCount} 进程${
+                    overview.proxySummary
+                      ? ` · 代理 ${overview.proxySummary.replace(/\s*\([^)]*\)\s*$/, '')}`
+                      : ''
+                  }${livePaused ? ' · 已暂停' : ''}`
                 : '正在读取本机状态…'}
             </p>
           </div>
@@ -148,12 +150,14 @@ export function OverviewView({
                 <span className="text-2xs text-ink-tertiary">—</span>
               )}
             </div>
-            <div className="flex items-baseline gap-1 font-display">
-              <span className="text-xl font-semibold text-ink-primary">{memParts.whole}</span>
-              {memParts.dec && (
-                <span className="text-sm font-medium text-ink-secondary">{memParts.dec}</span>
-              )}
-              <span className="text-xs font-medium text-ink-tertiary">
+            <div className="flex items-baseline font-display">
+              <span className="text-xl font-semibold text-ink-primary">
+                {memParts.whole}
+                {memParts.dec && (
+                  <span className="text-sm font-medium text-ink-secondary">{memParts.dec}</span>
+                )}
+              </span>
+              <span className="ml-1.5 text-xs font-medium text-ink-tertiary">
                 {memParts.unit}
                 {overview ? ` / ${formatBytes(overview.memoryTotalBytes)}` : ''}
               </span>
@@ -182,29 +186,30 @@ export function OverviewView({
             tabIndex={0}
             onClick={() => onNavigate('storage')}
             onKeyDown={(e) => e.key === 'Enter' && onNavigate('storage')}
-            className="mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
+            className="group mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-secondary">磁盘可用</span>
-              <span className="inline-flex items-center text-2xs font-medium text-accent-ink">
+              <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
                 清理
                 <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
               </span>
             </div>
-            <div className="flex items-baseline gap-1 font-display">
-              <span className="text-xl font-semibold text-ink-primary">{diskParts.whole}</span>
-              {diskParts.dec && (
-                <span className="text-sm font-medium text-ink-secondary">{diskParts.dec}</span>
-              )}
-              <span className="text-xs font-medium text-ink-tertiary">
-                {diskParts.unit}
-                {overview ? ` / ${formatBytes(overview.diskTotalBytes)}` : ''}
+            <div className="flex items-baseline font-display">
+              <span className="text-xl font-semibold text-ink-primary">
+                {diskParts.whole}
+                {diskParts.dec && (
+                  <span className="text-sm font-medium text-ink-secondary">{diskParts.dec}</span>
+                )}
+              </span>
+              <span className="ml-1.5 text-xs font-medium text-ink-tertiary">
+                {diskParts.unit} 可用
               </span>
             </div>
             <MicroBar percent={diskUsedPct} tone={diskUsedPct >= 88 ? 'danger' : 'accent'} />
             <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
               <span>已用 {diskUsedPct.toFixed(0)}%</span>
-              <span>本机系统卷</span>
+              <span>{overview ? `共 ${formatBytes(overview.diskTotalBytes)}` : '—'}</span>
             </div>
           </div>
 
@@ -214,11 +219,11 @@ export function OverviewView({
             tabIndex={0}
             onClick={() => onNavigate('battery')}
             onKeyDown={(e) => e.key === 'Enter' && onNavigate('battery')}
-            className="mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
+            className="group mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-secondary">电池与功耗</span>
-              <span className="inline-flex items-center text-2xs font-medium text-accent-ink">
+              <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
                 详情
                 <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
               </span>
@@ -447,7 +452,7 @@ export function OverviewView({
                     </div>
 
                     <div className="hidden sm:block w-16 shrink-0">
-                      <MicroBar percent={relPct} tone={idx === 0 ? 'accent' : 'ink'} />
+                      <MicroBar percent={relPct} tone="accent" />
                     </div>
 
                     <div className="w-16 shrink-0 font-num text-right">
@@ -484,18 +489,8 @@ export function OverviewView({
             </div>
 
             <div className="mt-2 flex items-center justify-between border-t border-line-hairline pt-2 text-2xs text-ink-tertiary font-num">
-              <span>共 {topAppGroups.length} 个应用组</span>
-              <div
-                data-composite-row="true"
-                role="button"
-                tabIndex={0}
-                onClick={() => onNavigate('processes')}
-                onKeyDown={(e) => e.key === 'Enter' && onNavigate('processes')}
-                className="inline-flex cursor-pointer items-center gap-0.5 font-medium text-accent-ink hover:underline mg-focus"
-              >
-                进入进程管理
-                <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
-              </div>
+              <span>共 {topAppGroups.length} 个应用</span>
+              <span>总占用 {overview ? formatBytes(overview.memoryUsedBytes) : '—'}</span>
             </div>
           </div>
         </section>
@@ -504,9 +499,9 @@ export function OverviewView({
         <section className="grid grid-cols-1 gap-3 lg:grid-cols-12 items-stretch">
           <div className="mg-card lg:col-span-7 flex flex-col">
             <div className="flex items-center justify-between border-b border-line-hairline px-3.5 py-2.5">
-              <h2 className="text-sm font-semibold text-ink-primary">巡检与风险发现</h2>
+              <h2 className="text-sm font-semibold text-ink-primary">安全检查</h2>
               <Badge tone={actionableCount > 0 ? 'warn' : 'safe'}>
-                {actionableCount > 0 ? `${actionableCount} 项待核对` : '状态良好'}
+                {actionableCount > 0 ? `${actionableCount} 项需关注` : '状态正常'}
               </Badge>
             </div>
 
@@ -559,7 +554,7 @@ export function OverviewView({
 
           <div className="mg-card lg:col-span-5 flex flex-col">
             <div className="flex items-center justify-between border-b border-line-hairline px-3.5 py-2.5">
-              <h2 className="text-sm font-semibold text-ink-primary">系统与网络状态</h2>
+              <h2 className="text-sm font-semibold text-ink-primary">本机状态</h2>
               <span className="text-2xs text-ink-tertiary">{livePaused ? '已暂停' : '实时'}</span>
             </div>
 
@@ -584,7 +579,7 @@ export function OverviewView({
               </div>
 
               <div className="flex items-center justify-between py-2.5">
-                <span className="text-ink-secondary">磁盘加密</span>
+                <span className="text-ink-secondary">磁盘加密 (FileVault)</span>
                 <Badge
                   tone={
                     checkup?.diskEncryptionEnabled === true
@@ -595,7 +590,7 @@ export function OverviewView({
                   }
                 >
                   {checkup?.diskEncryptionEnabled === true
-                    ? 'FileVault 已开'
+                    ? '已开启'
                     : checkup?.diskEncryptionEnabled === false
                       ? '未开启'
                       : '未知'}
@@ -611,11 +606,14 @@ export function OverviewView({
                 className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">监听端口</span>
-                <span className="font-medium text-ink-primary">
-                  {overview?.listeningPortCount ?? 0} 个
-                  {(overview?.exposedPortCount ?? 0) > 0 && (
-                    <span className="ml-1.5 text-warn">({overview?.exposedPortCount} 暴露)</span>
-                  )}
+                <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
+                  <span>
+                    {overview?.listeningPortCount ?? 0} 个
+                    {(overview?.exposedPortCount ?? 0) > 0 && (
+                      <span className="ml-1.5 text-warn">({overview?.exposedPortCount} 暴露)</span>
+                    )}
+                  </span>
+                  <ChevronRight className="h-3 w-3 text-ink-tertiary" strokeWidth={1.75} />
                 </span>
               </div>
 
@@ -628,13 +626,16 @@ export function OverviewView({
                 className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">开机启动项</span>
-                <span className="font-medium text-ink-primary">
-                  {overview?.startupItemCount ?? 0} 项
-                  {(overview?.orphanStartupCount ?? 0) > 0 && (
-                    <span className="ml-1.5 text-danger">
-                      ({overview?.orphanStartupCount} 缺失)
-                    </span>
-                  )}
+                <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
+                  <span>
+                    {overview?.startupItemCount ?? 0} 项
+                    {(overview?.orphanStartupCount ?? 0) > 0 && (
+                      <span className="ml-1.5 text-danger">
+                        ({overview?.orphanStartupCount} 缺失)
+                      </span>
+                    )}
+                  </span>
+                  <ChevronRight className="h-3 w-3 text-ink-tertiary" strokeWidth={1.75} />
                 </span>
               </div>
 
@@ -647,9 +648,12 @@ export function OverviewView({
                 className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">实时联网</span>
-                <span className="font-medium text-ink-primary">
-                  ↑ {overview ? formatRate(overview.uploadBytesPerSec) : '0 B/s'} · ↓{' '}
-                  {overview ? formatRate(overview.downloadBytesPerSec) : '0 B/s'}
+                <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
+                  <span>
+                    ↑ {overview ? formatRate(overview.uploadBytesPerSec) : '0 B/s'} · ↓{' '}
+                    {overview ? formatRate(overview.downloadBytesPerSec) : '0 B/s'}
+                  </span>
+                  <ChevronRight className="h-3 w-3 text-ink-tertiary" strokeWidth={1.75} />
                 </span>
               </div>
 
@@ -662,10 +666,13 @@ export function OverviewView({
                 className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">防休眠状态</span>
-                <span className="font-medium text-ink-primary">
-                  {(overview?.sleepBlockerCount ?? 0) > 0
-                    ? `${overview?.sleepBlockerCount} 项阻止休眠`
-                    : '正常休眠'}
+                <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
+                  <span>
+                    {(overview?.sleepBlockerCount ?? 0) > 0
+                      ? `${overview?.sleepBlockerCount} 项阻止休眠`
+                      : '正常休眠'}
+                  </span>
+                  <ChevronRight className="h-3 w-3 text-ink-tertiary" strokeWidth={1.75} />
                 </span>
               </div>
             </div>

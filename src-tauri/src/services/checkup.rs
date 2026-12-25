@@ -47,8 +47,8 @@ pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
         findings.push(CheckupFinding {
             id: "exposed-warn-ports".to_string(),
             category: "监听端口".to_string(),
-            title: format!("{} 个服务端口监听了 0.0.0.0", warn_ports.len()),
-            detail: "如仅用于本机调试，建议改为绑定 127.0.0.1。".to_string(),
+            title: format!("{} 个端口对外网开放", warn_ports.len()),
+            detail: "仅用于本机调试时，建议改为监听 127.0.0.1".to_string(),
             risk: RiskLevel::Warn,
             action_hint: "可在「进程与端口」核对监听地址".to_string(),
             target_view: "processes".to_string(),
@@ -61,8 +61,8 @@ pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
         findings.push(CheckupFinding {
             id: "orphan-startups".to_string(),
             category: "启动项".to_string(),
-            title: format!("{} 个启动项对应的程序文件已缺失", orphan_startups.len()),
-            detail: "通常是软件卸载后遗留的配置，系统每次开机仍会尝试拉起。".to_string(),
+            title: format!("{} 个失效的开机启动项", orphan_startups.len()),
+            detail: "对应软件已卸载，残留配置可安全禁用清理".to_string(),
             risk: RiskLevel::Warn,
             action_hint: "可在「启动项」中禁用并备份至隔离箱".to_string(),
             target_view: "startup".to_string(),
@@ -80,11 +80,8 @@ pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
         findings.push(CheckupFinding {
             id: "unsigned-startups".to_string(),
             category: "代码签名".to_string(),
-            title: format!(
-                "{} 个开机启动程序未通过代码签名校验",
-                unsigned_startups.len()
-            ),
-            detail: "可能是自编译工具或本地脚本，建议确认来源。".to_string(),
+            title: format!("{} 个未签名启动项", unsigned_startups.len()),
+            detail: "如为自用脚本或本地工具，可加入信任名单".to_string(),
             risk: RiskLevel::Warn,
             action_hint: "可在「启动项」核实文件路径".to_string(),
             target_view: "startup".to_string(),
@@ -122,8 +119,8 @@ pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
         findings.push(CheckupFinding {
             id: "unread-sentinel-alerts".to_string(),
             category: "变更记录".to_string(),
-            title: format!("{} 条未读的启动项变更提醒", unread_alerts),
-            detail: "近期检测到新的开机启动配置，建议核对是否为本人操作。".to_string(),
+            title: format!("{} 条未读变更提醒", unread_alerts),
+            detail: "近期检测到启动项或系统状态变动".to_string(),
             risk: RiskLevel::Warn,
             action_hint: "可在「隔离箱」查看记录".to_string(),
             target_view: "audit".to_string(),

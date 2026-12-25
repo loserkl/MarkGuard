@@ -21,6 +21,7 @@ const DEV_CATEGORIES = new Set(['开发运行环境', '本地数据库', '开发
 const NET_CATEGORIES = new Set(['网络代理', '企业 VPN', '企业网络', '远程控制'])
 const SYS_CATEGORIES = new Set([
   '系统核心',
+  '网页渲染',
   '系统网页引擎',
   '系统索引',
   '系统网络',

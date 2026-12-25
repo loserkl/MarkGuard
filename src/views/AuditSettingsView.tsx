@@ -243,7 +243,7 @@ export function AuditSettingsView({
             <h2 className="text-sm font-semibold text-ink-primary">安全隔离说明</h2>
           </div>
           <p className="text-xs leading-relaxed text-ink-secondary">
-            MavltGuard 从不直接永久删除你的文件。禁用的启动项、卸载的应用本体与清理的缓存都会先安全移入本地隔离箱，确认无误后再由你手动清空。
+            禁用的启动项、卸载的应用和清理的缓存都会先暂存在这里，确认无误后再手动清空。
           </p>
           <div className="grid grid-cols-2 gap-2.5 text-xs font-num">
             <div className="rounded-sm border border-line-hairline bg-chrome px-3 py-2">

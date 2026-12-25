@@ -492,7 +492,7 @@ impl GuardServices {
                     event_type: "health_low_disk".to_string(),
                     severity: RiskLevel::Warn,
                     title: format!("磁盘可用空间不足（仅剩 {avail_gb:.1} GB）"),
-                    detail: "建议前往「空间清理」扫描缓存、沉睡开发产物或重复大文件，释放可用空间以防系统变卡。".to_string(),
+                    detail: "建议前往「空间清理」扫描缓存、开发依赖或重复大文件，释放可用空间以防系统变卡。".to_string(),
                     target_id: None,
                     created_at: Utc::now().to_rfc3339(),
                     dismissed: false,

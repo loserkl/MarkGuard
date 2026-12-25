@@ -114,6 +114,27 @@ export function MercuryAreaChart({
 
   const axisStops = [0.06, 0.35, 0.65, 0.94]
   const gridStops = [0.25, 0.5, 0.75]
+  const axisLabels = (() => {
+    const uniqueCount = new Set(rawTs).size
+    if (uniqueCount === 0) return ['', '', '', '']
+    if (uniqueCount === 1) return ['', '', '', rawTs[rawTs.length - 1]?.slice(0, 8) ?? '']
+    if (rawTs.length < 8) {
+      return [
+        rawTs[0]?.slice(0, 8) ?? '',
+        '',
+        '',
+        rawTs[rawTs.length - 1]?.slice(0, 8) ?? ''
+      ]
+    }
+    const seen = new Set<string>()
+    return axisStops.map((r) => {
+      const idx = Math.min(slots - 1, Math.round(r * (slots - 1)))
+      const label = tsFull[idx]?.slice(0, 8) ?? ''
+      if (!label || seen.has(label)) return ''
+      seen.add(label)
+      return label
+    })
+  })()
 
   return (
     <div className="select-none">
@@ -246,11 +267,10 @@ export function MercuryAreaChart({
         )}
       </div>
 
-      <div className="mt-2 flex items-center justify-between px-2 font-num text-2xs text-ink-tertiary">
-        {axisStops.map((r) => {
-          const idx = Math.min(slots - 1, Math.round(r * (slots - 1)))
-          return <span key={r}>{tsFull[idx]?.slice(0, 8) ?? '--:--:--'}</span>
-        })}
+      <div className="mt-2 flex items-center justify-between px-2 font-num text-2xs text-ink-tertiary min-h-4">
+        {axisStops.map((r, i) => (
+          <span key={r}>{axisLabels[i]}</span>
+        ))}
       </div>
     </div>
   )
@@ -445,15 +465,15 @@ export function MemoryBreakdownBar({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-ink-tertiary font-num">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          应用活跃 <span className="font-medium text-ink-secondary">{formatBytesFn(activeBytes)}</span>
+          活跃 <span className="font-medium text-ink-secondary">{formatBytesFn(activeBytes)}</span>
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-1.5 rounded-full bg-sky" />
-          系统联动 <span className="font-medium text-ink-secondary">{formatBytesFn(wiredBytes)}</span>
+          系统 <span className="font-medium text-ink-secondary">{formatBytesFn(wiredBytes)}</span>
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-1.5 rounded-full bg-violet" />
-          内存压缩 <span className="font-medium text-ink-secondary">{formatBytesFn(compressedBytes)}</span>
+          压缩 <span className="font-medium text-ink-secondary">{formatBytesFn(compressedBytes)}</span>
         </span>
       </div>
     </div>

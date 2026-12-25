@@ -21,8 +21,8 @@ const KNOWN_PROCESSES: &[KnownProcessInfo] = &[
     },
     KnownProcessInfo {
         pattern: "com.apple.webkit",
-        category: "系统网页引擎",
-        description: "macOS Safari / 系统内嵌 WebView 网页渲染与 GPU 合成子进程",
+        category: "网页渲染",
+        description: "macOS Safari / 系统内嵌 WebView 网页渲染与图形子进程",
     },
     KnownProcessInfo {
         pattern: "mds_stores",
@@ -383,6 +383,13 @@ pub fn group_processes_by_app(
 
 fn normalize_helper_name(raw: &str) -> String {
     let trimmed = raw.trim();
+    match trimmed {
+        "com.apple.WebKit.WebContent" => return "WebKit 网页内容".to_string(),
+        "com.apple.WebKit.GPU" => return "WebKit 图形渲染".to_string(),
+        "com.apple.WebKit.Networking" => return "WebKit 网络服务".to_string(),
+        "com.apple.appkit.xpc.openAndSavePanelService" => return "系统文件面板".to_string(),
+        _ => {}
+    }
     for suffix in [
         " Helper (Renderer)",
         " Helper (GPU)",
