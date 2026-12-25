@@ -324,8 +324,8 @@ export function ProcessesView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-3.5 pt-1.5">
-          <div className="flex items-center justify-between gap-2.5 border-b border-line">
+        <div className="shrink-0 px-3.5">
+          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="切换进程与端口视图"
@@ -353,7 +353,7 @@ export function ProcessesView({
               ]}
             />
             {tab === 'apps' && (
-              <div className="pb-1">
+              <div className="pb-1.5">
                 <DropdownSelect
                   ariaLabel="排序方式"
                   value={sortBy}
@@ -371,7 +371,7 @@ export function ProcessesView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 py-1.5">
+          <div className="flex min-h-10 flex-wrap items-center gap-1.5 py-1.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
@@ -463,47 +463,45 @@ export function ProcessesView({
               })}
           </div>
 
-          {tab === 'apps' && (
-            <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
-              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
-                <span className="text-ink-tertiary">应用 / 进程</span>
-                <span className="font-semibold text-ink-primary">
-                  {allGroups.length} / {liveSummary.totalProcs}
-                </span>
-              </div>
-              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
-                <span className="text-ink-tertiary">合计物理内存</span>
-                <span className="font-semibold text-ink-primary">
-                  {formatBytes(liveSummary.totalMem)}
-                </span>
-              </div>
-              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
-                <span className="text-ink-tertiary">合计 CPU</span>
-                <span className="font-semibold text-ink-primary">
-                  {formatPercent(liveSummary.totalCpu)}
-                </span>
-              </div>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={false}
-                onClick={() => {
-                  setTab('ports')
-                  setPortFilter('exposed')
-                }}
-                className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus"
-              >
-                <span className="text-ink-tertiary">对外暴露端口</span>
-                <span
-                  className={`font-semibold ${
-                    portCounts.exposed > 0 ? 'text-warn' : 'text-ok'
-                  }`}
-                >
-                  {portCounts.exposed} 个
-                </span>
-              </button>
+          <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
+            <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
+              <span className="text-ink-tertiary">应用 / 进程</span>
+              <span className="font-semibold text-ink-primary">
+                {allGroups.length} / {liveSummary.totalProcs}
+              </span>
             </div>
-          )}
+            <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
+              <span className="text-ink-tertiary">合计物理内存</span>
+              <span className="font-semibold text-ink-primary">
+                {formatBytes(liveSummary.totalMem)}
+              </span>
+            </div>
+            <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
+              <span className="text-ink-tertiary">合计 CPU</span>
+              <span className="font-semibold text-ink-primary">
+                {formatPercent(liveSummary.totalCpu)}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'ports' && portFilter === 'exposed'}
+              onClick={() => {
+                setTab('ports')
+                setPortFilter('exposed')
+              }}
+              className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus"
+            >
+              <span className="text-ink-tertiary">对外暴露端口</span>
+              <span
+                className={`font-semibold ${
+                  portCounts.exposed > 0 ? 'text-warn' : 'text-ok'
+                }`}
+              >
+                {portCounts.exposed} 个
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Tab 1: Apps Table */}

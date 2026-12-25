@@ -217,8 +217,8 @@ export function NetworkView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-3.5 pt-1.5">
-          <div className="flex items-center justify-between gap-2.5 border-b border-line">
+        <div className="shrink-0 px-3.5">
+          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="筛选连接类型"
@@ -263,7 +263,7 @@ export function NetworkView({
                 }
               ]}
             />
-            <div className="flex items-center gap-2.5 pb-1 text-xs font-num">
+            <div className="flex items-center gap-2.5 pb-1.5 text-xs font-num">
               <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
                 <ArrowUp className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
                 {snapshot ? formatRate(snapshot.totalUploadBytesPerSec) : '0 B/s'}
@@ -275,7 +275,7 @@ export function NetworkView({
             </div>
           </div>
 
-          <div className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 py-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search
@@ -324,19 +324,19 @@ export function NetworkView({
 
           {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && snapshot && (
             <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
-              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+              <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
                 <span className="text-ink-tertiary">实时上传</span>
                 <span className="font-semibold text-accent">
                   {formatRate(snapshot.totalUploadBytesPerSec)}
                 </span>
               </div>
-              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+              <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
                 <span className="text-ink-tertiary">实时下载</span>
                 <span className="font-semibold text-emerald">
                   {formatRate(snapshot.totalDownloadBytesPerSec)}
                 </span>
               </div>
-              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+              <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
                 <span className="text-ink-tertiary">活跃应用 / 公网</span>
                 <span className="font-semibold text-ink-primary">
                   {snapshot.activeAppCount} / {snapshot.publicConnectionCount}
@@ -351,7 +351,7 @@ export function NetworkView({
                   void navigator.clipboard.writeText(snapshot.localIp)
                   onNotify('ok', `已复制本机 IP：${snapshot.localIp}`)
                 }}
-                className="mg-subtile flex items-center justify-between gap-1 px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus"
+                className="mg-subtile flex h-7 items-center justify-between gap-1 px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus"
               >
                 <span className="text-ink-tertiary shrink-0">本机 IP</span>
                 <span className="truncate font-mono-code font-medium text-ink-primary">

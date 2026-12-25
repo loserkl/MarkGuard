@@ -322,94 +322,41 @@ export function StartupView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-3.5 pt-1.5">
-          <UnderlineTabs
-            ariaLabel="切换应用卸载、开机启动与卸载残留"
-            value={tab}
-            onChange={(next) => {
-              setTab(next)
-              if (next === 'apps' && installedApps.length === 0) onRefreshApps()
-              if (next === 'residue' && residueGroups.length === 0) onScanResidues()
-            }}
-            options={[
-              {
-                value: 'apps',
-                label: '应用卸载',
-                count: installedApps.length,
-                icon: <Package className="h-3.5 w-3.5" strokeWidth={1.75} />
-              },
-              {
-                value: 'startup',
-                label: '开机启动',
-                count: startupItems.length,
-                icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
-              },
-              {
-                value: 'residue',
-                label: '卸载残留',
-                count: residueGroups.length,
-                icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-              }
-            ]}
-          />
-
-          <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-num">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'apps'}
-              onClick={() => {
-                setTab('apps')
-                if (installedApps.length === 0) onRefreshApps()
+        <div className="shrink-0 px-3.5">
+          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
+            <UnderlineTabs
+              className="border-b-0"
+              ariaLabel="切换应用卸载、开机启动与卸载残留"
+              value={tab}
+              onChange={(next) => {
+                setTab(next)
+                if (next === 'apps' && installedApps.length === 0) onRefreshApps()
+                if (next === 'residue' && residueGroups.length === 0) onScanResidues()
               }}
-              className={`mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus ${
-                tab === 'apps' ? 'border-accent-bd' : ''
-              }`}
-            >
-              <span className="text-ink-tertiary">已装应用</span>
-              <span className="font-semibold text-ink-primary">
-                {installedApps.length} · {formatBytes(totalAppsSize)}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'startup'}
-              onClick={() => setTab('startup')}
-              className={`mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus ${
-                tab === 'startup' ? 'border-accent-bd' : ''
-              }`}
-            >
-              <span className="text-ink-tertiary">开机启动</span>
-              <span className="font-semibold text-ink-primary">
-                {counts.all}
-                {counts.orphan > 0 && (
-                  <span className="ml-1 text-danger">({counts.orphan} 失效)</span>
-                )}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'residue'}
-              onClick={() => {
-                setTab('residue')
-                if (residueGroups.length === 0) onScanResidues()
-              }}
-              className={`mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus ${
-                tab === 'residue' ? 'border-accent-bd' : ''
-              }`}
-            >
-              <span className="text-ink-tertiary">卸载残留</span>
-              <span className="font-semibold text-ink-primary">
-                {residueGroups.length > 0
-                  ? `${residueGroups.length} · ${formatBytes(totalResidueSize)}`
-                  : '点击扫描'}
-              </span>
-            </button>
+              options={[
+                {
+                  value: 'apps',
+                  label: '应用卸载',
+                  count: installedApps.length,
+                  icon: <Package className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'startup',
+                  label: '开机启动',
+                  count: startupItems.length,
+                  icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'residue',
+                  label: '卸载残留',
+                  count: residueGroups.length,
+                  icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                }
+              ]}
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 py-1.5">
+          <div className="flex min-h-10 flex-wrap items-center gap-1.5 py-1.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
@@ -423,7 +370,7 @@ export function StartupView({
                 placeholder={
                   tab === 'apps' ? '筛选已安装应用名称或标识…' : '筛选软件名或服务标识…'
                 }
-                className="h-7 w-52 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
               />
             </div>
 
@@ -568,6 +515,62 @@ export function StartupView({
                 )}
               </>
             )}
+          </div>
+
+          <div className="mb-1.5 grid grid-cols-3 gap-1.5 font-num">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'apps'}
+              onClick={() => {
+                setTab('apps')
+                if (installedApps.length === 0) onRefreshApps()
+              }}
+              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
+                tab === 'apps' ? 'border-accent-bd' : ''
+              }`}
+            >
+              <span className="text-ink-tertiary">已装应用</span>
+              <span className="font-semibold text-ink-primary">
+                {installedApps.length} · {formatBytes(totalAppsSize)}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'startup'}
+              onClick={() => setTab('startup')}
+              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
+                tab === 'startup' ? 'border-accent-bd' : ''
+              }`}
+            >
+              <span className="text-ink-tertiary">开机启动</span>
+              <span className="font-semibold text-ink-primary">
+                {counts.all}
+                {counts.orphan > 0 && (
+                  <span className="ml-1 text-danger">({counts.orphan} 失效)</span>
+                )}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'residue'}
+              onClick={() => {
+                setTab('residue')
+                if (residueGroups.length === 0) onScanResidues()
+              }}
+              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
+                tab === 'residue' ? 'border-accent-bd' : ''
+              }`}
+            >
+              <span className="text-ink-tertiary">卸载残留</span>
+              <span className="font-semibold text-ink-primary">
+                {residueGroups.length > 0
+                  ? `${residueGroups.length} · ${formatBytes(totalResidueSize)}`
+                  : '点击扫描'}
+              </span>
+            </button>
           </div>
         </div>
 

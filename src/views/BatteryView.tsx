@@ -136,7 +136,7 @@ export function BatteryView({
       <div className="w-full px-3.5 py-2.5 space-y-2.5">
         {/* Row 1: 4-Column Full-Width Laptop Power Telemetry */}
         <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
+          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-xs font-medium text-ink-secondary">当前电量</span>
               <div className="flex items-center gap-1.5">
@@ -172,7 +172,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
+          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">电池健康度</span>
               <div className="flex items-center gap-1.5">
@@ -216,7 +216,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
+          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">实时功耗</span>
               <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
@@ -236,7 +236,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
+          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">循环与温控</span>
               <Flame className="h-3.5 w-3.5 text-warn" strokeWidth={1.75} />

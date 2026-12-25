@@ -35,30 +35,42 @@ import { ToastStack, type ToastMessage } from './ui/Toast'
 import { TooltipProvider } from './ui/Tooltip'
 import { OverviewView } from './views/OverviewView'
 
-const ProcessesView = lazy(() =>
+const loadProcessesView = () =>
   import('./views/ProcessesView').then((m) => ({ default: m.ProcessesView }))
-)
-const BatteryView = lazy(() =>
+const loadBatteryView = () =>
   import('./views/BatteryView').then((m) => ({ default: m.BatteryView }))
-)
-const StorageView = lazy(() =>
+const loadStorageView = () =>
   import('./views/StorageView').then((m) => ({ default: m.StorageView }))
-)
-const ToolboxView = lazy(() =>
+const loadToolboxView = () =>
   import('./views/ToolboxView').then((m) => ({ default: m.ToolboxView }))
-)
-const StartupView = lazy(() =>
+const loadStartupView = () =>
   import('./views/StartupView').then((m) => ({ default: m.StartupView }))
-)
-const NetworkView = lazy(() =>
+const loadNetworkView = () =>
   import('./views/NetworkView').then((m) => ({ default: m.NetworkView }))
-)
-const AuditSettingsView = lazy(() =>
+const loadAuditSettingsView = () =>
   import('./views/AuditSettingsView').then((m) => ({ default: m.AuditSettingsView }))
-)
-const SettingsModal = lazy(() =>
+const loadSettingsModal = () =>
   import('./views/SettingsModal').then((m) => ({ default: m.SettingsModal }))
-)
+
+const LAZY_VIEW_LOADERS = [
+  loadProcessesView,
+  loadBatteryView,
+  loadStorageView,
+  loadToolboxView,
+  loadStartupView,
+  loadNetworkView,
+  loadAuditSettingsView,
+  loadSettingsModal
+]
+
+const ProcessesView = lazy(loadProcessesView)
+const BatteryView = lazy(loadBatteryView)
+const StorageView = lazy(loadStorageView)
+const ToolboxView = lazy(loadToolboxView)
+const StartupView = lazy(loadStartupView)
+const NetworkView = lazy(loadNetworkView)
+const AuditSettingsView = lazy(loadAuditSettingsView)
+const SettingsModal = lazy(loadSettingsModal)
 
 const DEFAULT_PREFS: AppPreferences = {
   theme: 'auto',
@@ -563,9 +575,31 @@ export function App() {
     const quickSecondSample = window.setTimeout(() => {
       void loadOverview(false)
     }, 1600)
+    const preloadLazyChunks = () => {
+      for (const loader of LAZY_VIEW_LOADERS) {
+        void loader().catch(() => {})
+      }
+    }
+    const idleApi = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    let idleId: number | undefined
+    let preloadTimer: number | undefined
+    if (typeof idleApi.requestIdleCallback === 'function') {
+      idleId = idleApi.requestIdleCallback(preloadLazyChunks, { timeout: 1200 })
+    } else {
+      preloadTimer = window.setTimeout(preloadLazyChunks, 400)
+    }
     return () => {
       window.clearTimeout(deferredInit)
       window.clearTimeout(quickSecondSample)
+      if (idleId !== undefined && typeof idleApi.cancelIdleCallback === 'function') {
+        idleApi.cancelIdleCallback(idleId)
+      }
+      if (preloadTimer !== undefined) {
+        window.clearTimeout(preloadTimer)
+      }
     }
   }, [loadOverview, loadProcesses, loadStartup, handleRunCheckup])
 
@@ -1194,15 +1228,8 @@ export function App() {
             </div>
           </header>
 
-          <main key={view} className="mg-view-enter min-h-0 flex-1 overflow-hidden bg-window">
-            <Suspense
-              fallback={
-                <div className="p-4 space-y-2.5">
-                  <div className="mg-skeleton h-24 w-full" />
-                  <div className="mg-skeleton h-64 w-full" />
-                </div>
-              }
-            >
+          <main className="min-h-0 flex-1 overflow-hidden bg-window">
+            <Suspense fallback={<div className="h-full w-full bg-stage" />}>
             {view === 'overview' && (
               <OverviewView
                 overview={overview}

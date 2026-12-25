@@ -337,18 +337,3 @@
   background-color: var(--scroll-hover);
   border-width: 2px;
 }
-
-@keyframes mgViewEnter {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.mg-view-enter {
-  animation: mgViewEnter 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}

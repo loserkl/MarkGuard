@@ -408,7 +408,7 @@ export function AuditSettingsView({
 
         {/* Band 2: Structured Master-Detail Workspace Card */}
         <section className="mg-card overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line px-3.5 pt-1.5">
+          <div className="flex min-h-10 flex-wrap items-end justify-between gap-2.5 border-b border-line px-3.5">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="切换隔离箱与变更记录"

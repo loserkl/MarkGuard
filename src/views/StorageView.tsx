@@ -470,8 +470,9 @@ export function StorageView({
 
         {/* Main Card with 4 Flagship Tabs */}
         <section className="mg-card overflow-hidden">
-          <div className="px-3.5 pt-2">
+          <div className="flex h-10 items-end border-b border-line px-3.5">
             <UnderlineTabs
+              className="border-b-0"
               ariaLabel="切换缓存清理、目录占比、开发依赖与大文件"
               value={tab}
               onChange={setTab}
