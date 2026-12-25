@@ -59,7 +59,7 @@ import { BatteryView } from './views/BatteryView'
 import { NetworkView } from './views/NetworkView'
 import { OverviewView } from './views/OverviewView'
 import { ProcessesView } from './views/ProcessesView'
-import { SettingsView } from './views/SettingsView'
+import { SettingsModal } from './views/SettingsModal'
 import { StartupView } from './views/StartupView'
 import { StorageView } from './views/StorageView'
 import { ToolboxView } from './views/ToolboxView'
@@ -84,8 +84,7 @@ const SYSTEM_NAV: { id: NavView; label: string; subtitle: string }[] = [
 const ALL_NAV: { id: NavView; label: string; subtitle: string }[] = [
   ...MONITOR_NAV,
   ...CLEANUP_NAV,
-  ...SYSTEM_NAV,
-  { id: 'settings', label: '设置', subtitle: '外观、功耗、告警、开机自启与诊断' }
+  ...SYSTEM_NAV
 ]
 
 const DEFAULT_PREFS: AppPreferences = {
@@ -119,8 +118,6 @@ function NavIcon({ id, active }: { id: NavView; active?: boolean }) {
       return <Wrench className={cls} strokeWidth={1.75} />
     case 'audit':
       return <Archive className={cls} strokeWidth={1.75} />
-    case 'settings':
-      return <Settings className={cls} strokeWidth={1.75} />
   }
 }
 
@@ -142,6 +139,7 @@ export function App() {
       return false
     }
   })
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [launchAtLogin, setLaunchAtLogin] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
@@ -252,6 +250,24 @@ export function App() {
     })
   }, [])
 
+  const loadSettingsMeta = useCallback(async () => {
+    try {
+      const [diag, login] = await Promise.all([
+        guardApi.getSelfDiagnostics(),
+        guardApi.getLaunchAtLogin()
+      ])
+      setDiagnostics(diag)
+      setLaunchAtLogin(login)
+    } catch {
+      // Non-fatal
+    }
+  }, [])
+
+  const openSettingsModal = useCallback(() => {
+    setSettingsOpen(true)
+    void loadSettingsMeta()
+  }, [loadSettingsMeta])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -265,12 +281,16 @@ export function App() {
         toggleRail()
       } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault()
-        setView('settings')
+        setSettingsOpen((prev) => {
+          const next = !prev
+          if (next) void loadSettingsMeta()
+          return next
+        })
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggleRail])
+  }, [toggleRail, loadSettingsMeta])
 
   const loadOverview = useCallback(
     async (includeNet = false) => {
@@ -509,19 +529,6 @@ export function App() {
     return () => window.clearTimeout(quickSecondSample)
   }, [loadOverview, loadProcesses, loadStartup, handleRunCheckup])
 
-  const loadSettingsMeta = useCallback(async () => {
-    try {
-      const [diag, login] = await Promise.all([
-        guardApi.getSelfDiagnostics(),
-        guardApi.getLaunchAtLogin()
-      ])
-      setDiagnostics(diag)
-      setLaunchAtLogin(login)
-    } catch {
-      // Non-fatal
-    }
-  }, [])
-
   useEffect(() => {
     if (view === 'processes' && !processesSnap) loadProcesses(false)
     else if (view === 'battery' && !batterySnap) loadBattery(false)
@@ -532,7 +539,6 @@ export function App() {
       if (startupItems.length === 0) loadStartup()
     } else if (view === 'network' && !networkSnap) loadNetwork(false)
     else if (view === 'audit') loadAudit()
-    else if (view === 'settings') void loadSettingsMeta()
   }, [
     view,
     processesSnap,
@@ -549,8 +555,7 @@ export function App() {
     loadInstalledApps,
     loadStartup,
     loadNetwork,
-    loadAudit,
-    loadSettingsMeta
+    loadAudit
   ])
 
   useEffect(() => {
@@ -794,10 +799,8 @@ export function App() {
       void loadStartup()
     } else if (view === 'network') {
       void loadNetwork(false)
-    } else if (view === 'audit') {
-      void loadAudit()
     } else {
-      void loadSettingsMeta()
+      void loadAudit()
     }
   }
 
@@ -1062,16 +1065,16 @@ export function App() {
                     type="button"
                     role="tab"
                     aria-label="设置"
-                    aria-selected={view === 'settings'}
-                    onClick={() => setView('settings')}
+                    aria-selected={settingsOpen}
+                    onClick={openSettingsModal}
                     className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors mg-focus ${
-                      view === 'settings'
+                      settingsOpen
                         ? 'bg-navActive text-ink-primary'
                         : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
                     }`}
                   >
                     <Settings
-                      className={`h-4 w-4 ${view === 'settings' ? 'text-accent' : 'text-ink-tertiary'}`}
+                      className={`h-4 w-4 ${settingsOpen ? 'text-accent' : 'text-ink-tertiary'}`}
                       strokeWidth={1.75}
                     />
                   </button>
@@ -1087,16 +1090,16 @@ export function App() {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={view === 'settings'}
-                  onClick={() => setView('settings')}
+                  aria-selected={settingsOpen}
+                  onClick={openSettingsModal}
                   className={`flex h-8 flex-1 items-center gap-2.5 rounded-sm px-2.5 text-xs transition-colors mg-focus ${
-                    view === 'settings'
+                    settingsOpen
                       ? 'bg-navActive text-ink-primary font-semibold'
                       : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
                   }`}
                 >
                   <Settings
-                    className={`h-4 w-4 shrink-0 ${view === 'settings' ? 'text-accent' : 'text-ink-tertiary'}`}
+                    className={`h-4 w-4 shrink-0 ${settingsOpen ? 'text-accent' : 'text-ink-tertiary'}`}
                     strokeWidth={1.75}
                   />
                   <span>设置</span>
@@ -1208,7 +1211,6 @@ export function App() {
                 onOpenApp={jumpToApp}
                 onOpenPorts={jumpToPorts}
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
-                onOpenAppUninstaller={() => jumpToStartup(undefined, undefined, 'apps')}
               />
             )}
             {view === 'processes' && (
@@ -1318,19 +1320,7 @@ export function App() {
                 onPurgeAll={handlePurgeAllQuarantined}
                 onDismissEvent={handleDismissEvent}
                 onRevealPath={handleRevealPath}
-                onOpenSettings={() => setView('settings')}
-              />
-            )}
-            {view === 'settings' && (
-              <SettingsView
-                prefs={prefs}
-                diagnostics={diagnostics}
-                launchAtLogin={launchAtLogin}
-                onSavePrefs={handleSavePrefs}
-                onToggleLaunchAtLogin={handleToggleLaunchAtLogin}
-                onResetPrefs={handleResetPrefs}
-                onRevealPath={handleRevealPath}
-                onOpenAudit={() => setView('audit')}
+                onOpenSettings={openSettingsModal}
               />
             )}
           </main>
@@ -1467,6 +1457,22 @@ export function App() {
                         <span className="text-2xs text-ink-tertiary">{item.subtitle}</span>
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={settingsOpen}
+                      onClick={() => {
+                        setPaletteOpen(false)
+                        openSettingsModal()
+                      }}
+                      className="flex w-full items-center justify-between rounded-sm px-2.5 py-2 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                    >
+                      <span className="flex items-center gap-2.5 font-medium text-ink-primary">
+                        <Settings className="h-4 w-4 shrink-0 text-ink-tertiary" strokeWidth={1.75} />
+                        偏好设置
+                      </span>
+                      <span className="text-2xs text-ink-tertiary">⌘ ,</span>
+                    </button>
                   </div>
                 )}
 
@@ -1484,6 +1490,21 @@ export function App() {
           </Dialog.Portal>
         </Dialog.Root>
 
+        <SettingsModal
+          open={settingsOpen}
+          onOpenChange={(next) => {
+            setSettingsOpen(next)
+            if (next) void loadSettingsMeta()
+          }}
+          prefs={prefs}
+          diagnostics={diagnostics}
+          launchAtLogin={launchAtLogin}
+          onSavePrefs={handleSavePrefs}
+          onToggleLaunchAtLogin={handleToggleLaunchAtLogin}
+          onResetPrefs={handleResetPrefs}
+          onRevealPath={handleRevealPath}
+          onOpenAudit={() => setView('audit')}
+        />
         <ToastStack
           items={toasts}
           onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}

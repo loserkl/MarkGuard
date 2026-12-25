@@ -124,13 +124,11 @@ export function BatteryView({
         </div>
 
         {/* Row 1: 4-Column Full-Width Laptop Power Telemetry */}
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="mg-card-interactive p-3.5 space-y-2">
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">当前电量</span>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-ok-soft text-ok border border-ok-bd">
-                <BatteryIcon className="h-4 w-4" strokeWidth={1.75} />
-              </span>
+              <BatteryIcon className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
             </div>
             <div className="flex items-baseline gap-2">
               <span className="font-display text-2xl font-semibold text-ink-primary">
@@ -154,7 +152,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3.5 space-y-2">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">电池健康度</span>
               <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
@@ -166,17 +164,14 @@ export function BatteryView({
             </div>
             <TwoToneBar primaryPercent={health} />
             <div className="text-2xs text-ink-tertiary font-num">
-              当前最大容量 {snapshot?.maxCapacityMah ?? 0} / 设计 {snapshot?.designCapacityMah ?? 0}{' '}
-              mAh
+              最大容量 {snapshot?.maxCapacityMah ?? 0} / 设计 {snapshot?.designCapacityMah ?? 0} mAh
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3.5 space-y-2">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">实时功耗</span>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-accent-soft text-accent border border-accent-bd">
-                <Zap className="h-4 w-4" strokeWidth={1.75} />
-              </span>
+              <Zap className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-2xl font-semibold text-ink-primary">
@@ -193,12 +188,10 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3.5 space-y-2">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">循环次数与温控</span>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-warn-soft text-warn border border-warn-bd">
-                <Flame className="h-4 w-4" strokeWidth={1.75} />
-              </span>
+              <Flame className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-2xl font-semibold text-ink-primary">
@@ -207,7 +200,7 @@ export function BatteryView({
               <span className="text-sm font-medium text-ink-tertiary">次循环</span>
             </div>
             <div className="pt-2 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
-              <span>电池温度 {snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'}</span>
+              <span>温度 {snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'}</span>
               <span className="font-medium text-ink-secondary">
                 {snapshot?.thermalStatus ?? '正常'}
               </span>

@@ -8,7 +8,6 @@ export type NavView =
   | 'network'
   | 'toolbox'
   | 'audit'
-  | 'settings'
 
 export interface TelemetrySample {
   label: string
