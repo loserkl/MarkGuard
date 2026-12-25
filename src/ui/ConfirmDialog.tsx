@@ -34,7 +34,7 @@ export function ConfirmDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-backdrop bg-black/35 mg-anim-fade" />
+        <Dialog.Overlay className="fixed inset-0 z-backdrop mg-backdrop mg-anim-fade" />
         <Dialog.Content className="mg-surface-modal fixed left-1/2 top-1/2 z-confirm w-full max-w-md -translate-x-1/2 -translate-y-1/2 p-4 outline-none mg-anim-dialog">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -66,7 +66,7 @@ export function ConfirmDialog({
             </pre>
           )}
 
-          <div className="mt-5 flex items-center justify-end gap-2">
+          <div className="-mx-4 -mb-4 mt-4 flex items-center justify-end gap-2 rounded-b-xl border-t border-line-hairline bg-chrome/60 px-4 py-2.5">
             <Button variant="secondary" onClick={onCancel} disabled={busy}>
               取消
             </Button>

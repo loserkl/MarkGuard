@@ -219,7 +219,7 @@ export function NetworkView({
         </div>
 
         {/* Live Network Area Chart */}
-        <div className="shrink-0 border-t border-line-hairline px-4 py-1.5">
+        <div className="shrink-0 border-t border-line-hairline bg-stage/50 px-3.5 py-1.5">
           <MercuryAreaChart
             primaryValues={downSeries}
             secondaryValues={upSeries}
@@ -237,7 +237,7 @@ export function NetworkView({
           onMouseEnter={() => setHoveringList(true)}
           onMouseLeave={() => setHoveringList(false)}
         >
-          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-window pl-4 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
             <div className="flex items-center gap-2">
               <span>联网应用</span>
               {hoveringList && (
@@ -326,7 +326,7 @@ export function NetworkView({
       <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
         {activeApp ? (
           <>
-            <div className="px-4 pt-4 pb-1.5">
+            <div className="border-b border-line bg-card px-3.5 pt-3.5">
               <AppGlyph
                 name={activeApp.displayName}
                 category="网络"
@@ -345,7 +345,7 @@ export function NetworkView({
               </div>
 
               <UnderlineTabs
-                className="mt-3"
+                className="mt-3 border-b-0"
                 ariaLabel="切换联网详情页签"
                 value={drawerTab}
                 onChange={setDrawerTab}
@@ -365,11 +365,11 @@ export function NetworkView({
               />
             </div>
 
-            <div className="mg-scroll-pane flex-1 px-4 py-3.5">
+            <div className="mg-scroll-pane flex-1 p-3">
               {drawerTab === 'clusters' ? (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {providerClusters.map((cluster) => (
-                    <div key={cluster.provider} className="space-y-2">
+                    <div key={cluster.provider} className="mg-inset-card p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-ink-primary">
                           {cluster.provider}{' '}
@@ -379,11 +379,11 @@ export function NetworkView({
                           ↑ {formatBytes(cluster.bytesOut)} · ↓ {formatBytes(cluster.bytesIn)}
                         </span>
                       </div>
-                      <div className="divide-y divide-line-hairline rounded-sm border border-line bg-window px-3">
+                      <div className="divide-y divide-line-hairline border-t border-line-hairline pt-1">
                         {cluster.connections.slice(0, 8).map((conn, idx) => (
                           <div
                             key={`${conn.localAddr}-${conn.remoteAddr}-${idx}`}
-                            className="flex items-center justify-between gap-2 py-2 text-2xs"
+                            className="flex items-center justify-between gap-2 py-1.5 text-2xs"
                           >
                             <span className="truncate font-mono-code text-ink-secondary">
                               {conn.remoteAddr}
@@ -398,27 +398,29 @@ export function NetworkView({
                   ))}
                 </div>
               ) : (
-                <div className="space-y-3 text-xs">
-                  <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                    <span className="text-ink-tertiary">累计上传</span>
-                    <span className="font-num font-semibold text-ink-primary">
-                      {formatBytes(activeApp.bytesOutTotal)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                    <span className="text-ink-tertiary">累计下载</span>
-                    <span className="font-num font-semibold text-ink-primary">
-                      {formatBytes(activeApp.bytesInTotal)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                    <span className="text-ink-tertiary">连接说明</span>
-                    <span className="text-ink-secondary">{activeApp.riskReason}</span>
+                <div className="space-y-2.5 text-xs">
+                  <div className="mg-inset-card p-3 space-y-2">
+                    <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+                      <span className="text-ink-tertiary">累计上传</span>
+                      <span className="font-num font-semibold text-ink-primary">
+                        {formatBytes(activeApp.bytesOutTotal)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+                      <span className="text-ink-tertiary">累计下载</span>
+                      <span className="font-num font-semibold text-ink-primary">
+                        {formatBytes(activeApp.bytesInTotal)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+                      <span className="text-ink-tertiary">连接说明</span>
+                      <span className="text-ink-secondary">{activeApp.riskReason}</span>
+                    </div>
                   </div>
                   {activeApp.exePath && (
-                    <div className="border-t border-line-hairline pt-4 space-y-1.5">
-                      <div className="font-medium text-ink-primary">程序路径</div>
-                      <div className="rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs text-ink-secondary break-all select-all">
+                    <div className="mg-inset-card p-3 space-y-1.5">
+                      <div className="font-semibold text-ink-primary">程序路径</div>
+                      <div className="mg-subtile p-2.5 font-mono-code text-2xs text-ink-secondary break-all select-all">
                         {activeApp.exePath}
                       </div>
                     </div>
@@ -427,7 +429,7 @@ export function NetworkView({
               )}
             </div>
 
-            <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-inspector px-3.5">
+            <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
               <Button
                 size="md"
                 variant="ghost"

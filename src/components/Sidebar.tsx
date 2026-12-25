@@ -130,7 +130,7 @@ export function Sidebar({
                 onClick={() => onSelectView(item.id)}
                 className={`relative mx-auto flex h-8 w-8 items-center justify-center rounded-sm transition-colors mg-focus ${
                   active
-                    ? 'bg-navActive text-ink-primary'
+                    ? 'mg-nav-active text-ink-primary'
                     : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
                 }`}
               >
@@ -149,12 +149,18 @@ export function Sidebar({
             role="tab"
             aria-selected={active}
             onClick={() => onSelectView(item.id)}
-            className={`flex h-7 w-full items-center justify-between gap-2 rounded-sm px-2 text-xs transition-colors mg-focus ${
+            className={`relative flex h-7 w-full items-center justify-between gap-2 rounded-sm px-2 text-xs transition-colors mg-focus ${
               active
-                ? 'bg-navActive text-ink-primary font-semibold'
+                ? 'mg-nav-active text-ink-primary font-semibold'
                 : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
             }`}
           >
+            {active && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+              />
+            )}
             <span className="flex items-center gap-2 truncate">
               <NavIcon id={item.id} active={active} />
               <span className="truncate">{item.label}</span>
@@ -182,7 +188,7 @@ export function Sidebar({
       <div data-tauri-drag-region className="h-8 shrink-0" />
 
       <div
-        className={`flex items-center pb-2 ${
+        className={`flex items-center pb-2 mb-1.5 border-b border-line-hairline ${
           railCollapsed ? 'justify-center px-0' : 'gap-2 px-2.5'
         }`}
       >
@@ -192,7 +198,7 @@ export function Sidebar({
               src={appIconImg}
               alt="MavltGuard"
               draggable={false}
-              className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line select-none"
+              className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line shadow-sm select-none"
             />
           </Tooltip>
         ) : (
@@ -201,7 +207,7 @@ export function Sidebar({
               src={appIconImg}
               alt="MavltGuard"
               draggable={false}
-              className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line select-none"
+              className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line shadow-sm select-none"
             />
             <span className="font-display truncate text-sm font-semibold text-ink-primary">
               MavltGuard
@@ -229,15 +235,15 @@ export function Sidebar({
             side="right"
             content={`${statusText} · CPU ${overview ? formatPercent(overview.cpuPercent) : '—'} · 内存 ${overview ? formatBytes(overview.memoryUsedBytes) : '—'}`}
           >
-            <div className="flex h-7 w-7 items-center justify-center rounded-sm border border-line bg-card">
-              <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
+            <div className="mg-inset-card flex h-7 w-7 items-center justify-center">
+              <span className={`h-2 w-2 rounded-full ring-2 ring-accent/15 ${statusDotClass}`} />
             </div>
           </Tooltip>
         ) : (
-          <div className="rounded-md border border-line bg-card px-2 py-1.5 space-y-0.5">
+          <div className="mg-inset-card px-2 py-1.5 space-y-0.5">
             <div className="flex items-center justify-between text-2xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary truncate">
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ring-2 ring-accent/10 ${statusDotClass}`} />
                 <span className="truncate">{statusText}</span>
               </span>
               <span className="font-num text-ink-tertiary shrink-0">
@@ -266,7 +272,7 @@ export function Sidebar({
                 onClick={onOpenSettings}
                 className={`flex h-7 w-7 items-center justify-center rounded-sm transition-colors mg-focus ${
                   settingsOpen
-                    ? 'bg-navActive text-ink-primary'
+                    ? 'mg-nav-active text-ink-primary'
                     : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
                 }`}
               >
@@ -291,7 +297,7 @@ export function Sidebar({
               onClick={onOpenSettings}
               className={`flex h-7 flex-1 items-center gap-2 rounded-sm px-2 text-xs transition-colors mg-focus ${
                 settingsOpen
-                  ? 'bg-navActive text-ink-primary font-semibold'
+                  ? 'mg-nav-active text-ink-primary font-semibold'
                   : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
               }`}
             >

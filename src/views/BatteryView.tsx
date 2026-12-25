@@ -98,7 +98,9 @@ export function BatteryView({
               <span className="text-xs font-medium text-ink-secondary">当前电量</span>
               <div className="flex items-center gap-1.5">
                 {snapshot?.lowPowerMode && <Badge tone="warn">低电量模式</Badge>}
-                <BatteryIcon className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
+                <span className="mg-icon-chip inline-flex h-6 w-6 items-center justify-center rounded-sm text-emerald">
+                  <BatteryIcon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </span>
               </div>
             </div>
             <div className="flex items-baseline gap-2">
@@ -146,7 +148,7 @@ export function BatteryView({
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">实时功耗</span>
-              <Zap className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
+              <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-xl font-semibold text-ink-primary">
@@ -166,7 +168,7 @@ export function BatteryView({
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">循环与温控</span>
-              <Flame className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
+              <Flame className="h-3.5 w-3.5 text-warn" strokeWidth={1.75} />
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-xl font-semibold text-ink-primary">
@@ -298,7 +300,7 @@ export function BatteryView({
 
           {/* Right: Live High-CPU / High-Energy Culprits */}
           <div className="mg-card flex flex-col overflow-hidden lg:col-span-7">
-            <div className="flex items-center justify-between border-b border-line px-3 py-2">
+            <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
                 <h2 className="text-sm font-semibold text-ink-primary">高耗电应用</h2>
@@ -365,7 +367,7 @@ export function BatteryView({
 
         {/* Row 3: Live Sleep Assertions List */}
         <section className="mg-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-line px-3 py-2">
+          <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
             <div className="flex items-center gap-2">
               <Moon className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
               <h2 className="text-sm font-semibold text-ink-primary">阻止休眠的进程</h2>

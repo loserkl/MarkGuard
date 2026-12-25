@@ -826,7 +826,7 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-window">
           <header
             data-tauri-drag-region
-            className={`flex h-10 shrink-0 items-center justify-between gap-2.5 border-b border-line bg-window pr-3 z-topbar ${
+            className={`mg-topbar-chrome flex h-10 shrink-0 items-center justify-between gap-2.5 border-b border-line pr-3 z-topbar ${
               railCollapsed ? 'pl-6' : 'pl-3.5'
             }`}
           >
@@ -844,7 +844,7 @@ export function App() {
                   setPaletteOpen(true)
                 }
               }}
-              className="flex h-7 w-64 lg:w-80 cursor-pointer items-center justify-between rounded-sm border border-line bg-window px-2.5 text-xs text-ink-tertiary transition-colors hover:border-line-strong mg-focus select-none"
+              className="flex h-7 w-64 lg:w-80 cursor-pointer items-center justify-between rounded-sm border border-line bg-input px-2.5 text-xs text-ink-tertiary shadow-sm transition-colors hover:border-line-strong hover:bg-window mg-focus select-none"
             >
               <span className="flex items-center gap-2 truncate">
                 <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
@@ -872,6 +872,8 @@ export function App() {
                   <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
                 )}
               </IconButton>
+
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
 
               <div className="relative">
                 <IconButton

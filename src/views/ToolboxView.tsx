@@ -71,10 +71,10 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
     <div className="mg-scroll-pane h-full mg-stage-canvas">
       <div className="w-full px-3.5 py-2.5 space-y-2.5">
         {/* Hardware Specification Card */}
-        <section className="mg-card p-3">
+        <section className="mg-hero-plate p-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline pb-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+              <span className="mg-icon-chip inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-accent">
                 <Laptop className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div className="min-w-0">
@@ -119,8 +119,8 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             </div>
           </div>
 
-          <div className="mt-2.5 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6 font-num">
-            <div>
+          <div className="mt-2.5 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6 font-num">
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">处理器</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary truncate">
                 {profile ? profile.chipBrand : '—'}
@@ -129,7 +129,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
                 {profile ? `${profile.cpuCores} 核` : ''}
               </div>
             </div>
-            <div>
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">物理内存</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary">
                 {profile ? formatBytes(profile.memoryTotalBytes) : '—'}
@@ -140,7 +140,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
                   : 'Swap 未占用'}
               </div>
             </div>
-            <div>
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">局域网 IP</div>
               <button
                 type="button"
@@ -156,19 +156,19 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
                 )}
               </button>
             </div>
-            <div>
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">系统代理</div>
               <div className="mt-0.5 text-xs font-medium text-ink-primary truncate">
                 {profile?.proxySummary ?? '直连'}
               </div>
             </div>
-            <div>
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">截图格式</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary uppercase">
                 {profile?.screenshotFormat ?? 'PNG'}
               </div>
             </div>
-            <div>
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">连续运行</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary">
                 {profile ? formatDurationSecs(profile.uptimeSecs) : '—'}
@@ -257,10 +257,14 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
         {/* Crisp 2×4 Daily Mac Management Toolbox */}
         <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {/* 1. Pure Desktop */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div
+            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+              profile?.showDesktopIcons === false ? 'border-accent-bd' : ''
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                   <MonitorOff className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
                 <h3 className="text-xs font-semibold text-ink-primary truncate">纯净桌面</h3>
@@ -276,10 +280,14 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           </div>
 
           {/* 2. Hidden Files */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div
+            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+              profile?.showHiddenFiles ? 'border-accent-bd' : ''
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                   <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
                 <h3 className="text-xs font-semibold text-ink-primary truncate">隐藏文件</h3>
@@ -295,10 +303,14 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           </div>
 
           {/* 3. System Dark Mode */}
-          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+          <div
+            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+              profile?.systemDarkMode ? 'border-accent-bd' : ''
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                   <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
                 <h3 className="text-xs font-semibold text-ink-primary truncate">系统深色</h3>
@@ -317,7 +329,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                   <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
                 <h3 className="text-xs font-semibold text-ink-primary truncate">截图格式</h3>
@@ -340,7 +352,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                   <ClipboardX className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
                 <h3 className="text-xs font-semibold text-ink-primary truncate">清空剪贴板</h3>
@@ -361,7 +373,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                   <Monitor className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
                 <h3 className="text-xs font-semibold text-ink-primary truncate">立即息屏</h3>
@@ -382,7 +394,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                   <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
                 <h3 className="text-xs font-semibold text-ink-primary truncate">刷新 DNS</h3>
@@ -402,7 +414,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           {/* 8. Reset Shell UI (Finder / Dock / Menubar) */}
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
+              <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                 <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
               </span>
               <h3 className="text-xs font-semibold text-ink-primary truncate">界面重置</h3>

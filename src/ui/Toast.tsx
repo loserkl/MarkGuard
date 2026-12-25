@@ -20,7 +20,13 @@ export function ToastStack({ items, onDismiss }: ToastStackProps) {
       {items.map((item) => (
         <div
           key={item.id}
-          className="mg-surface-modal flex items-center gap-2.5 px-3.5 py-2.5 text-xs text-ink-primary"
+          className={`mg-surface-modal mg-toast-enter flex items-center gap-2.5 border-l-2 px-3.5 py-2.5 text-xs text-ink-primary ${
+            item.tone === 'ok'
+              ? 'border-l-ok'
+              : item.tone === 'danger'
+                ? 'border-l-danger'
+                : 'border-l-accent'
+          }`}
         >
           {item.tone === 'ok' && <CheckCircle2 className="h-4 w-4 text-ok shrink-0" strokeWidth={1.75} />}
           {item.tone === 'danger' && <XCircle className="h-4 w-4 text-danger shrink-0" strokeWidth={1.75} />}

@@ -31,7 +31,7 @@ export function SectionHeader({
     <div
       data-composite-row="true"
       onClick={onToggle}
-      className={`flex h-7 items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-4 select-none ${
+      className={`flex h-7 items-center justify-between gap-2 border-b border-line-hairline bg-stage/90 px-3.5 select-none ${
         onToggle ? 'cursor-pointer hover:bg-hover transition-colors' : ''
       }`}
     >
@@ -47,7 +47,7 @@ export function SectionHeader({
         ) : (
           <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotClass}`} />
         )}
-        <span className="text-2xs font-semibold text-ink-secondary whitespace-nowrap">{title}</span>
+        <span className="text-2xs font-semibold tracking-wide text-ink-secondary whitespace-nowrap">{title}</span>
         <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-tertiary">
           {count}
         </span>

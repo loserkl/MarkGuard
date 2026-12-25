@@ -10,7 +10,7 @@ interface EmptyStateProps {
 export function EmptyState({ icon, title, description, action }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-subtle text-ink-tertiary">
+      <div className="mg-icon-chip flex h-9 w-9 items-center justify-center rounded-lg text-ink-tertiary">
         {icon}
       </div>
       <div className="mt-2.5 text-sm font-semibold text-ink-primary">{title}</div>

@@ -78,12 +78,76 @@
   background-repeat: no-repeat;
 }
 
-/* Tactile porcelain card with MarkVault top optical sheen & architectural depth */
+/* Tactile porcelain card with top optical sheen & architectural depth */
 .mg-card {
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--surface-sheen), var(--shadow-card);
+}
+
+.mg-hero-plate {
+  background: var(--hero-plate-bg);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--surface-sheen), var(--shadow-card);
+}
+
+.mg-inset-card {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--card-border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--surface-sheen), 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.mg-subtile {
+  background-color: var(--bg-chrome);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-md);
+}
+
+.mg-nav-active {
+  background-color: var(--bg-nav-active);
+  box-shadow: var(--nav-active-shadow);
+}
+
+.mg-topbar-chrome {
+  background-color: var(--bg-popover);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.mg-backdrop {
+  background-color: var(--backdrop-scrim);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.mg-icon-chip {
+  background-color: var(--bg-chrome);
+  border: 1px solid var(--line-hairline);
+  box-shadow: var(--surface-sheen), var(--shadow-control);
+}
+
+.mg-bar-track {
+  background-color: var(--bg-subtle);
+  box-shadow: var(--bar-track-shadow);
+}
+
+.mg-bar-accent {
+  background-image: var(--bar-fill-accent);
+}
+
+.mg-bar-emerald {
+  background-image: var(--bar-fill-emerald);
+}
+
+.mg-bar-danger {
+  background-image: var(--bar-fill-danger);
+}
+
+.mg-bar-ink {
+  background-image: var(--bar-fill-ink);
 }
 
 .mg-card-interactive {
@@ -100,13 +164,16 @@
 .mg-card-interactive:hover {
   border-color: var(--line-strong);
   box-shadow: var(--surface-sheen), var(--shadow-card-hover);
+  transform: translateY(-1px);
 }
 
 .mg-btn-primary {
+  background-image: var(--btn-primary-bg);
   box-shadow: var(--btn-primary-shadow);
 }
 
 .mg-btn-accent {
+  background-image: var(--btn-accent-bg);
   box-shadow: var(--btn-accent-shadow);
 }
 
@@ -123,6 +190,8 @@
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--surface-sheen), var(--shadow-modal);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 .mg-popover-menu {
@@ -212,6 +281,21 @@
   background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-putty) 50%, var(--bg-subtle) 75%);
   background-size: 200% 100%;
   animation: mgShimmer 1.4s infinite linear;
+}
+
+@keyframes mgToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mg-toast-enter {
+  animation: mgToastIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mg-anim-fade {

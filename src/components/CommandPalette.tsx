@@ -82,7 +82,7 @@ export function CommandPalette({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-backdrop bg-black/25 mg-anim-fade" />
+        <Dialog.Overlay className="fixed inset-0 z-backdrop mg-backdrop mg-anim-fade" />
         <Dialog.Content className="mg-surface-modal fixed left-1/2 top-1/2 z-modal w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden outline-none mg-anim-dialog">
           <Dialog.Title className="sr-only">全局搜索与跳转</Dialog.Title>
           <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
@@ -233,6 +233,10 @@ export function CommandPalette({
                   未找到与「{query}」匹配的结果
                 </div>
               )}
+          </div>
+          <div className="flex items-center justify-between border-t border-line-hairline bg-chrome/60 px-3.5 py-1.5 text-2xs text-ink-tertiary">
+            <span>全局快速跳转</span>
+            <span className="font-num">↵ 打开 · ESC 关闭</span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

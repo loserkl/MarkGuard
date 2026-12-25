@@ -350,7 +350,7 @@ export function ProcessesView({
             onMouseEnter={() => setHoveringList(true)}
             onMouseLeave={() => setHoveringList(false)}
           >
-            <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-window pl-4 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
               <div className="flex items-center gap-2">
                 <span>应用</span>
                 {hoveringList && (
@@ -461,7 +461,7 @@ export function ProcessesView({
         {/* Tab 2: Ports Table */}
         {tab === 'ports' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-port h-7 shrink-0 border-y border-line bg-window pl-4 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-port h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
               <div>端口</div>
               <div>所属进程</div>
               <div>监听地址</div>
@@ -578,7 +578,7 @@ export function ProcessesView({
           {tab === 'apps' ? (
             activeGroup ? (
               <>
-                <div className="px-4 pt-4 pb-1.5">
+                <div className="border-b border-line bg-card px-3.5 pt-3.5">
                   <AppGlyph
                     name={activeGroup.displayName}
                     category={activeGroup.category}
@@ -596,7 +596,7 @@ export function ProcessesView({
                   </div>
 
                   <UnderlineTabs
-                    className="mt-3"
+                    className="mt-3 border-b-0"
                     ariaLabel="切换应用详情页签"
                     value={drawerTab}
                     onChange={setDrawerTab}
@@ -616,22 +616,22 @@ export function ProcessesView({
                   />
                 </div>
 
-                <div className="mg-scroll-pane flex-1 px-4 py-3.5">
+                <div className="mg-scroll-pane flex-1 p-3">
                   {drawerTab === 'about' ? (
-                    <div className="space-y-4">
-                      <div>
-                        <h3 className="mb-2.5 text-sm font-semibold text-ink-primary">运行信息</h3>
-                        <div className="space-y-2.5 text-xs">
-                          <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                            <span className="flex items-center gap-2 text-ink-tertiary">
+                    <div className="space-y-2.5">
+                      <div className="mg-inset-card p-3">
+                        <h3 className="mb-2 text-xs font-semibold text-ink-primary">运行信息</h3>
+                        <div className="space-y-2 text-xs">
+                          <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+                            <span className="flex items-center gap-1.5 text-ink-tertiary">
                               <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
                               物理内存
                             </span>
-                            <div className="flex items-center gap-2.5 tabular-nums">
-                              <div className="w-24">
+                            <div className="flex items-center gap-2 tabular-nums">
+                              <div className="w-20">
                                 <MicroBar
                                   percent={(activeGroup.totalMemoryBytes / maxGroupMem) * 100}
-                                  tone="ink"
+                                  tone="accent"
                                 />
                               </div>
                               <span className="font-num font-semibold text-ink-primary">
@@ -640,8 +640,8 @@ export function ProcessesView({
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                            <span className="flex items-center gap-2 text-ink-tertiary">
+                          <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+                            <span className="flex items-center gap-1.5 text-ink-tertiary">
                               <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />
                               CPU 占用
                             </span>
@@ -650,8 +650,8 @@ export function ProcessesView({
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                            <span className="flex items-center gap-2 text-ink-tertiary">
+                          <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+                            <span className="flex items-center gap-1.5 text-ink-tertiary">
                               <Tag className="h-3.5 w-3.5" strokeWidth={1.75} />
                               所属分类
                             </span>
@@ -663,17 +663,17 @@ export function ProcessesView({
                         </div>
                       </div>
 
-                      <div className="border-t border-line-hairline pt-3.5">
-                        <h3 className="mb-1.5 text-sm font-semibold text-ink-primary">进程说明</h3>
+                      <div className="mg-inset-card p-3">
+                        <h3 className="mb-1 text-xs font-semibold text-ink-primary">进程说明</h3>
                         <p className="text-xs leading-relaxed text-ink-secondary">
                           {activeGroup.humanDescription}
                         </p>
                       </div>
 
                       {(activeGroup.bundlePath || activeGroup.processes[0]?.exePath) && (
-                        <div className="border-t border-line-hairline pt-3.5 space-y-1.5">
+                        <div className="mg-inset-card p-3 space-y-1.5">
                           <div className="flex items-center justify-between">
-                            <h3 className="text-sm font-semibold text-ink-primary">文件路径</h3>
+                            <h3 className="text-xs font-semibold text-ink-primary">文件路径</h3>
                             <div className="flex items-center gap-0.5">
                               <IconButton
                                 label="复制路径"
@@ -702,16 +702,16 @@ export function ProcessesView({
                               </IconButton>
                             </div>
                           </div>
-                          <div className="rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
+                          <div className="mg-subtile p-2.5 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
                             {activeGroup.bundlePath || activeGroup.processes[0]?.exePath}
                           </div>
                         </div>
                       )}
 
                       {activeGroup.processes[0]?.command && (
-                        <div className="border-t border-line-hairline pt-3.5 space-y-1.5">
+                        <div className="mg-inset-card p-3 space-y-1.5">
                           <div className="flex items-center justify-between">
-                            <h3 className="text-sm font-semibold text-ink-primary">进程参数</h3>
+                            <h3 className="text-xs font-semibold text-ink-primary">进程参数</h3>
                             <IconButton
                               label="复制进程参数"
                               onClick={() =>
@@ -725,14 +725,14 @@ export function ProcessesView({
                               )}
                             </IconButton>
                           </div>
-                          <div className="max-h-28 overflow-y-auto rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
+                          <div className="mg-subtile max-h-28 overflow-y-auto p-2.5 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
                             {activeGroup.processes[0].command}
                           </div>
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="divide-y divide-line-hairline">
+                    <div className="mg-inset-card divide-y divide-line-hairline px-3">
                       {activeGroup.processes.map((proc) => {
                         const share =
                           activeGroup.totalMemoryBytes > 0
@@ -782,7 +782,7 @@ export function ProcessesView({
                   )}
                 </div>
 
-                <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-inspector px-3.5">
+                <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
                   {activeGroup.isProtected ? (
                     <span className="text-2xs text-ink-tertiary flex items-center gap-1.5">
                       <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -839,7 +839,7 @@ export function ProcessesView({
             )
           ) : activePort ? (
             <>
-              <div className="border-b border-line px-4 pt-4 pb-3">
+              <div className="border-b border-line bg-card px-3.5 pt-3.5 pb-3">
                 <AppGlyph
                   name={activePort.processName}
                   category="开发"
@@ -858,16 +858,16 @@ export function ProcessesView({
                 </div>
               </div>
 
-              <div className="mg-scroll-pane flex-1 space-y-3.5 px-4 py-3.5 text-xs">
-                <div className="space-y-2">
-                  <h3 className="text-sm font-semibold text-ink-primary">监听信息</h3>
-                  <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+              <div className="mg-scroll-pane flex-1 space-y-2.5 p-3 text-xs">
+                <div className="mg-inset-card p-3 space-y-2">
+                  <h3 className="text-xs font-semibold text-ink-primary">监听信息</h3>
+                  <div className="grid grid-cols-[84px_1fr] items-center gap-2">
                     <span className="text-ink-tertiary">监听地址</span>
                     <span className="font-mono-code font-medium text-ink-primary">
                       {activePort.bindAddress}
                     </span>
                   </div>
-                  <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+                  <div className="grid grid-cols-[84px_1fr] items-center gap-2">
                     <span className="text-ink-tertiary">所属 PID</span>
                     <span className="font-mono-code font-medium text-ink-primary tabular-nums">
                       {activePort.pid}
@@ -875,14 +875,14 @@ export function ProcessesView({
                   </div>
                 </div>
 
-                <div className="border-t border-line-hairline pt-3.5">
-                  <h3 className="mb-1.5 text-sm font-semibold text-ink-primary">访问说明</h3>
+                <div className="mg-inset-card p-3">
+                  <h3 className="mb-1 text-xs font-semibold text-ink-primary">访问说明</h3>
                   <p className="leading-relaxed text-ink-secondary">{activePort.riskReason}</p>
                 </div>
 
-                <div className="border-t border-line-hairline pt-3.5 space-y-1.5">
+                <div className="mg-inset-card p-3 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-ink-primary">程序路径</h3>
+                    <h3 className="text-xs font-semibold text-ink-primary">程序路径</h3>
                     {activePort.exePath && (
                       <IconButton
                         label="复制路径"
@@ -896,13 +896,13 @@ export function ProcessesView({
                       </IconButton>
                     )}
                   </div>
-                  <div className="rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
+                  <div className="mg-subtile p-2.5 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
                     {activePort.exePath || '系统或受限路径'}
                   </div>
                 </div>
               </div>
 
-              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
+              <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
                 {activePort.isProtected ? (
                   <span className="text-2xs text-ink-tertiary">系统内置服务端口，禁止关闭</span>
                 ) : (

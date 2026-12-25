@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ChevronRight, ShieldCheck } from 'lucide-react'
+import { BatteryMedium, ChevronRight, Cpu, HardDrive, ShieldCheck } from 'lucide-react'
 import { formatBytes, formatPercent, formatRate, formatTimeShort } from '../lib/format'
 import type {
   AppProcessGroup,
@@ -113,7 +113,12 @@ export function OverviewView({
             className="mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-ink-secondary">物理内存</span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-accent">
+                  <Cpu className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+                物理内存
+              </span>
               {overview ? (
                 <Badge
                   tone={
@@ -169,7 +174,12 @@ export function OverviewView({
             className="group mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-ink-secondary">磁盘可用</span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-sky">
+                  <HardDrive className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+                磁盘可用
+              </span>
               <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
                 清理
                 <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
@@ -202,7 +212,12 @@ export function OverviewView({
             className="group mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-ink-secondary">电池与功耗</span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-emerald">
+                  <BatteryMedium className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+                电池与功耗
+              </span>
               <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
                 详情
                 <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
@@ -243,7 +258,12 @@ export function OverviewView({
             className="mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-ink-secondary">本机安全</span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-violet">
+                  <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+                本机安全
+              </span>
               <span className="text-2xs text-ink-tertiary font-num">
                 {checkup ? formatTimeShort(checkup.checkedAt).slice(6, 11) : '—'}
               </span>
@@ -395,7 +415,7 @@ export function OverviewView({
           </div>
 
           <div className="mg-card p-3 lg:col-span-5 flex flex-col justify-between">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between border-b border-line-hairline pb-2">
               <h2 className="text-sm font-semibold text-ink-primary">内存占用排行</h2>
               <Button size="sm" variant="ghost" onClick={() => onNavigate('processes')}>
                 查看全部
@@ -477,8 +497,8 @@ export function OverviewView({
 
         {/* Row 3: Equal-Height 7:5 Structured Bottom Ledger (Findings + System State) */}
         <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
-          <div className="mg-card lg:col-span-7 flex flex-col">
-            <div className="flex items-center justify-between border-b border-line-hairline px-3 py-2">
+          <div className="mg-card overflow-hidden lg:col-span-7 flex flex-col">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome/60 px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">安全检查</h2>
               <div className="flex items-center gap-2">
                 <Badge tone={actionableCount > 0 ? 'warn' : 'safe'}>
@@ -538,8 +558,8 @@ export function OverviewView({
             </div>
           </div>
 
-          <div className="mg-card lg:col-span-5 flex flex-col">
-            <div className="flex items-center justify-between border-b border-line-hairline px-3 py-2">
+          <div className="mg-card overflow-hidden lg:col-span-5 flex flex-col">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome/60 px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">本机状态</h2>
               <span className="text-2xs text-ink-tertiary">{livePaused ? '已暂停' : '实时'}</span>
             </div>

@@ -1,34 +1,46 @@
 /* =========================================================================
  * MavltGuard Flagship Product Design Tokens
- * Tactile porcelain clarity inspired by MarkVault × MavltBackup × Mercury:
- * subtle cool-porcelain stage, crisp elevated white cards with top optical
- * sheen, restrained indigo accent, and jewel-crisp semantic hairlines.
+ * 4-tier architectural depth inspired by macOS Sequoia × Linear × Mercury:
+ *   Tier 0 (Sidebar Chrome)  < Tier 1 (Stage Canvas)
+ *   < Tier 2 (Pure-White Master / Elevated Cards)
+ *   + Distinct Tinted Inspector with Elevated Inset Cards
  * ========================================================================= */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* Porcelain Stage & Crisp Elevated Surfaces */
-  --bg-shell: #f4f6fa;
-  --bg-sidebar: #f8f9fc;
-  --bg-stage: #f5f6fa;
+  /* 4-Tier Porcelain Depth Hierarchy */
+  --bg-shell: #eef1f6;
+  --bg-sidebar: #eff2f7;
+  --bg-stage: #f5f7fb;
   --bg-window: #ffffff;
-  --bg-inspector: #ffffff;
-  --bg-chrome: #f9fafc;
+  --bg-inspector: #f8f9fc;
+  --bg-chrome: #f6f8fb;
   --bg-elevated: #ffffff;
-  --bg-stone: #f2f4f8;
-  --bg-putty: #e9ecf2;
-  --bg-subtle: #f1f3f8;
-  --bg-hover: #f5f7fb;
-  --bg-selected: #eef1fc;
-  --bg-nav-active: #eef1fc;
-  --bg-seg-track: #f1f3f8;
+  --bg-stone: #eff2f7;
+  --bg-putty: #e6eaf2;
+  --bg-subtle: #edf0f6;
+  --bg-hover: rgba(15, 23, 42, 0.038);
+  --bg-selected: rgba(78, 99, 230, 0.085);
+  --bg-nav-active: #ffffff;
+  --bg-seg-track: #edf0f6;
   --bg-seg-active: #ffffff;
-  --bg-input: #ffffff;
-  --bg-popover: rgba(255, 255, 255, 0.98);
+  --bg-input: #f8f9fc;
+  --bg-popover: rgba(255, 255, 255, 0.96);
 
-  /* Ambient Subtle Top Halo */
-  --ambient-stage: radial-gradient(72% 52% at 50% 0%, rgba(82, 102, 232, 0.04) 0%, transparent 72%);
+  /* Ambient Stage Halo & Plate Gradients */
+  --ambient-stage: radial-gradient(80% 45% at 50% 0%, rgba(78, 99, 230, 0.055) 0%, transparent 72%);
+  --hero-plate-bg: linear-gradient(180deg, #ffffff 0%, #f9fafe 100%);
+  --btn-primary-bg: linear-gradient(180deg, #222631 0%, #14171f 100%);
+  --btn-accent-bg: linear-gradient(180deg, #586dec 0%, #4559dc 100%);
+  --backdrop-scrim: rgba(15, 23, 42, 0.28);
+
+  /* Micro-Bar Recessed Track & Gradients */
+  --bar-track-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.07);
+  --bar-fill-accent: linear-gradient(90deg, #4e63e6 0%, #687bf0 100%);
+  --bar-fill-emerald: linear-gradient(90deg, #059669 0%, #10b981 100%);
+  --bar-fill-danger: linear-gradient(90deg, #dc2626 0%, #ef4444 100%);
+  --bar-fill-ink: linear-gradient(90deg, #272c38 0%, #475066 100%);
 
   /* Dark Carbon Tooltip & Popover */
   --bg-hero: #171921;
@@ -48,6 +60,7 @@
   --line-hairline: rgba(15, 23, 42, 0.055);
   --line-default: rgba(15, 23, 42, 0.095);
   --line-strong: rgba(15, 23, 42, 0.165);
+  --card-border-subtle: rgba(15, 23, 42, 0.075);
 
   /* Crisp Editorial Typography */
   --ink-primary: #14171f;
@@ -92,7 +105,7 @@
   --danger-soft: #fef1f1;
   --danger-bd: rgba(220, 38, 38, 0.22);
 
-  /* Crisp Architectural Product Radii (no pill capsules) */
+  /* Crisp Architectural Product Radii */
   --radius-xs: 5px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -101,9 +114,10 @@
 
   /* Optical Elevation, Specular Sheen & Tactile Controls */
   --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --nav-active-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.07);
   --shadow-control: 0 1px 2px rgba(15, 23, 42, 0.055), 0 0.5px 0 rgba(15, 23, 42, 0.04);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.045), 0 4px 14px -4px rgba(15, 23, 42, 0.058);
-  --shadow-card-hover: 0 8px 22px -6px rgba(15, 23, 42, 0.095), 0 2px 5px -1px rgba(15, 23, 42, 0.045);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.045), 0 6px 18px -6px rgba(15, 23, 42, 0.065);
+  --shadow-card-hover: 0 10px 26px -8px rgba(15, 23, 42, 0.11), 0 2px 6px -1px rgba(15, 23, 42, 0.05);
   --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(15, 23, 42, 0.18), 0 2px 6px -2px rgba(15, 23, 42, 0.12);
   --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(78, 99, 230, 0.3), 0 3px 10px -3px rgba(78, 99, 230, 0.26);
   --kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1.5px 0 rgba(15, 23, 42, 0.16), 0 2px 3px rgba(15, 23, 42, 0.04);
@@ -129,31 +143,43 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  /* MavltBackup-aligned Velvet Slate Graphite Dark Palette */
-  --bg-shell: #0e1117;
-  --bg-sidebar: #0e1117;
-  --bg-stage: #12151c;
-  --bg-window: #12151c;
-  --bg-inspector: #151922;
-  --bg-chrome: #151922;
-  --bg-elevated: #181c25;
-  --bg-stone: #1b202b;
-  --bg-putty: #242a38;
-  --bg-subtle: #1e232f;
-  --bg-hover: rgba(255, 255, 255, 0.048);
-  --bg-selected: rgba(59, 130, 246, 0.14);
-  --bg-nav-active: rgba(255, 255, 255, 0.105);
-  --bg-seg-track: #141821;
-  --bg-seg-active: #242a38;
-  --bg-input: #131720;
-  --bg-popover: #1b202b;
+  /* MavltBackup-aligned 4-Tier Velvet Slate Graphite Dark Palette */
+  --bg-shell: #0b0e14;
+  --bg-sidebar: #0c0f15;
+  --bg-stage: #10141c;
+  --bg-window: #121620;
+  --bg-inspector: #141925;
+  --bg-chrome: #151a25;
+  --bg-elevated: #171d29;
+  --bg-stone: #1a202e;
+  --bg-putty: #232b3c;
+  --bg-subtle: #1e2534;
+  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-selected: rgba(59, 130, 246, 0.15);
+  --bg-nav-active: rgba(255, 255, 255, 0.085);
+  --bg-seg-track: #10141d;
+  --bg-seg-active: #242c3e;
+  --bg-input: #0f131c;
+  --bg-popover: rgba(24, 30, 42, 0.96);
 
-  --ambient-stage: none;
+  /* Subtle Top Atmospheric Glow & Plate Gradients */
+  --ambient-stage: radial-gradient(75% 42% at 50% 0%, rgba(59, 130, 246, 0.075) 0%, transparent 72%);
+  --hero-plate-bg: linear-gradient(180deg, #1b2230 0%, #161b26 100%);
+  --btn-primary-bg: linear-gradient(180deg, #4b8df8 0%, #2f73e8 100%);
+  --btn-accent-bg: linear-gradient(180deg, #4b8df8 0%, #2f73e8 100%);
+  --backdrop-scrim: rgba(4, 6, 12, 0.52);
+
+  /* Micro-Bar Recessed Track & Gradients */
+  --bar-track-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.35);
+  --bar-fill-accent: linear-gradient(90deg, #3b82f6 0%, #60a5fa 100%);
+  --bar-fill-emerald: linear-gradient(90deg, #10b981 0%, #34d399 100%);
+  --bar-fill-danger: linear-gradient(90deg, #ef4444 0%, #f87171 100%);
+  --bar-fill-ink: linear-gradient(90deg, #94a3b8 0%, #cbd5e1 100%);
 
   --bg-hero: #0e1117;
   --hero-ink: #e7ebf3;
   --hero-muted: #9fa8ba;
-  --hero-line: rgba(255, 255, 255, 0.108);
+  --hero-line: rgba(255, 255, 255, 0.12);
   --hero-surface: rgba(255, 255, 255, 0.06);
 
   --brand-bg: linear-gradient(160deg, #252b38, #141821 85%);
@@ -165,6 +191,7 @@
   --line-hairline: rgba(255, 255, 255, 0.068);
   --line-default: rgba(255, 255, 255, 0.108);
   --line-strong: rgba(255, 255, 255, 0.18);
+  --card-border-subtle: rgba(255, 255, 255, 0.075);
 
   --ink-primary: #e7ebf3;
   --ink-secondary: #9fa8ba;
@@ -206,16 +233,17 @@
   --danger-soft: rgba(248, 113, 113, 0.12);
   --danger-bd: rgba(248, 113, 113, 0.22);
 
-  --surface-sheen: none;
-  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.30);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.40);
-  --shadow-card-hover: 0 8px 24px -8px rgba(0, 0, 0, 0.65);
-  --btn-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --btn-accent-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --nav-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.42), 0 6px 18px -6px rgba(0, 0, 0, 0.45);
+  --shadow-card-hover: 0 10px 26px -8px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.38);
+  --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.38);
   --kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 0 rgba(0, 0, 0, 0.55);
   --shadow-popover: 0 16px 36px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
 
-  --scroll: rgba(255, 255, 255, 0.20);
+  --scroll: rgba(255, 255, 255, 0.2);
   --scroll-hover: rgba(255, 255, 255, 0.36);
 }

@@ -293,7 +293,7 @@ export function StorageView({
     <div className="mg-scroll-pane h-full mg-stage-canvas">
       <div className="w-full px-3.5 py-2.5 space-y-2.5">
         {/* Full-Width APFS Disk Overview Card */}
-        <section className="mg-card p-3">
+        <section className="mg-hero-plate p-3">
           <div className="flex flex-wrap items-start justify-between gap-2.5">
             <div>
               <div className="text-2xs font-medium text-ink-secondary">内置磁盘可用空间</div>
@@ -308,24 +308,24 @@ export function StorageView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs font-num">
-              <div>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-num">
+              <div className="mg-subtile px-2.5 py-1">
                 <div className="text-2xs text-ink-tertiary">可清理缓存</div>
-                <div className="mt-0.5 text-xs font-semibold text-accent">
+                <div className="text-xs font-semibold text-accent">
                   {formatBytes(snapshot?.totalCleanableBytes ?? 0)}
                 </div>
               </div>
               {devArtifacts !== null && (
-                <div>
+                <div className="mg-subtile px-2.5 py-1">
                   <div className="text-2xs text-ink-tertiary">开发依赖</div>
-                  <div className="mt-0.5 text-xs font-semibold text-violet">
+                  <div className="text-xs font-semibold text-violet">
                     {formatBytes(devTotal)}
                   </div>
                 </div>
               )}
-              <div>
+              <div className="mg-subtile px-2.5 py-1">
                 <div className="text-2xs text-ink-tertiary">当前大文件</div>
-                <div className="mt-0.5 text-xs font-semibold text-ink-primary">
+                <div className="text-xs font-semibold text-ink-primary">
                   {formatBytes(largeTotal)}
                 </div>
               </div>

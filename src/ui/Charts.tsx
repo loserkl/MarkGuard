@@ -254,7 +254,7 @@ export function MercuryAreaChart({
             )}
             <span
               style={{ left: `${activeLeftPct}%`, top: `${activeTopPPct}%` }}
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 border-accent bg-window"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 border-accent bg-window shadow-md ring-2 ring-accent/25"
             />
           </>
         )}
@@ -262,7 +262,7 @@ export function MercuryAreaChart({
         {hoverIdx !== null && (
           <div
             style={{ left: `${activeLeftPct}%` }}
-            className={`pointer-events-none absolute top-1 z-popover w-40 rounded-sm bg-hero px-3 py-2 text-2xs text-hero-ink shadow-lg font-num ${
+            className={`pointer-events-none absolute top-1 z-popover w-40 rounded-sm border border-hero-line bg-hero px-3 py-2 text-2xs text-hero-ink shadow-lg font-num ${
               tooltipAlignRight ? '-translate-x-full -ml-2' : 'ml-2'
             }`}
           >
@@ -462,7 +462,7 @@ export function MemoryBreakdownBar({
 
   return (
     <div className="space-y-1.5 pt-2 border-t border-line-hairline">
-      <div className="flex h-2 w-full overflow-hidden rounded-xs bg-subtle">
+      <div className="flex h-2 w-full overflow-hidden rounded-full mg-bar-track">
         {activePct > 0 && (
           <div
             style={{ width: `${activePct}%` }}
@@ -510,11 +510,11 @@ export function TwoToneBar({
   const p1 = Math.min(100, Math.max(0, primaryPercent))
   const p2 = Math.min(100 - p1, Math.max(0, secondaryPercent))
   return (
-    <div className="flex h-2 w-full overflow-hidden rounded-xs bg-subtle">
+    <div className="flex h-2 w-full overflow-hidden rounded-full mg-bar-track">
       {p1 > 0 && (
         <div
           style={{ width: `${p1}%` }}
-          className="h-full bg-accent transition-[width] duration-300"
+          className="h-full mg-bar-accent transition-[width] duration-300"
         />
       )}
       {p2 > 0 && (
@@ -537,19 +537,19 @@ export function MicroBar({
   const clamped = Math.min(100, Math.max(2, percent))
   const fill =
     tone === 'emerald'
-      ? 'bg-emerald'
+      ? 'mg-bar-emerald'
       : tone === 'danger'
-        ? 'bg-danger'
+        ? 'mg-bar-danger'
         : tone === 'accent'
-          ? 'bg-accent'
+          ? 'mg-bar-accent'
           : tone === 'neutral'
             ? 'bg-ink-tertiary'
-            : 'bg-ink-primary'
+            : 'mg-bar-ink'
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-xs bg-subtle">
+    <div className="h-1.5 w-full overflow-hidden rounded-full mg-bar-track">
       <div
         style={{ width: `${clamped}%` }}
-        className={`h-full ${fill} transition-[width] duration-300`}
+        className={`h-full rounded-full ${fill} transition-[width] duration-300`}
       />
     </div>
   )

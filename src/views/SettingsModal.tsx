@@ -95,7 +95,7 @@ export function SettingsModal({
     <>
       <Dialog.Root open={open} onOpenChange={onOpenChange}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-backdrop bg-black/35 mg-anim-fade" />
+          <Dialog.Overlay className="fixed inset-0 z-backdrop mg-backdrop mg-anim-fade" />
           <Dialog.Content
             className="mg-surface-modal fixed left-1/2 top-1/2 z-modal flex w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 overflow-hidden outline-none mg-anim-dialog"
             style={{ height: 'min(520px, 84vh)' }}
@@ -120,7 +120,7 @@ export function SettingsModal({
                       onClick={() => setCategory(item.id)}
                       className={`flex h-8 w-full items-center gap-2.5 rounded-sm px-2.5 text-xs transition-colors mg-focus ${
                         active
-                          ? 'bg-navActive text-ink-primary font-semibold'
+                          ? 'mg-nav-active text-ink-primary font-semibold'
                           : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
                       }`}
                     >

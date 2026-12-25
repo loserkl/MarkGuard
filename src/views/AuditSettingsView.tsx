@@ -234,8 +234,8 @@ export function AuditSettingsView({
       </div>
 
       {/* Right Quarantine Summary & Safety Drawer */}
-      <aside className="mg-scroll-pane w-72 shrink-0 border-l border-line bg-inspector divide-y divide-line-hairline">
-        <div className="px-3.5 py-3 space-y-2.5">
+      <aside className="mg-scroll-pane w-72 shrink-0 border-l border-line bg-inspector p-3 space-y-2.5">
+        <div className="mg-inset-card p-3 space-y-2.5">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
             <h2 className="text-sm font-semibold text-ink-primary">安全隔离说明</h2>
@@ -243,14 +243,14 @@ export function AuditSettingsView({
           <p className="text-xs leading-relaxed text-ink-secondary">
             禁用的启动项、卸载的应用和清理的缓存都会先暂存在这里，确认无误后再手动清空。
           </p>
-          <div className="grid grid-cols-2 gap-2.5 text-xs font-num">
-            <div className="rounded-sm border border-line-hairline bg-chrome px-3 py-2">
+          <div className="grid grid-cols-2 gap-2 text-xs font-num">
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">当前暂存</div>
               <div className="mt-0.5 text-base font-semibold text-ink-primary">
                 {activeQuarantineCount} 项
               </div>
             </div>
-            <div className="rounded-sm border border-line-hairline bg-chrome px-3 py-2">
+            <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">占用空间</div>
               <div className="mt-0.5 text-base font-semibold text-ink-primary">
                 {formatBytes(activeQuarantineBytes)}
@@ -259,7 +259,7 @@ export function AuditSettingsView({
           </div>
         </div>
 
-        <div className="px-3.5 py-3 space-y-2.5">
+        <div className="mg-inset-card p-3 space-y-2.5">
           <div className="text-xs font-semibold text-ink-primary">快捷操作</div>
           {diagnostics?.quarantineDir && (
             <div className="space-y-2">
