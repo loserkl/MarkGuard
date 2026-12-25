@@ -105,7 +105,7 @@ export function ToolboxView({
   ].filter(Boolean).length
 
   const copyHardwareSummary = async () => {
-    if (!profile) return
+    if (!profile) { return }
     const lines = [
       `## 本机配置摘要 (${profile.hostName})`,
       `- 机型：${profile.modelFriendly} (${profile.modelIdentifier})`,
@@ -122,7 +122,7 @@ export function ToolboxView({
   }
 
   const copyLocalIp = async () => {
-    if (!profile?.localIp || profile.localIp === '—') return
+    if (!profile?.localIp || profile.localIp === '—') { return }
     await navigator.clipboard.writeText(profile.localIp)
     onNotify('ok', `已复制局域网 IP：${profile.localIp}`)
   }

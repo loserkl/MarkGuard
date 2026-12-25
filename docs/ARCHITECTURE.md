@@ -26,7 +26,7 @@ flowchart TD
 | **L2** | `src-tauri/src/geoip/` | 离线 IP 分类引擎（回环、局域网、`198.18.0.0/15` Fake-IP 代理网段、常见主流云厂商/DNS CIDR 画像）。 |
 | **L3** | `src-tauri/src/services/` | 采样与速率差分计算、短 TTL 合并缓存（`processes_cache` 2s / `ports_cache` 3s / `sleep_cache` 4s / `startup_cache` 30s）、60s 低开销哨兵（新增启动项 + **SHA-256 静默篡改检测** + 磁盘/内存/低电量 + **异常上传告警** + **隔离箱久存提醒** + **电池健康日快照** + 可选系统原生弹窗通知）、一键安全体检评分、`get_weekly_network_stats`、`inspect_process_details` 及受 L0 护栏约束的操作执行器。 |
 | **L4** | `src-tauri/src/commands.rs` & `tray.rs` | 极薄 IPC 路由（含 `stop_app_group`、`open_local_port`、`set_low_power_mode`、`list_firewall_apps`、`unblock_app_firewall`、`get_network_environment`、`open_app_bundle`、`get_weekly_network_stats`、`inspect_process_details`）、可自定义菜单栏显示模板（`compact/cpu_mem/network/power/icon_only`）以及 macOS 原生 Carbon 全局唤起快捷键（`opt_shift_g/cmd_shift_m/opt_space/off`）。 |
-| **L4** | `src/` | React 19 + TS + Tailwind + Studio Design System v1（`tokens.css` 四层景深 + `ui/` 原子原语 + `hooks/useKeyboardNav.ts` 列表 `↑/↓` 导航 + `React.lazy` 按需懒加载次级视图 + `⌘K` / `⌘F` / `⌘R` / `⌘1-8` 快捷键）。前端图标采用有界 LRU（160 项）与按 key 精准订阅，非活跃存储重扫描结果 2 分钟自动释放，主窗隐藏时自动暂停前端高频轮询。 |
+| **L4** | `src/` | React 19 + TS + Tailwind + Studio Design System v1（`tokens.css` 四层景深 + `ui/` 原子原语含 `InspectorPager` + `lib/platform.ts` 双端快捷键/文件管理器文案、Schema 版本化持久化、纯净复制与 `*Map` 索引构建器 + `hooks/useKeyboardNav.ts` 列表 `↑/↓` 导航 + `React.lazy` 按需懒加载与空闲预加载 + `App.tsx` 单调请求序号防竞态与切换动作策略表）。前端图标采用有界 LRU（160 项）与按 key 精准订阅，非活跃存储重扫描结果 2 分钟自动释放，主窗隐藏时自动暂停前端高频轮询。 |
 
 ## 3. 安全不变量
 

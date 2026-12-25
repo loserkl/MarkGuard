@@ -1,4 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { Tooltip } from './Tooltip'
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -44,3 +45,29 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     </Tooltip>
   )
 })
+
+interface InspectorPagerProps {
+  index: number
+  total: number
+  onPrev: () => void
+  onNext: () => void
+}
+
+export function InspectorPager({ index, total, onPrev, onNext }: InspectorPagerProps) {
+  if (total <= 1 || index < 0) {
+    return null
+  }
+  return (
+    <div className="inline-flex shrink-0 items-center gap-0.5 font-num">
+      <span className="mr-1 text-2xs text-ink-tertiary">
+        {index + 1}/{total}
+      </span>
+      <IconButton label="上一项 (↑)" disabled={index <= 0} onClick={onPrev}>
+        <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+      </IconButton>
+      <IconButton label="下一项 (↓)" disabled={index >= total - 1} onClick={onNext}>
+        <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+      </IconButton>
+    </div>
+  )
+}

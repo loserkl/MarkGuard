@@ -20,10 +20,10 @@ export function useListKeyboardNav<T>({
   enabled = true
 }: UseListKeyboardNavOptions<T>) {
   useEffect(() => {
-    if (!enabled || items.length === 0) return
+    if (!enabled || items.length === 0) { return }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') { return }
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) { return }
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -34,7 +34,7 @@ export function useListKeyboardNav<T>({
       ) {
         return
       }
-      if (document.querySelector('[role="dialog"]')) return
+      if (document.querySelector('[role="dialog"]')) { return }
 
       const idx = activeId ? items.findIndex((item) => getId(item) === activeId) : -1
       const nextIdx =

@@ -110,7 +110,7 @@ export function StorageView({
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!snapshot) return
+    if (!snapshot) { return }
     setCheckedCats((prev) => {
       const next: Record<string, boolean> = {}
       for (const cat of snapshot.categories) {
@@ -121,7 +121,7 @@ export function StorageView({
   }, [snapshot])
 
   useEffect(() => {
-    if (!devArtifacts) return
+    if (!devArtifacts) { return }
     setCheckedDev((prev) => {
       const next: Record<string, boolean> = {}
       for (const item of devArtifacts) {
@@ -216,7 +216,7 @@ export function StorageView({
       : 0
 
   const selectOnlySafe = () => {
-    if (!snapshot) return
+    if (!snapshot) { return }
     const next: Record<string, boolean> = {}
     for (const c of snapshot.categories) {
       next[c.id] = c.safeByDefault
@@ -225,7 +225,7 @@ export function StorageView({
   }
 
   const handleConfirm = async () => {
-    if (!confirmBatch) return
+    if (!confirmBatch) { return }
     setBusy(true)
     try {
       const ok = await onQuarantinePaths(confirmBatch.label, confirmBatch.paths)
@@ -234,9 +234,9 @@ export function StorageView({
       if (ok) {
         setCheckedLarge({})
         onRefresh()
-        if (after === 'lens') onInspectDir(dirSnapshot?.currentPath)
-        else if (after === 'dev') onScanDevArtifacts(customDevRoot || undefined)
-        else if (after === 'dup') onScanDuplicates(largeScope, 5)
+        if (after === 'lens') { onInspectDir(dirSnapshot?.currentPath) }
+        else if (after === 'dev') { onScanDevArtifacts(customDevRoot || undefined) }
+        else if (after === 'dup') { onScanDuplicates(largeScope, 5) }
       }
     } finally {
       setBusy(false)
@@ -295,7 +295,7 @@ export function StorageView({
   const filteredCategories = useMemo(() => {
     const list = snapshot?.categories ?? []
     const cq = cacheQuery.trim().toLowerCase()
-    if (!cq) return list
+    if (!cq) { return list }
     return list.filter(
       (c) =>
         c.name.toLowerCase().includes(cq) ||
@@ -306,9 +306,9 @@ export function StorageView({
   const filteredDevArtifacts = useMemo(() => {
     const list = devArtifacts ?? []
     return list.filter((d) => {
-      if (devFilter === 'idle') return d.idleDays >= 14
-      if (devFilter === 'node') return d.kind.toLowerCase().includes('node')
-      if (devFilter === 'rust') return d.kind.toLowerCase().includes('rust')
+      if (devFilter === 'idle') { return d.idleDays >= 14 }
+      if (devFilter === 'node') { return d.kind.toLowerCase().includes('node') }
+      if (devFilter === 'rust') { return d.kind.toLowerCase().includes('rust') }
       return true
     })
   }, [devArtifacts, devFilter])
@@ -316,9 +316,9 @@ export function StorageView({
   const sortedLargeFiles = useMemo(() => {
     const classifyLargeKind = (name: string): 'installer' | 'archive' | 'media' | 'other' => {
       const lower = name.toLowerCase()
-      if (/\.(dmg|pkg|app|iso|exe|msi)$/.test(lower)) return 'installer'
-      if (/\.(zip|tar|gz|tgz|7z|rar|bz2|xz)$/.test(lower)) return 'archive'
-      if (/\.(mp4|mov|mkv|avi|webm|mp3|wav|flac|png|jpg|jpeg|psd|heic|raw)$/.test(lower)) return 'media'
+      if (/\.(dmg|pkg|app|iso|exe|msi)$/.test(lower)) { return 'installer' }
+      if (/\.(zip|tar|gz|tgz|7z|rar|bz2|xz)$/.test(lower)) { return 'archive' }
+      if (/\.(mp4|mov|mkv|avi|webm|mp3|wav|flac|png|jpg|jpeg|psd|heic|raw)$/.test(lower)) { return 'media' }
       return 'other'
     }
     const list = (snapshot?.largeFiles ?? []).filter((f) =>
@@ -332,16 +332,16 @@ export function StorageView({
   }, [snapshot, largeSort, largeTypeFilter])
 
   const selectAllCaches = () => {
-    if (!snapshot) return
+    if (!snapshot) { return }
     const next: Record<string, boolean> = {}
-    for (const c of snapshot.categories) next[c.id] = true
+    for (const c of snapshot.categories) { next[c.id] = true }
     setCheckedCats(next)
   }
 
   const clearAllCaches = () => {
-    if (!snapshot) return
+    if (!snapshot) { return }
     const next: Record<string, boolean> = {}
-    for (const c of snapshot.categories) next[c.id] = false
+    for (const c of snapshot.categories) { next[c.id] = false }
     setCheckedCats(next)
   }
 
@@ -350,7 +350,7 @@ export function StorageView({
       filteredDevArtifacts.length > 0 && filteredDevArtifacts.every((d) => checkedDev[d.id])
     setCheckedDev((prev) => {
       const next = { ...prev }
-      for (const d of filteredDevArtifacts) next[d.id] = !allSelected
+      for (const d of filteredDevArtifacts) { next[d.id] = !allSelected }
       return next
     })
   }
@@ -360,7 +360,7 @@ export function StorageView({
       sortedLargeFiles.length > 0 && sortedLargeFiles.every((f) => checkedLarge[f.path])
     setCheckedLarge((prev) => {
       const next = { ...prev }
-      for (const f of sortedLargeFiles) next[f.path] = !allSelected
+      for (const f of sortedLargeFiles) { next[f.path] = !allSelected }
       return next
     })
   }
@@ -445,8 +445,8 @@ export function StorageView({
                 variant="secondary"
                 disabled={anyBusy}
                 onClick={() => {
-                  if (tab === 'lens') onInspectDir(dirSnapshot?.currentPath)
-                  else if (tab === 'dev') onScanDevArtifacts(customDevRoot || undefined)
+                  if (tab === 'lens') { onInspectDir(dirSnapshot?.currentPath) }
+                  else if (tab === 'dev') { onScanDevArtifacts(customDevRoot || undefined) }
                   else if (tab === 'large' && largeSubMode === 'duplicates') {
                     onScanDuplicates(largeScope, 5)
                   } else {
@@ -810,7 +810,7 @@ export function StorageView({
                           onMouseEnter={() => setHoveredLensPath(entry.path)}
                           onMouseLeave={() => setHoveredLensPath(null)}
                           onClick={() => {
-                            if (entry.isDir) onInspectDir(entry.path)
+                            if (entry.isDir) { onInspectDir(entry.path) }
                           }}
                           className={`flex items-center justify-between gap-3 px-4 py-2 transition-colors ${
                             entry.isDir ? 'cursor-pointer' : ''
@@ -1069,7 +1069,7 @@ export function StorageView({
                       aria-selected={largeSubMode === 'duplicates'}
                       onClick={() => {
                         setLargeSubMode('duplicates')
-                        if (!duplicateSnap) onScanDuplicates(largeScope, 5)
+                        if (!duplicateSnap) { onScanDuplicates(largeScope, 5) }
                       }}
                       className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
                         largeSubMode === 'duplicates'
@@ -1091,7 +1091,7 @@ export function StorageView({
                     ]}
                     onChange={(nextScope) => {
                       onChangeLargeFilter(nextScope, minLargeMb)
-                      if (largeSubMode === 'duplicates') onScanDuplicates(nextScope, 5)
+                      if (largeSubMode === 'duplicates') { onScanDuplicates(nextScope, 5) }
                     }}
                   />
 

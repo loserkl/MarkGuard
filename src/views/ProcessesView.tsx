@@ -22,6 +22,14 @@ import {
   type ProcessBucketKey
 } from '../lib/classify'
 import { formatBytes, formatPercent } from '../lib/format'
+import {
+  buildPidToGroupMap,
+  copyPlainText,
+  readPersisted,
+  REVEAL_IN_FM_LABEL,
+  REVEAL_SHORT_LABEL,
+  savePersisted
+} from '../lib/platform'
 import { guardApi } from '../lib/api'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type { ProcessInspectDetails, ProcessesAndPortsSnapshot } from '../lib/types'
@@ -32,7 +40,7 @@ import { MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
-import { IconButton } from '../ui/IconButton'
+import { IconButton, InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
@@ -75,12 +83,22 @@ export function ProcessesView({
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all')
   const [portFilter, setPortFilter] = useState<PortFilter>('all')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
-  const [sortBy, setSortBy] = useState<SortBy>('memory')
+  const [sortBy, setSortBy] = useState<SortBy>(() =>
+    readPersisted<SortBy>(
+      'processes.sortBy',
+      'memory',
+      (v): v is SortBy => v === 'memory' || v === 'cpu' || v === 'name'
+    )
+  )
   const [query, setQuery] = useState('')
   const [hoveringList, setHoveringList] = useState(false)
-  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({
-    system: true
-  })
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>(() =>
+    readPersisted<Record<string, boolean>>(
+      'processes.collapsed',
+      { system: true },
+      (v): v is Record<string, boolean> => typeof v === 'object' && v !== null
+    )
+  )
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [selectedPortKey, setSelectedPortKey] = useState<string | null>(null)
   const [procDetails, setProcDetails] = useState<ProcessInspectDetails | null>(null)
@@ -94,8 +112,8 @@ export function ProcessesView({
   const [busyStop, setBusyStop] = useState(false)
 
   useEffect(() => {
-    if (!initialTab && !initialGroupId) return
-    if (initialTab) setTab(initialTab)
+    if (!initialTab && !initialGroupId) { return }
+    if (initialTab) { setTab(initialTab) }
     if (initialGroupId) {
       setTab('apps')
       setBucketFilter('all')
@@ -110,7 +128,7 @@ export function ProcessesView({
   )
 
   useEffect(() => {
-    if (!snapshot?.groups) return
+    if (!snapshot?.groups) { return }
     const label = new Date().toLocaleTimeString('zh-CN', {
       hour12: false,
       minute: '2-digit',
@@ -118,7 +136,7 @@ export function ProcessesView({
     })
     const liveIds = new Set(snapshot.groups.map((g) => g.groupId))
     for (const key of groupHistoryRef.current.keys()) {
-      if (!liveIds.has(key)) groupHistoryRef.current.delete(key)
+      if (!liveIds.has(key)) { groupHistoryRef.current.delete(key) }
     }
     for (const g of snapshot.groups) {
       const hist = groupHistoryRef.current.get(g.groupId) ?? []
@@ -127,13 +145,14 @@ export function ProcessesView({
         memMb: g.totalMemoryBytes / (1024 * 1024),
         cpu: g.totalCpuPercent
       })
-      if (hist.length > 20) hist.splice(0, hist.length - 20)
+      if (hist.length > 20) { hist.splice(0, hist.length - 20) }
       groupHistoryRef.current.set(g.groupId, hist)
     }
   }, [snapshot])
 
   const q = query.trim().toLowerCase()
   const allGroups = useMemo(() => snapshot?.groups ?? [], [snapshot])
+  const pidToGroupMap = useMemo(() => buildPidToGroupMap(allGroups), [allGroups])
 
   const bucketStats = useMemo(() => {
     const stats: Record<ProcessBucketKey, { count: number; mem: number }> = {
@@ -153,11 +172,11 @@ export function ProcessesView({
   const filteredGroups = useMemo(() => {
     const filtered = allGroups.filter((g) => {
       if (bucketFilter === 'heavy') {
-        if (g.totalCpuPercent < 10 && g.totalMemoryBytes < 512 * 1024 * 1024) return false
+        if (g.totalCpuPercent < 10 && g.totalMemoryBytes < 512 * 1024 * 1024) { return false }
       } else if (bucketFilter !== 'all' && classifyProcessBucket(g) !== bucketFilter) {
         return false
       }
-      if (!q) return true
+      if (!q) { return true }
       return (
         g.displayName.toLowerCase().includes(q) ||
         g.category.toLowerCase().includes(q) ||
@@ -170,10 +189,10 @@ export function ProcessesView({
       if (hoveringList && frozenOrderRef.current.size > 0) {
         const ia = frozenOrderRef.current.get(a.groupId)
         const ib = frozenOrderRef.current.get(b.groupId)
-        if (ia !== undefined && ib !== undefined) return ia - ib
+        if (ia !== undefined && ib !== undefined) { return ia - ib }
       }
-      if (sortBy === 'cpu') return b.totalCpuPercent - a.totalCpuPercent
-      if (sortBy === 'name') return a.displayName.localeCompare(b.displayName)
+      if (sortBy === 'cpu') { return b.totalCpuPercent - a.totalCpuPercent }
+      if (sortBy === 'name') { return a.displayName.localeCompare(b.displayName) }
       return b.totalMemoryBytes - a.totalMemoryBytes
     })
 
@@ -192,7 +211,7 @@ export function ProcessesView({
   )
 
   const activeGroup = useMemo(() => {
-    if (filteredGroups.length === 0) return null
+    if (filteredGroups.length === 0) { return null }
     return filteredGroups.find((g) => g.groupId === selectedGroupId) ?? filteredGroups[0]
   }, [filteredGroups, selectedGroupId])
 
@@ -218,9 +237,9 @@ export function ProcessesView({
   const filteredPorts = useMemo(() => {
     const list = snapshot?.ports ?? []
     return list.filter((p) => {
-      if (portFilter === 'exposed' && p.risk !== 'warn' && p.risk !== 'danger') return false
-      if (portFilter === 'local' && p.risk !== 'safe') return false
-      if (!q) return true
+      if (portFilter === 'exposed' && p.risk !== 'warn' && p.risk !== 'danger') { return false }
+      if (portFilter === 'local' && p.risk !== 'safe') { return false }
+      if (!q) { return true }
       return (
         String(p.port).includes(q) ||
         p.processName.toLowerCase().includes(q) ||
@@ -233,7 +252,7 @@ export function ProcessesView({
   const portSections = useMemo(() => buildPortSections(filteredPorts), [filteredPorts])
 
   const activePort = useMemo(() => {
-    if (filteredPorts.length === 0) return null
+    if (filteredPorts.length === 0) { return null }
     return (
       filteredPorts.find(
         (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === selectedPortKey
@@ -254,10 +273,10 @@ export function ProcessesView({
       void guardApi
         .inspectProcessDetails(activePid)
         .then((d) => {
-          if (!cancelled) setProcDetails(d)
+          if (!cancelled) { setProcDetails(d) }
         })
         .catch(() => {
-          if (!cancelled) setProcDetails(null)
+          if (!cancelled) { setProcDetails(null) }
         })
     }, 120)
     return () => {
@@ -291,13 +310,16 @@ export function ProcessesView({
   })
 
   const copyValue = async (key: string, value: string) => {
-    await navigator.clipboard.writeText(value)
+    const ok = await copyPlainText(value)
+    if (!ok) {
+      return
+    }
     setCopiedKey(key)
     window.setTimeout(() => setCopiedKey(null), 1500)
   }
 
   const handleConfirmStop = async () => {
-    if (!confirmTarget) return
+    if (!confirmTarget) { return }
     setBusyStop(true)
     try {
       if (confirmTarget.pids && confirmTarget.pids.length > 1) {
@@ -312,12 +334,16 @@ export function ProcessesView({
   }
 
   const isSectionCollapsed = (key: string, defaultCollapsed: boolean) => {
-    if (q || bucketFilter !== 'all') return false
+    if (q || bucketFilter !== 'all') { return false }
     return key in collapsedSections ? collapsedSections[key] : defaultCollapsed
   }
 
   const toggleSection = (key: string, current: boolean) => {
-    setCollapsedSections((prev) => ({ ...prev, [key]: !current }))
+    setCollapsedSections((prev) => {
+      const next = { ...prev, [key]: !current }
+      savePersisted('processes.collapsed', next)
+      return next
+    })
   }
 
   return (
@@ -365,6 +391,7 @@ export function ProcessesView({
                   onChange={(next) => {
                     frozenOrderRef.current.clear()
                     setSortBy(next)
+                    savePersisted('processes.sortBy', next)
                   }}
                 />
               </div>
@@ -382,6 +409,12 @@ export function ProcessesView({
                 data-view-search="true"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && query) {
+                    e.preventDefault()
+                    setQuery('')
+                  }
+                }}
                 placeholder="筛选应用、端口或 PID…"
                 className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
               />
@@ -698,7 +731,7 @@ export function ProcessesView({
             ) : (
               <div className="divide-y divide-line-hairline">
                 {sleepList.map((s) => {
-                  const matchedGroup = allGroups.find((g) => g.pids.includes(s.pid))
+                  const matchedGroup = pidToGroupMap.get(s.pid)
                   const isProt = s.pid <= 1 || (matchedGroup?.isProtected ?? false)
                   return (
                     <div
@@ -765,12 +798,34 @@ export function ProcessesView({
             activeGroup ? (
               <>
                 <div className="border-b border-line bg-card px-3.5 pt-3.5">
-                  <AppGlyph
-                    name={activeGroup.displayName}
-                    category={activeGroup.category}
-                    iconPath={activeGroup.bundlePath || activeGroup.processes[0]?.exePath}
-                    size="md"
-                  />
+                  <div className="flex items-start justify-between gap-2">
+                    <AppGlyph
+                      name={activeGroup.displayName}
+                      category={activeGroup.category}
+                      iconPath={activeGroup.bundlePath || activeGroup.processes[0]?.exePath}
+                      size="md"
+                    />
+                    <InspectorPager
+                      index={visibleAppsFlat.findIndex((g) => g.groupId === activeGroup.groupId)}
+                      total={visibleAppsFlat.length}
+                      onPrev={() => {
+                        const idx = visibleAppsFlat.findIndex(
+                          (g) => g.groupId === activeGroup.groupId
+                        )
+                        if (idx > 0) {
+                          setSelectedGroupId(visibleAppsFlat[idx - 1].groupId)
+                        }
+                      }}
+                      onNext={() => {
+                        const idx = visibleAppsFlat.findIndex(
+                          (g) => g.groupId === activeGroup.groupId
+                        )
+                        if (idx >= 0 && idx < visibleAppsFlat.length - 1) {
+                          setSelectedGroupId(visibleAppsFlat[idx + 1].groupId)
+                        }
+                      }}
+                    />
+                  </div>
                   <div className="mt-2.5 flex items-center gap-2">
                     <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                       {activeGroup.displayName}
@@ -880,7 +935,7 @@ export function ProcessesView({
 
                       {(() => {
                         const hist = groupHistoryRef.current.get(activeGroup.groupId) ?? []
-                        if (hist.length < 2) return null
+                        if (hist.length < 2) { return null }
                         return (
                           <div className="mg-inset-card p-3 space-y-1.5">
                             <div className="flex items-center justify-between text-xs">
@@ -954,7 +1009,7 @@ export function ProcessesView({
                         const groupPorts = (snapshot?.ports ?? []).filter((p) =>
                           activeGroup.pids.includes(p.pid)
                         )
-                        if (groupPorts.length === 0) return null
+                        if (groupPorts.length === 0) { return null }
                         return (
                           <div className="mg-inset-card p-3 space-y-1.5">
                             <div className="flex items-center justify-between">
@@ -1010,7 +1065,7 @@ export function ProcessesView({
                                 )}
                               </IconButton>
                               <IconButton
-                                label="在访达中显示"
+                                label={REVEAL_IN_FM_LABEL}
                                 onClick={() =>
                                   onRevealPath(
                                     activeGroup.bundlePath || activeGroup.processes[0]?.exePath || ''
@@ -1138,10 +1193,10 @@ export function ProcessesView({
                         variant="ghost"
                         onClick={() => {
                           const p = activeGroup.bundlePath || activeGroup.processes[0]?.exePath
-                          if (p) onRevealPath(p)
+                          if (p) { onRevealPath(p) }
                         }}
                       >
-                        访达显示
+                        {REVEAL_SHORT_LABEL}
                       </Button>
                       {activeGroup.bundlePath && activeGroup.bundlePath.endsWith('.app') && (
                         <Button
@@ -1196,12 +1251,46 @@ export function ProcessesView({
           ) : activePort ? (
             <>
               <div className="border-b border-line bg-card px-3.5 pt-3.5 pb-3">
-                <AppGlyph
-                  name={activePort.processName}
-                  category="开发"
-                  iconPath={activePort.exePath}
-                  size="md"
-                />
+                <div className="flex items-start justify-between gap-2">
+                  <AppGlyph
+                    name={activePort.processName}
+                    category="开发"
+                    iconPath={activePort.exePath}
+                    size="md"
+                  />
+                  <InspectorPager
+                    index={filteredPorts.findIndex(
+                      (p) =>
+                        `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` ===
+                        `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
+                    )}
+                    total={filteredPorts.length}
+                    onPrev={() => {
+                      const curKey = `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
+                      const idx = filteredPorts.findIndex(
+                        (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === curKey
+                      )
+                      if (idx > 0) {
+                        const prevPort = filteredPorts[idx - 1]
+                        setSelectedPortKey(
+                          `${prevPort.protocol}-${prevPort.bindAddress}-${prevPort.port}-${prevPort.pid}`
+                        )
+                      }
+                    }}
+                    onNext={() => {
+                      const curKey = `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
+                      const idx = filteredPorts.findIndex(
+                        (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === curKey
+                      )
+                      if (idx >= 0 && idx < filteredPorts.length - 1) {
+                        const nextPort = filteredPorts[idx + 1]
+                        setSelectedPortKey(
+                          `${nextPort.protocol}-${nextPort.bindAddress}-${nextPort.port}-${nextPort.pid}`
+                        )
+                      }
+                    }}
+                  />
+                </div>
                 <div className="mt-2.5 flex items-center gap-2">
                   <span className="font-mono-code text-lg font-semibold text-ink-primary tabular-nums">
                     :{activePort.port}
@@ -1223,9 +1312,7 @@ export function ProcessesView({
                         size="sm"
                         variant="ghost"
                         onClick={() => {
-                          const matched = (snapshot?.groups ?? []).find((g) =>
-                            g.pids.includes(activePort.pid)
-                          )
+                          const matched = pidToGroupMap.get(activePort.pid)
                           if (matched) {
                             setTab('apps')
                             setSelectedGroupId(matched.groupId)
@@ -1306,7 +1393,7 @@ export function ProcessesView({
                       disabled={!activePort.exePath}
                       onClick={() => activePort.exePath && onRevealPath(activePort.exePath)}
                     >
-                      访达显示
+                      {REVEAL_SHORT_LABEL}
                     </Button>
                     <Button
                       size="md"

@@ -13,6 +13,7 @@ import {
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatMinutesShort, formatPercent } from '../lib/format'
+import { buildPidToGroupMap, copyPlainText } from '../lib/platform'
 import type { AppProcessGroup, BatteryPowerSnapshot } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
@@ -74,14 +75,18 @@ export function BatteryView({
     }
   }
 
+  const pidToGroupMap = useMemo(() => buildPidToGroupMap(topAppGroups), [topAppGroups])
+
   const findGroupIdByPid = (pid: number): string | null => {
-    const match = topAppGroups.find((g) => g.pids.includes(pid))
+    const match = pidToGroupMap.get(pid)
     return match ? match.groupId : null
   }
 
   const isPidProtected = (pid: number): boolean => {
-    if (pid <= 1) return true
-    const match = topAppGroups.find((g) => g.pids.includes(pid))
+    if (pid <= 1) {
+      return true
+    }
+    const match = pidToGroupMap.get(pid)
     return match ? match.isProtected : false
   }
 
@@ -191,7 +196,7 @@ export function BatteryView({
                   variant="ghost"
                   disabled={!snapshot?.present}
                   onClick={() => {
-                    if (!snapshot) return
+                    if (!snapshot) { return }
                     const wearMah = Math.max(0, snapshot.designCapacityMah - snapshot.maxCapacityMah)
                     const text = [
                       `# MavltGuard 电池健康报告`,
@@ -201,8 +206,11 @@ export function BatteryView({
                       `- 实时功耗：${Math.abs(snapshot.powerWatts).toFixed(1)} W · 温度 ${snapshot.temperatureC.toFixed(1)}°C`,
                       `- 息屏策略：电池 ${snapshot.batteryDisplaySleepMins ?? '—'}m / 电源 ${snapshot.acDisplaySleepMins ?? '—'}m · Power Nap：${snapshot.powerNap === true ? '开启' : snapshot.powerNap === false ? '关闭' : '—'}`
                     ].join('\n')
-                    void navigator.clipboard.writeText(text)
-                    onNotify('ok', '已复制电池健康报告')
+                    void copyPlainText(text).then((ok) => {
+                      if (ok) {
+                        onNotify('ok', '已复制电池健康报告')
+                      }
+                    })
                   }}
                 >
                   复制报告
@@ -765,7 +773,7 @@ export function BatteryView({
         danger
         busy={busyStop}
         onConfirm={async () => {
-          if (!stopTarget) return
+          if (!stopTarget) { return }
           setBusyStop(true)
           try {
             await onStopProcess(stopTarget.pid, false)

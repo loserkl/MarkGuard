@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
+import { formatGlobalHotkeyLabel, OPEN_IN_FM_LABEL } from '../lib/platform'
 import type { AppPreferences, SelfDiagnostics } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -246,10 +247,10 @@ export function SettingsModal({
                         ariaLabel="选择全局唤起快捷键"
                         value={prefs.globalHotkey}
                         options={[
-                          { value: 'opt_shift_g', label: '⌥ ⇧ G（推荐）' },
-                          { value: 'cmd_shift_m', label: '⌘ ⇧ M' },
-                          { value: 'opt_space', label: '⌥ Space' },
-                          { value: 'off', label: '关闭全局热键' }
+                          { value: 'opt_shift_g', label: formatGlobalHotkeyLabel('opt_shift_g') },
+                          { value: 'cmd_shift_m', label: formatGlobalHotkeyLabel('cmd_shift_m') },
+                          { value: 'opt_space', label: formatGlobalHotkeyLabel('opt_space') },
+                          { value: 'off', label: formatGlobalHotkeyLabel('off') }
                         ]}
                         onChange={(globalHotkey) =>
                           void onSavePrefs({
@@ -537,7 +538,7 @@ export function SettingsModal({
                             onClick={() => onRevealPath(diagnostics.dbPath)}
                           >
                             <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            访达打开
+                            {OPEN_IN_FM_LABEL}
                           </Button>
                         </div>
 
@@ -565,7 +566,7 @@ export function SettingsModal({
                               onClick={() => onRevealPath(diagnostics.quarantineDir)}
                             >
                               <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              访达打开
+                              {OPEN_IN_FM_LABEL}
                             </Button>
                           </div>
                         </div>

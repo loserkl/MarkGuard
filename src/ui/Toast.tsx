@@ -13,7 +13,7 @@ interface ToastStackProps {
 }
 
 export function ToastStack({ items, onDismiss }: ToastStackProps) {
-  if (items.length === 0) return null
+  if (items.length === 0) { return null }
 
   return (
     <div className="fixed bottom-4 right-4 z-toast flex flex-col gap-2 max-w-sm">

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Radio, Search, Settings, ShieldCheck, Zap } from 'lucide-react'
 import { formatBytes } from '../lib/format'
+import { formatShortcut, MOD_KEY } from '../lib/platform'
 import type { AppProcessGroup, ListeningPort, NavView, StartupItem } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
@@ -175,7 +176,7 @@ export function CommandPalette({
   }, [query, open])
 
   useEffect(() => {
-    if (!open || !listRef.current) return
+    if (!open || !listRef.current) { return }
     const target = listRef.current.querySelector(`[data-palette-idx="${activeIndex}"]`)
     if (target instanceof HTMLElement) {
       target.scrollIntoView({ block: 'nearest' })
@@ -183,7 +184,15 @@ export function CommandPalette({
   }, [activeIndex, open])
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (flatItems.length === 0) return
+    if (e.key === 'Escape' && query.trim().length > 0) {
+      e.preventDefault()
+      e.stopPropagation()
+      onQueryChange('')
+      return
+    }
+    if (flatItems.length === 0) {
+      return
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setActiveIndex((prev) => (prev + 1) % flatItems.length)
@@ -386,7 +395,7 @@ export function CommandPalette({
                       {item.label}
                     </span>
                     <span className="text-2xs text-ink-tertiary font-num">
-                      {item.subtitle} · ⌘{navIdx + 1}
+                      {item.subtitle} · {formatShortcut(MOD_KEY, String(navIdx + 1))}
                     </span>
                   </button>
                   )
@@ -413,7 +422,9 @@ export function CommandPalette({
                     <Settings className="h-4 w-4 shrink-0 text-ink-tertiary" strokeWidth={1.75} />
                     偏好设置
                   </span>
-                  <span className="text-2xs text-ink-tertiary">⌘ ,</span>
+                  <span className="text-2xs text-ink-tertiary">
+                    {formatShortcut(MOD_KEY, ',')}
+                  </span>
                 </button>
                   )
                 })()}
@@ -433,7 +444,9 @@ export function CommandPalette({
           </div>
           <div className="flex items-center justify-between border-t border-line-hairline bg-chrome px-3.5 py-1.5 text-2xs text-ink-tertiary">
             <span>全局快速跳转与指令</span>
-            <span className="font-num">↑↓ 选择 · ↵ 执行 · ⌘1-8 切页 · ESC 关闭</span>
+            <span className="font-num">
+              ↑↓ 选择 · ↵ 执行 · {MOD_KEY}1-8 切页 · ESC 清空/关闭
+            </span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -58,7 +58,7 @@ interface OverviewViewProps {
 
 function splitMetricParts(formatted: string): { whole: string; dec: string; unit: string } {
   const match = formatted.match(/^([0-9,]+)(\.[0-9]+)?\s*(.*)$/)
-  if (!match) return { whole: formatted, dec: '', unit: '' }
+  if (!match) { return { whole: formatted, dec: '', unit: '' } }
   return {
     whole: match[1] ?? formatted,
     dec: match[2] ?? '',
@@ -103,7 +103,7 @@ export function OverviewView({
 
   const cpuStats = useMemo(() => {
     const slice = cpuSeries.slice(-chartSlots)
-    if (slice.length === 0) return { avg: 0, peak: 0 }
+    if (slice.length === 0) { return { avg: 0, peak: 0 } }
     const sum = slice.reduce((a, b) => a + b, 0)
     return { avg: sum / slice.length, peak: Math.max(...slice) }
   }, [cpuSeries, chartSlots])
@@ -758,9 +758,9 @@ export function OverviewView({
                       variant="ghost"
                       className="shrink-0"
                       onClick={() => {
-                        if (f.targetView === 'processes') onOpenPorts()
-                        else if (f.targetView === 'startup') onOpenOrphanStartups()
-                        else onNavigate(f.targetView)
+                        if (f.targetView === 'processes') { onOpenPorts() }
+                        else if (f.targetView === 'startup') { onOpenOrphanStartups() }
+                        else { onNavigate(f.targetView) }
                       }}
                     >
                       查看

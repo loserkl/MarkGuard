@@ -2,8 +2,8 @@ import { useId, useMemo, useState, type MouseEvent } from 'react'
 
 /** Builds a smooth cubic Bezier SVG path through points (monotone-clamped, never overshoots). */
 function smoothLinePath(points: readonly (readonly [number, number])[]): string {
-  if (points.length === 0) return ''
-  if (points.length === 1) return `M${points[0][0].toFixed(1)},${points[0][1].toFixed(1)}`
+  if (points.length === 0) { return '' }
+  if (points.length === 1) { return `M${points[0][0].toFixed(1)},${points[0][1].toFixed(1)}` }
   if (points.length === 2) {
     return `M${points[0][0].toFixed(1)},${points[0][1].toFixed(1)} L${points[1][0].toFixed(1)},${points[1][1].toFixed(1)}`
   }
@@ -102,8 +102,8 @@ export function MercuryAreaChart({
 
     const uniqueCount = new Set(rawTs).size
     const axisLabels = (() => {
-      if (uniqueCount === 0) return ['', '', '', '']
-      if (uniqueCount === 1) return ['', '', '', rawTs[rawTs.length - 1]?.slice(0, 8) ?? '']
+      if (uniqueCount === 0) { return ['', '', '', ''] }
+      if (uniqueCount === 1) { return ['', '', '', rawTs[rawTs.length - 1]?.slice(0, 8) ?? ''] }
       if (rawTs.length < 8) {
         return [
           rawTs[0]?.slice(0, 8) ?? '',
@@ -116,7 +116,7 @@ export function MercuryAreaChart({
       return [0.06, 0.35, 0.65, 0.94].map((r) => {
         const idx = Math.min(slots - 1, Math.round(r * (slots - 1)))
         const label = tsFull[idx]?.slice(0, 8) ?? ''
-        if (!label || seen.has(label)) return ''
+        if (!label || seen.has(label)) { return '' }
         seen.add(label)
         return label
       })
@@ -142,7 +142,7 @@ export function MercuryAreaChart({
 
   const onMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    if (rect.width <= 0) return
+    if (rect.width <= 0) { return }
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
     setHoverIdx(Math.round(ratio * (slots - 1)))
   }
@@ -556,7 +556,7 @@ export function MicroBar({
 }
 
 function niceCeiling(val: number): number {
-  if (val <= 1024) return 1024
+  if (val <= 1024) { return 1024 }
   const exp = Math.pow(10, Math.floor(Math.log10(val)))
   const norm = val / exp
   const step = norm <= 1.2 ? 1.5 : norm <= 2.5 ? 3 : norm <= 5 ? 6 : 10

@@ -18,13 +18,14 @@ import {
   Trash2
 } from 'lucide-react'
 import { formatBytes, formatTimeShort } from '../lib/format'
+import { copyPlainText } from '../lib/platform'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type { NavView, RollbackRecord, SelfDiagnostics, SentinelEvent } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
-import { IconButton } from '../ui/IconButton'
+import { IconButton, InspectorPager } from '../ui/IconButton'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type AuditTab = 'rollback' | 'sentinel'
@@ -51,7 +52,7 @@ interface AuditSettingsViewProps {
 
 function daysSince(iso: string): number {
   const ts = Date.parse(iso)
-  if (!Number.isFinite(ts)) return 0
+  if (!Number.isFinite(ts)) { return 0 }
   return Math.max(0, Math.floor((Date.now() - ts) / 86_400_000))
 }
 
@@ -101,12 +102,15 @@ export function AuditSettingsView({
   const [busyAll, setBusyAll] = useState(false)
 
   const copyValue = (key: string, text: string, notice: string) => {
-    void navigator.clipboard.writeText(text)
-    setCopiedKey(key)
-    onNotify('ok', notice)
-    window.setTimeout(() => {
-      setCopiedKey((cur) => (cur === key ? null : cur))
-    }, 1400)
+    void copyPlainText(text).then((ok) => {
+      if (ok) {
+        setCopiedKey(key)
+        onNotify('ok', notice)
+        window.setTimeout(() => {
+          setCopiedKey((cur) => (cur === key ? null : cur))
+        }, 1400)
+      }
+    })
   }
 
   const handleRestore = async (id: string) => {
@@ -119,7 +123,7 @@ export function AuditSettingsView({
   }
 
   const handleConfirmPurge = async () => {
-    if (!purgeTarget) return
+    if (!purgeTarget) { return }
     setBusyId(purgeTarget.id)
     try {
       await onPurgeRecord(purgeTarget.id)
@@ -155,8 +159,8 @@ export function AuditSettingsView({
   const q = query.trim().toLowerCase()
   const filteredRecords = useMemo(() => {
     return records.filter((r) => {
-      if (statusFilter !== 'all' && r.status !== statusFilter) return false
-      if (!q) return true
+      if (statusFilter !== 'all' && r.status !== statusFilter) { return false }
+      if (!q) { return true }
       return (
         r.targetLabel.toLowerCase().includes(q) ||
         r.originalPath.toLowerCase().includes(q) ||
@@ -176,20 +180,20 @@ export function AuditSettingsView({
   const filteredEvents = useMemo(() => {
     const eq = eventQuery.trim().toLowerCase()
     return events.filter((ev) => {
-      if (eventFilter === 'unread' && ev.dismissed) return false
-      if (eventFilter === 'read' && !ev.dismissed) return false
-      if (!eq) return true
+      if (eventFilter === 'unread' && ev.dismissed) { return false }
+      if (eventFilter === 'read' && !ev.dismissed) { return false }
+      if (!eq) { return true }
       return ev.title.toLowerCase().includes(eq) || ev.detail.toLowerCase().includes(eq)
     })
   }, [events, eventFilter, eventQuery])
 
   const activeRecord = useMemo(() => {
-    if (filteredRecords.length === 0) return null
+    if (filteredRecords.length === 0) { return null }
     return filteredRecords.find((r) => r.id === activeRecordId) ?? filteredRecords[0]
   }, [filteredRecords, activeRecordId])
 
   const activeEvent = useMemo(() => {
-    if (filteredEvents.length === 0) return null
+    if (filteredEvents.length === 0) { return null }
     return filteredEvents.find((e) => e.id === activeEventId) ?? filteredEvents[0]
   }, [filteredEvents, activeEventId])
 
@@ -214,7 +218,7 @@ export function AuditSettingsView({
     const allSelected = visibleQ.length > 0 && visibleQ.every((r) => selectedIds[r.id])
     setSelectedIds((prev) => {
       const next = { ...prev }
-      for (const r of visibleQ) next[r.id] = !allSelected
+      for (const r of visibleQ) { next[r.id] = !allSelected }
       return next
     })
   }
@@ -248,8 +252,8 @@ export function AuditSettingsView({
   }
 
   const renderStatusBadge = (status: RollbackRecord['status']) => {
-    if (status === 'quarantined') return <Badge tone="warn">暂存中</Badge>
-    if (status === 'restored') return <Badge tone="safe">已恢复</Badge>
+    if (status === 'quarantined') { return <Badge tone="warn">暂存中</Badge> }
+    if (status === 'restored') { return <Badge tone="safe">已恢复</Badge> }
     return <Badge tone="neutral">已删除</Badge>
   }
 
@@ -443,6 +447,12 @@ export function AuditSettingsView({
                       data-view-search="true"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && query) {
+                          e.preventDefault()
+                          setQuery('')
+                        }
+                      }}
                       placeholder="筛选名称或原路径…"
                       className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                     />
@@ -522,6 +532,12 @@ export function AuditSettingsView({
                       data-view-search="true"
                       value={eventQuery}
                       onChange={(e) => setEventQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && eventQuery) {
+                          e.preventDefault()
+                          setEventQuery('')
+                        }
+                      }}
                       placeholder="搜索变更标题或详情…"
                       className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                     />
@@ -781,9 +797,31 @@ export function AuditSettingsView({
                             </div>
                           </div>
                         </div>
-                        <span className="shrink-0 font-num text-xs font-semibold text-ink-primary">
-                          {formatBytes(activeRecord.sizeBytes)}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <InspectorPager
+                            index={filteredRecords.findIndex((r) => r.id === activeRecord.id)}
+                            total={filteredRecords.length}
+                            onPrev={() => {
+                              const idx = filteredRecords.findIndex(
+                                (r) => r.id === activeRecord.id
+                              )
+                              if (idx > 0) {
+                                setActiveRecordId(filteredRecords[idx - 1].id)
+                              }
+                            }}
+                            onNext={() => {
+                              const idx = filteredRecords.findIndex(
+                                (r) => r.id === activeRecord.id
+                              )
+                              if (idx >= 0 && idx < filteredRecords.length - 1) {
+                                setActiveRecordId(filteredRecords[idx + 1].id)
+                              }
+                            }}
+                          />
+                          <span className="font-num text-xs font-semibold text-ink-primary">
+                            {formatBytes(activeRecord.sizeBytes)}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-1.5 text-2xs font-num">
@@ -950,13 +988,31 @@ export function AuditSettingsView({
                 <>
                   <div className="space-y-2.5">
                     <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5">
-                        <Badge tone={activeEvent.dismissed ? 'neutral' : activeEvent.severity}>
-                          {activeEvent.dismissed ? '已读' : '新增'}
-                        </Badge>
-                        <span className="font-num text-2xs text-ink-tertiary">
-                          {formatTimeShort(activeEvent.createdAt)}
-                        </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Badge tone={activeEvent.dismissed ? 'neutral' : activeEvent.severity}>
+                            {activeEvent.dismissed ? '已读' : '新增'}
+                          </Badge>
+                          <span className="font-num text-2xs text-ink-tertiary">
+                            {formatTimeShort(activeEvent.createdAt)}
+                          </span>
+                        </div>
+                        <InspectorPager
+                          index={filteredEvents.findIndex((e) => e.id === activeEvent.id)}
+                          total={filteredEvents.length}
+                          onPrev={() => {
+                            const idx = filteredEvents.findIndex((e) => e.id === activeEvent.id)
+                            if (idx > 0) {
+                              setActiveEventId(filteredEvents[idx - 1].id)
+                            }
+                          }}
+                          onNext={() => {
+                            const idx = filteredEvents.findIndex((e) => e.id === activeEvent.id)
+                            if (idx >= 0 && idx < filteredEvents.length - 1) {
+                              setActiveEventId(filteredEvents[idx + 1].id)
+                            }
+                          }}
+                        />
                       </div>
                       <h3 className="text-xs font-semibold text-ink-primary leading-snug">
                         {activeEvent.title}
@@ -1149,7 +1205,7 @@ export function AuditSettingsView({
                 tabIndex={0}
                 onClick={() => onNavigate('storage')}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') onNavigate('storage')
+                  if (e.key === 'Enter') { onNavigate('storage') }
                 }}
                 className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
               >
@@ -1166,7 +1222,7 @@ export function AuditSettingsView({
                 tabIndex={0}
                 onClick={() => onNavigate('startup')}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') onNavigate('startup')
+                  if (e.key === 'Enter') { onNavigate('startup') }
                 }}
                 className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
               >
@@ -1183,7 +1239,7 @@ export function AuditSettingsView({
                 tabIndex={0}
                 onClick={onOpenSettings}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') onOpenSettings()
+                  if (e.key === 'Enter') { onOpenSettings() }
                 }}
                 className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
               >

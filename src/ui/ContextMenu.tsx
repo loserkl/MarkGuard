@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckSquare, ClipboardPaste, Copy, FolderOpen, Scissors } from 'lucide-react'
+import { copyPlainText, REVEAL_IN_FM_LABEL } from '../lib/platform'
 
 interface ContextMenuItem {
   id: string
@@ -31,8 +32,8 @@ function setNativeInputValue(
       ? HTMLTextAreaElement.prototype
       : HTMLInputElement.prototype
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
-  if (setter) setter.call(el, value)
-  else el.value = value
+  if (setter) { setter.call(el, value) }
+  else { el.value = value }
   el.dispatchEvent(new Event('input', { bubbles: true }))
   try {
     el.setSelectionRange(start, end)
@@ -90,10 +91,11 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
             label: '复制',
             icon: 'copy',
             onSelect: () => {
-              void navigator.clipboard
-                .writeText(selected)
-                .then(() => onNotify('ok', '已复制到剪贴板'))
-                .catch(() => {})
+              void copyPlainText(selected).then((ok) => {
+                if (ok) {
+                  onNotify('ok', '已复制到剪贴板')
+                }
+              })
             }
           })
         }
@@ -140,10 +142,11 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
             label: '复制选中内容',
             icon: 'copy',
             onSelect: () => {
-              void navigator.clipboard
-                .writeText(selectedText)
-                .then(() => onNotify('ok', '已复制选中内容'))
-                .catch(() => {})
+              void copyPlainText(selectedText).then((ok) => {
+                if (ok) {
+                  onNotify('ok', '已复制选中内容')
+                }
+              })
             }
           })
         } else if (copyHost?.dataset.ctxCopy) {
@@ -154,10 +157,11 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
             label,
             icon: 'copy',
             onSelect: () => {
-              void navigator.clipboard
-                .writeText(val)
-                .then(() => onNotify('ok', `已${label}`))
-                .catch(() => {})
+              void copyPlainText(val).then((ok) => {
+                if (ok) {
+                  onNotify('ok', `已${label}`)
+                }
+              })
             }
           })
         } else if (selectableHost) {
@@ -168,10 +172,11 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
               label: '复制内容',
               icon: 'copy',
               onSelect: () => {
-                void navigator.clipboard
-                  .writeText(text)
-                  .then(() => onNotify('ok', '已复制到剪贴板'))
-                  .catch(() => {})
+                void copyPlainText(text).then((ok) => {
+                  if (ok) {
+                    onNotify('ok', '已复制到剪贴板')
+                  }
+                })
               }
             })
           }
@@ -181,7 +186,7 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
         if (revealPath) {
           items.push({
             id: 'reveal',
-            label: '在访达中显示',
+            label: REVEAL_IN_FM_LABEL,
             icon: 'reveal',
             onSelect: () => onRevealPath(revealPath)
           })
@@ -201,7 +206,7 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
+      if (e.key === 'Escape') { close() }
     }
     const onMouseDown = (e: MouseEvent) => {
       if (menuRef.current && e.target instanceof Node && !menuRef.current.contains(e.target)) {
@@ -223,7 +228,7 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
     }
   }, [onNotify, onRevealPath])
 
-  if (!menu) return null
+  if (!menu) { return null }
 
   return (
     <div

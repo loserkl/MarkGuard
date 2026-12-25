@@ -8,7 +8,7 @@ const keyListeners = new Map<string, Set<() => void>>()
 let flushTimer: number | null = null
 
 function cacheGet(key: string): string | null | undefined {
-  if (!iconCache.has(key)) return undefined
+  if (!iconCache.has(key)) { return undefined }
   const value = iconCache.get(key)
   // Refresh LRU recency
   iconCache.delete(key)
@@ -29,9 +29,9 @@ function cacheSet(key: string, value: string | null) {
 }
 
 function normalizeBundleKey(rawPath?: string | null): string | null {
-  if (!rawPath) return null
+  if (!rawPath) { return null }
   const trimmed = rawPath.trim().replace(/\/+$/, '')
-  if (!trimmed) return null
+  if (!trimmed) { return null }
   const idx = trimmed.indexOf('.app/')
   if (idx !== -1) {
     return trimmed.slice(0, idx + 4)
@@ -45,7 +45,7 @@ function normalizeBundleKey(rawPath?: string | null): string | null {
 function notifyKeys(keys: string[]) {
   for (const key of keys) {
     const set = keyListeners.get(key)
-    if (!set) continue
+    if (!set) { continue }
     for (const fn of set) {
       fn()
     }
@@ -54,7 +54,7 @@ function notifyKeys(keys: string[]) {
 
 async function flushQueue() {
   flushTimer = null
-  if (pendingPaths.size === 0) return
+  if (pendingPaths.size === 0) { return }
 
   const batch = Array.from(pendingPaths).slice(0, 60)
   for (const p of batch) {
@@ -86,7 +86,7 @@ async function flushQueue() {
 }
 
 function enqueue(bundleKey: string) {
-  if (iconCache.has(bundleKey) || pendingPaths.has(bundleKey)) return
+  if (iconCache.has(bundleKey) || pendingPaths.has(bundleKey)) { return }
   pendingPaths.add(bundleKey)
   if (flushTimer === null) {
     flushTimer = window.setTimeout(() => {
@@ -100,7 +100,7 @@ export function useAppIcon(iconPath?: string | null): string | null {
   const [, setTick] = useState(0)
 
   useEffect(() => {
-    if (!bundleKey) return
+    if (!bundleKey) { return }
     if (!iconCache.has(bundleKey)) {
       enqueue(bundleKey)
     }
@@ -113,7 +113,7 @@ export function useAppIcon(iconPath?: string | null): string | null {
     set.add(onUpdate)
     return () => {
       const listenersForKey = keyListeners.get(bundleKey)
-      if (!listenersForKey) return
+      if (!listenersForKey) { return }
       listenersForKey.delete(onUpdate)
       if (listenersForKey.size === 0) {
         keyListeners.delete(bundleKey)
@@ -121,6 +121,6 @@ export function useAppIcon(iconPath?: string | null): string | null {
     }
   }, [bundleKey])
 
-  if (!bundleKey) return null
+  if (!bundleKey) { return null }
   return cacheGet(bundleKey) ?? null
 }

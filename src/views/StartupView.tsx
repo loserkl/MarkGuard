@@ -19,6 +19,14 @@ import {
 } from 'lucide-react'
 import { buildStartupSections } from '../lib/classify'
 import { formatBytes, residueKindLabel, startupScopeLabel } from '../lib/format'
+import {
+  buildGroupIndexMaps,
+  copyPlainText,
+  readPersisted,
+  REVEAL_IN_FM_LABEL,
+  REVEAL_SHORT_LABEL,
+  savePersisted
+} from '../lib/platform'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   AppProcessGroup,
@@ -33,7 +41,7 @@ import { TwoToneBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
-import { IconButton } from '../ui/IconButton'
+import { IconButton, InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
@@ -98,7 +106,13 @@ export function StartupView({
   const [filter, setFilter] = useState<StartupFilter>('all')
   const [appFilter, setAppFilter] = useState<AppFilter>('all')
   const [residueOrphanOnly, setResidueOrphanOnly] = useState(false)
-  const [appSort, setAppSort] = useState<AppSort>('size')
+  const [appSort, setAppSort] = useState<AppSort>(() =>
+    readPersisted<AppSort>(
+      'startup.appSort',
+      'size',
+      (v): v is AppSort => v === 'size' || v === 'name' || v === 'running'
+    )
+  )
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
@@ -119,15 +133,15 @@ export function StartupView({
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!initialSubTab && !initialStartupId && !initialFilter) return
+    if (!initialSubTab && !initialStartupId && !initialFilter) { return }
     if (initialSubTab) {
       setTab(initialSubTab)
-      if (initialSubTab === 'apps' && installedApps.length === 0) onRefreshApps()
-      if (initialSubTab === 'residue' && residueGroups.length === 0) onScanResidues()
+      if (initialSubTab === 'apps' && installedApps.length === 0) { onRefreshApps() }
+      if (initialSubTab === 'residue' && residueGroups.length === 0) { onScanResidues() }
     } else if (initialStartupId || initialFilter) {
       setTab('startup')
     }
-    if (initialFilter) setFilter(initialFilter)
+    if (initialFilter) { setFilter(initialFilter) }
     if (initialStartupId) {
       setFilter('all')
       setSelectedStartupId(initialStartupId)
@@ -148,9 +162,9 @@ export function StartupView({
 
   const filteredApps = useMemo(() => {
     const base = installedApps.filter((a) => {
-      if (appFilter === 'running' && !a.isRunning) return false
-      if (appFilter === 'with_data' && a.relatedEntries.length === 0) return false
-      if (!q) return true
+      if (appFilter === 'running' && !a.isRunning) { return false }
+      if (appFilter === 'with_data' && a.relatedEntries.length === 0) { return false }
+      if (!q) { return true }
       return (
         a.name.toLowerCase().includes(q) ||
         (a.bundleId?.toLowerCase().includes(q) ?? false) ||
@@ -158,7 +172,7 @@ export function StartupView({
       )
     })
     return [...base].sort((a, b) => {
-      if (appSort === 'name') return a.name.localeCompare(b.name)
+      if (appSort === 'name') { return a.name.localeCompare(b.name) }
       if (appSort === 'running') {
         return Number(b.isRunning) - Number(a.isRunning) || b.totalSizeBytes - a.totalSizeBytes
       }
@@ -197,7 +211,7 @@ export function StartupView({
   )
 
   const activeInstalledApp = useMemo(() => {
-    if (filteredApps.length === 0) return null
+    if (filteredApps.length === 0) { return null }
     return filteredApps.find((a) => a.id === selectedAppId) ?? filteredApps[0]
   }, [filteredApps, selectedAppId])
 
@@ -213,10 +227,10 @@ export function StartupView({
 
   const filteredStartups = useMemo(() => {
     return startupItems.filter((item) => {
-      if (filter === 'running' && !item.running) return false
-      if (filter === 'orphan' && !item.isOrphan) return false
-      if (filter === 'user' && item.requiresElevation) return false
-      if (!q) return true
+      if (filter === 'running' && !item.running) { return false }
+      if (filter === 'orphan' && !item.isOrphan) { return false }
+      if (filter === 'user' && item.requiresElevation) { return false }
+      if (!q) { return true }
       return (
         item.displayName.toLowerCase().includes(q) ||
         item.label.toLowerCase().includes(q) ||
@@ -248,8 +262,8 @@ export function StartupView({
 
   const filteredResidues = useMemo(() => {
     return residueGroups.filter((g) => {
-      if ((filter === 'orphan' || residueOrphanOnly) && !g.isOrphan) return false
-      if (!q) return true
+      if ((filter === 'orphan' || residueOrphanOnly) && !g.isOrphan) { return false }
+      if (!q) { return true }
       return (
         g.appName.toLowerCase().includes(q) ||
         (g.bundleId?.toLowerCase().includes(q) ?? false)
@@ -257,15 +271,32 @@ export function StartupView({
     })
   }, [residueGroups, filter, residueOrphanOnly, q])
 
+  const runningGroupMaps = useMemo(
+    () => buildGroupIndexMaps(runningAppGroups),
+    [runningAppGroups]
+  )
+
   const activeStartup = useMemo(() => {
-    if (filteredStartups.length === 0) return null
+    if (filteredStartups.length === 0) {
+      return null
+    }
     return filteredStartups.find((i) => i.id === selectedStartupId) ?? filteredStartups[0]
   }, [filteredStartups, selectedStartupId])
 
   const activeResidue = useMemo(() => {
-    if (filteredResidues.length === 0) return null
+    if (filteredResidues.length === 0) {
+      return null
+    }
     return filteredResidues.find((g) => g.id === selectedResidueId) ?? filteredResidues[0]
   }, [filteredResidues, selectedResidueId])
+
+  useListKeyboardNav({
+    items: filteredResidues,
+    activeId: activeResidue?.id ?? null,
+    getId: (g) => g.id,
+    onSelect: (g) => setSelectedResidueId(g.id),
+    enabled: tab === 'residue'
+  })
 
   const isPathChecked = (path: string, defaultSelected: boolean) =>
     path in selectedPaths ? selectedPaths[path] : defaultSelected
@@ -286,32 +317,37 @@ export function StartupView({
   }
 
   const copyText = async (key: string, text: string, toastText?: string) => {
-    await navigator.clipboard.writeText(text)
+    const ok = await copyPlainText(text)
+    if (!ok) {
+      return
+    }
     setCopiedKey(key)
     window.setTimeout(() => setCopiedKey(null), 1600)
-    if (toastText) onNotify('ok', toastText)
+    if (toastText) {
+      onNotify('ok', toastText)
+    }
   }
 
   const handleConfirmDisableStartup = async () => {
-    if (!confirmStartup) return
+    if (!confirmStartup) { return }
     setBusy(true)
     try {
       const ok = await onDisableStartup(confirmStartup.id)
-      if (ok) setConfirmStartup(null)
+      if (ok) { setConfirmStartup(null) }
     } finally {
       setBusy(false)
     }
   }
 
   const handleConfirmQuarantine = async () => {
-    if (!confirmQuarantine) return
+    if (!confirmQuarantine) { return }
     setBusy(true)
     try {
       const ok = await onQuarantineResidues(confirmQuarantine.appName, confirmQuarantine.paths)
       setConfirmQuarantine(null)
       if (ok) {
-        if (tab === 'apps') onRefreshApps()
-        else if (tab === 'residue') onScanResidues()
+        if (tab === 'apps') { onRefreshApps() }
+        else if (tab === 'residue') { onScanResidues() }
       }
     } finally {
       setBusy(false)
@@ -330,8 +366,8 @@ export function StartupView({
               value={tab}
               onChange={(next) => {
                 setTab(next)
-                if (next === 'apps' && installedApps.length === 0) onRefreshApps()
-                if (next === 'residue' && residueGroups.length === 0) onScanResidues()
+                if (next === 'apps' && installedApps.length === 0) { onRefreshApps() }
+                if (next === 'residue' && residueGroups.length === 0) { onScanResidues() }
               }}
               options={[
                 {
@@ -367,6 +403,12 @@ export function StartupView({
                 data-view-search="true"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && query) {
+                    e.preventDefault()
+                    setQuery('')
+                  }
+                }}
                 placeholder={
                   tab === 'apps' ? '筛选已安装应用名称或标识…' : '筛选软件名或服务标识…'
                 }
@@ -384,7 +426,10 @@ export function StartupView({
                     { value: 'name', label: '按名称 A-Z' },
                     { value: 'running', label: '运行中优先' }
                   ]}
-                  onChange={setAppSort}
+                  onChange={(next) => {
+                    setAppSort(next)
+                    savePersisted('startup.appSort', next)
+                  }}
                 />
                 {(
                   [
@@ -425,8 +470,11 @@ export function StartupView({
                         `| --- | --- | ---: | ---: | ---: |`,
                         ...rows
                       ].join('\n')
-                      void navigator.clipboard.writeText(md)
-                      onNotify('ok', `已复制 ${installedApps.length} 款应用清单`)
+                      void copyPlainText(md).then((ok) => {
+                        if (ok) {
+                          onNotify('ok', `已复制 ${installedApps.length} 款应用清单`)
+                        }
+                      })
                     }}
                   >
                     导出清单
@@ -524,7 +572,7 @@ export function StartupView({
               aria-selected={tab === 'apps'}
               onClick={() => {
                 setTab('apps')
-                if (installedApps.length === 0) onRefreshApps()
+                if (installedApps.length === 0) { onRefreshApps() }
               }}
               className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
                 tab === 'apps' ? 'border-accent-bd' : ''
@@ -558,7 +606,7 @@ export function StartupView({
               aria-selected={tab === 'residue'}
               onClick={() => {
                 setTab('residue')
-                if (residueGroups.length === 0) onScanResidues()
+                if (residueGroups.length === 0) { onScanResidues() }
               }}
               className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
                 tab === 'residue' ? 'border-accent-bd' : ''
@@ -812,12 +860,30 @@ export function StartupView({
               return (
                 <>
                   <div className="border-b border-line bg-card px-3.5 pt-3.5 pb-3 space-y-2.5">
-                    <AppGlyph
-                      name={activeInstalledApp.name}
-                      category="应用"
-                      iconPath={activeInstalledApp.appPath}
-                      size="md"
-                    />
+                    <div className="flex items-start justify-between gap-2">
+                      <AppGlyph
+                        name={activeInstalledApp.name}
+                        category="应用"
+                        iconPath={activeInstalledApp.appPath}
+                        size="md"
+                      />
+                      <InspectorPager
+                        index={filteredApps.findIndex((a) => a.id === activeInstalledApp.id)}
+                        total={filteredApps.length}
+                        onPrev={() => {
+                          const idx = filteredApps.findIndex((a) => a.id === activeInstalledApp.id)
+                          if (idx > 0) {
+                            setSelectedAppId(filteredApps[idx - 1].id)
+                          }
+                        }}
+                        onNext={() => {
+                          const idx = filteredApps.findIndex((a) => a.id === activeInstalledApp.id)
+                          if (idx >= 0 && idx < filteredApps.length - 1) {
+                            setSelectedAppId(filteredApps[idx + 1].id)
+                          }
+                        }}
+                      />
+                    </div>
                     <div>
                       <div className="flex items-center gap-2">
                         <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
@@ -854,13 +920,11 @@ export function StartupView({
 
                     {activeInstalledApp.isRunning &&
                       (() => {
-                        const matchedProc = runningAppGroups.find(
-                          (g) =>
-                            (g.bundlePath &&
-                              g.bundlePath.toLowerCase() ===
-                                activeInstalledApp.appPath.toLowerCase()) ||
-                            g.displayName.toLowerCase() === activeInstalledApp.name.toLowerCase()
-                        )
+                        const matchedProc =
+                          runningGroupMaps.byPathMap.get(
+                            activeInstalledApp.appPath.toLowerCase()
+                          ) ??
+                          runningGroupMaps.byNameMap.get(activeInstalledApp.name.toLowerCase())
                         return (
                           <div className="flex items-center justify-between gap-2 rounded-sm border border-warn-bd bg-warn-soft px-3 py-2 text-2xs text-warn">
                             <span>应用正在运行，建议先退出再卸载。</span>
@@ -954,7 +1018,7 @@ export function StartupView({
                         </div>
                       </label>
                       <IconButton
-                        label="在访达中显示"
+                        label={REVEAL_IN_FM_LABEL}
                         onClick={() => onRevealPath(activeInstalledApp.appPath)}
                       >
                         <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -992,7 +1056,7 @@ export function StartupView({
                             </div>
                           </label>
                           <IconButton
-                            label="在访达中显示"
+                            label={REVEAL_IN_FM_LABEL}
                             onClick={() => onRevealPath(entry.path)}
                           >
                             <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1008,7 +1072,7 @@ export function StartupView({
                       variant="ghost"
                       onClick={() => onRevealPath(activeInstalledApp.appPath)}
                     >
-                      访达显示
+                      {REVEAL_SHORT_LABEL}
                     </Button>
                     <Button
                       size="md"
@@ -1048,12 +1112,30 @@ export function StartupView({
           activeStartup ? (
             <>
               <div className="border-b border-line bg-card px-3.5 pt-3.5">
-                <AppGlyph
-                  name={activeStartup.displayName}
-                  category={activeStartup.isOrphan ? '系统' : '服务'}
-                  iconPath={activeStartup.targetBinary}
-                  size="md"
-                />
+                <div className="flex items-start justify-between gap-2">
+                  <AppGlyph
+                    name={activeStartup.displayName}
+                    category={activeStartup.isOrphan ? '系统' : '服务'}
+                    iconPath={activeStartup.targetBinary}
+                    size="md"
+                  />
+                  <InspectorPager
+                    index={filteredStartups.findIndex((s) => s.id === activeStartup.id)}
+                    total={filteredStartups.length}
+                    onPrev={() => {
+                      const idx = filteredStartups.findIndex((s) => s.id === activeStartup.id)
+                      if (idx > 0) {
+                        setSelectedStartupId(filteredStartups[idx - 1].id)
+                      }
+                    }}
+                    onNext={() => {
+                      const idx = filteredStartups.findIndex((s) => s.id === activeStartup.id)
+                      if (idx >= 0 && idx < filteredStartups.length - 1) {
+                        setSelectedStartupId(filteredStartups[idx + 1].id)
+                      }
+                    }}
+                  />
+                </div>
                 <h2 className="font-display mt-2.5 text-lg font-semibold text-ink-primary truncate">
                   {activeStartup.displayName}
                 </h2>
@@ -1276,7 +1358,7 @@ export function StartupView({
                             )}
                           </IconButton>
                           <IconButton
-                            label="在访达中显示"
+                            label={REVEAL_IN_FM_LABEL}
                             onClick={() => onRevealPath(activeStartup.plistOrSourcePath)}
                           >
                             <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1318,7 +1400,7 @@ export function StartupView({
                             </IconButton>
                             {!activeStartup.isOrphan && (
                               <IconButton
-                                label="在访达中显示"
+                                label={REVEAL_IN_FM_LABEL}
                                 onClick={() => onRevealPath(activeStartup.targetBinary ?? '')}
                               >
                                 <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1341,7 +1423,7 @@ export function StartupView({
                   variant="ghost"
                   onClick={() => onRevealPath(activeStartup.plistOrSourcePath)}
                 >
-                  访达显示
+                  {REVEAL_SHORT_LABEL}
                 </Button>
                 <Button
                   size="md"
@@ -1369,12 +1451,30 @@ export function StartupView({
             return (
               <>
                 <div className="border-b border-line bg-card px-3.5 pt-3.5 pb-3">
-                  <AppGlyph
-                    name={activeResidue.appName}
-                    category={activeResidue.isOrphan ? '残留' : '应用'}
-                    iconPath={activeResidue.appPath}
-                    size="md"
-                  />
+                  <div className="flex items-start justify-between gap-2">
+                    <AppGlyph
+                      name={activeResidue.appName}
+                      category={activeResidue.isOrphan ? '残留' : '应用'}
+                      iconPath={activeResidue.appPath}
+                      size="md"
+                    />
+                    <InspectorPager
+                      index={filteredResidues.findIndex((g) => g.id === activeResidue.id)}
+                      total={filteredResidues.length}
+                      onPrev={() => {
+                        const idx = filteredResidues.findIndex((g) => g.id === activeResidue.id)
+                        if (idx > 0) {
+                          setSelectedResidueId(filteredResidues[idx - 1].id)
+                        }
+                      }}
+                      onNext={() => {
+                        const idx = filteredResidues.findIndex((g) => g.id === activeResidue.id)
+                        if (idx >= 0 && idx < filteredResidues.length - 1) {
+                          setSelectedResidueId(filteredResidues[idx + 1].id)
+                        }
+                      }}
+                    />
+                  </div>
                   <div className="mt-3 flex items-center gap-2">
                     <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                       {activeResidue.appName}
@@ -1410,7 +1510,7 @@ export function StartupView({
                             </div>
                           </div>
                         </label>
-                        <IconButton label="在访达中显示" onClick={() => onRevealPath(entry.path)}>
+                        <IconButton label={REVEAL_IN_FM_LABEL} onClick={() => onRevealPath(entry.path)}>
                           <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
                         </IconButton>
                       </div>
@@ -1489,7 +1589,7 @@ export function StartupView({
           try {
             const ok = await onQuarantineResidues('孤儿残留批量清理', orphanResiduePaths)
             setConfirmCleanOrphanResidues(false)
-            if (ok) onScanResidues()
+            if (ok) { onScanResidues() }
           } finally {
             setBusy(false)
           }

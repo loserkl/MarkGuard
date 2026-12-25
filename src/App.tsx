@@ -4,6 +4,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ALL_NAV, Sidebar } from './components/Sidebar'
 import { extractErrorMessage, guardApi } from './lib/api'
 import { formatBytes } from './lib/format'
+import { formatShortcut, MOD_KEY, readPersisted, savePersisted } from './lib/platform'
 import type {
   AppPreferences,
   AppResidueGroup,
@@ -88,6 +89,15 @@ const DEFAULT_PREFS: AppPreferences = {
   globalHotkey: 'opt_shift_g'
 }
 
+const TOGGLE_ACTION_RESOLVERS: Record<string, (profile: HardwareProfile) => boolean> = {
+  toggle_desktop_icons: (profile) => !profile.showDesktopIcons,
+  toggle_hidden_files: (profile) => !profile.showHiddenFiles,
+  toggle_system_dark_mode: (profile) => !profile.systemDarkMode,
+  toggle_finder_pathbar: (profile) => !profile.showFinderPathbar,
+  toggle_dock_autohide: (profile) => !profile.dockAutohide,
+  toggle_mute: (profile) => !(profile.systemMuted ?? false)
+}
+
 function nowClockLabel(): string {
   return new Date().toLocaleTimeString('zh-CN', {
     hour: '2-digit',
@@ -99,13 +109,14 @@ function nowClockLabel(): string {
 
 export function App() {
   const [view, setView] = useState<NavView>('overview')
-  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('mavltguard.railCollapsed') === '1'
-    } catch {
-      return false
-    }
-  })
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() =>
+    readPersisted<boolean>(
+      'railCollapsed',
+      false,
+      (v): v is boolean => typeof v === 'boolean',
+      'mavltguard.railCollapsed'
+    )
+  )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [launchAtLogin, setLaunchAtLogin] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -165,6 +176,14 @@ export function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const toastSeq = useRef(1)
   const inFlightPollRef = useRef(false)
+  const reqSeqRef = useRef({
+    processes: 0,
+    storage: 0,
+    dir: 0,
+    dev: 0,
+    dup: 0,
+    network: 0
+  })
 
   const navigateTo = useCallback((next: NavView) => {
     startTransition(() => {
@@ -218,7 +237,7 @@ export function App() {
 
   // Evict heavy idle storage scan results 2 minutes after leaving storage view
   useEffect(() => {
-    if (view === 'storage') return
+    if (view === 'storage') { return }
     const timer = window.setTimeout(() => {
       setDuplicateSnap(null)
       setDevArtifacts(null)
@@ -229,11 +248,7 @@ export function App() {
   const toggleRail = useCallback(() => {
     setRailCollapsed((prev) => {
       const next = !prev
-      try {
-        window.localStorage.setItem('mavltguard.railCollapsed', next ? '1' : '0')
-      } catch {
-        // Ignore storage restrictions
-      }
+      savePersisted('railCollapsed', next)
       return next
     })
   }, [])
@@ -261,7 +276,7 @@ export function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPaletteOpen((open) => {
-          if (!open) setPaletteQuery('')
+          if (!open) { setPaletteQuery('') }
           return !open
         })
       } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
@@ -271,7 +286,7 @@ export function App() {
         e.preventDefault()
         setSettingsOpen((prev) => {
           const next = !prev
-          if (next) void loadSettingsMeta()
+          if (next) { void loadSettingsMeta() }
           return next
         })
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
@@ -313,7 +328,7 @@ export function App() {
           : ov
         setOverview(enrichedOv)
         setEvents(evs)
-        if (net) setNetworkSnap(net)
+        if (net) { setNetworkSnap(net) }
         pushTelemetryPoint(enrichedOv)
       } catch {
         // Ignore outside Tauri runtime
@@ -324,14 +339,27 @@ export function App() {
 
   const loadProcesses = useCallback(
     async (silent = false) => {
-      if (!silent) setLoadingProcesses(true)
+      const seq = ++reqSeqRef.current.processes
+      if (!silent) {
+        setLoadingProcesses(true)
+      }
       try {
         const snap = await guardApi.getProcessesAndPorts()
+        if (seq !== reqSeqRef.current.processes) {
+          return
+        }
         setProcessesSnap(snap)
       } catch (err) {
-        if (!silent) notify('danger', extractErrorMessage(err))
+        if (seq !== reqSeqRef.current.processes) {
+          return
+        }
+        if (!silent) {
+          notify('danger', extractErrorMessage(err))
+        }
       } finally {
-        if (!silent) setLoadingProcesses(false)
+        if (!silent && seq === reqSeqRef.current.processes) {
+          setLoadingProcesses(false)
+        }
       }
     },
     [notify]
@@ -339,7 +367,7 @@ export function App() {
 
   const loadBattery = useCallback(
     async (silent = false) => {
-      if (!silent) setLoadingBattery(true)
+      if (!silent) { setLoadingBattery(true) }
       try {
         const snap = await guardApi.getBatteryPower()
         setBatterySnap(snap)
@@ -354,9 +382,9 @@ export function App() {
           ])
         }
       } catch (err) {
-        if (!silent) notify('danger', extractErrorMessage(err))
+        if (!silent) { notify('danger', extractErrorMessage(err)) }
       } finally {
-        if (!silent) setLoadingBattery(false)
+        if (!silent) { setLoadingBattery(false) }
       }
     },
     [notify]
@@ -364,17 +392,25 @@ export function App() {
 
   const loadStorage = useCallback(
     async (scopeOverride?: string, minMbOverride?: number) => {
+      const seq = ++reqSeqRef.current.storage
       setLoadingStorage(true)
       try {
         const snap = await guardApi.scanStorageInsights(
           minMbOverride ?? minLargeMb,
           scopeOverride ?? largeScope
         )
+        if (seq !== reqSeqRef.current.storage) {
+          return
+        }
         setStorageSnap(snap)
       } catch (err) {
-        notify('danger', extractErrorMessage(err))
+        if (seq === reqSeqRef.current.storage) {
+          notify('danger', extractErrorMessage(err))
+        }
       } finally {
-        setLoadingStorage(false)
+        if (seq === reqSeqRef.current.storage) {
+          setLoadingStorage(false)
+        }
       }
     },
     [notify, minLargeMb, largeScope]
@@ -382,14 +418,22 @@ export function App() {
 
   const loadDirectoryUsage = useCallback(
     async (path?: string) => {
+      const seq = ++reqSeqRef.current.dir
       setLoadingDir(true)
       try {
         const snap = await guardApi.inspectDirectoryUsage(path)
+        if (seq !== reqSeqRef.current.dir) {
+          return
+        }
         setDirSnap(snap)
       } catch (err) {
-        notify('danger', extractErrorMessage(err))
+        if (seq === reqSeqRef.current.dir) {
+          notify('danger', extractErrorMessage(err))
+        }
       } finally {
-        setLoadingDir(false)
+        if (seq === reqSeqRef.current.dir) {
+          setLoadingDir(false)
+        }
       }
     },
     [notify]
@@ -397,14 +441,22 @@ export function App() {
 
   const loadDevArtifacts = useCallback(
     async (customRoot?: string) => {
+      const seq = ++reqSeqRef.current.dev
       setLoadingDev(true)
       try {
         const list = await guardApi.scanDevArtifacts(customRoot)
+        if (seq !== reqSeqRef.current.dev) {
+          return
+        }
         setDevArtifacts(list)
       } catch (err) {
-        notify('danger', extractErrorMessage(err))
+        if (seq === reqSeqRef.current.dev) {
+          notify('danger', extractErrorMessage(err))
+        }
       } finally {
-        setLoadingDev(false)
+        if (seq === reqSeqRef.current.dev) {
+          setLoadingDev(false)
+        }
       }
     },
     [notify]
@@ -412,17 +464,25 @@ export function App() {
 
   const loadDuplicates = useCallback(
     async (scopeOverride?: string, minMbOverride?: number) => {
+      const seq = ++reqSeqRef.current.dup
       setLoadingDup(true)
       try {
         const snap = await guardApi.scanDuplicateFiles(
           scopeOverride ?? largeScope,
           minMbOverride ?? 5
         )
+        if (seq !== reqSeqRef.current.dup) {
+          return
+        }
         setDuplicateSnap(snap)
       } catch (err) {
-        notify('danger', extractErrorMessage(err))
+        if (seq === reqSeqRef.current.dup) {
+          notify('danger', extractErrorMessage(err))
+        }
       } finally {
-        setLoadingDup(false)
+        if (seq === reqSeqRef.current.dup) {
+          setLoadingDup(false)
+        }
       }
     },
     [notify, largeScope]
@@ -510,12 +570,20 @@ export function App() {
 
   const loadNetwork = useCallback(
     async (silent = false) => {
-      if (!silent) setLoadingNetwork(true)
+      const seq = ++reqSeqRef.current.network
+      if (!silent) {
+        setLoadingNetwork(true)
+      }
       try {
         const snap = await guardApi.getNetworkRadar()
+        if (seq !== reqSeqRef.current.network) {
+          return
+        }
         setNetworkSnap(snap)
         setOverview((prev) => {
-          if (!prev) return prev
+          if (!prev) {
+            return prev
+          }
           const next = {
             ...prev,
             uploadBytesPerSec: snap.totalUploadBytesPerSec,
@@ -525,9 +593,13 @@ export function App() {
           return next
         })
       } catch (err) {
-        if (!silent) notify('danger', extractErrorMessage(err))
+        if (!silent && seq === reqSeqRef.current.network) {
+          notify('danger', extractErrorMessage(err))
+        }
       } finally {
-        if (!silent) setLoadingNetwork(false)
+        if (!silent && seq === reqSeqRef.current.network) {
+          setLoadingNetwork(false)
+        }
       }
     },
     [notify, pushTelemetryPoint]
@@ -604,19 +676,19 @@ export function App() {
   }, [loadOverview, loadProcesses, loadStartup, handleRunCheckup])
 
   useEffect(() => {
-    if (view === 'processes' && !processesSnap) void loadProcesses(false)
-    else if (view === 'battery' && !batterySnap) void loadBattery(false)
-    else if (view === 'storage' && !storageSnap) void loadStorage()
-    else if (view === 'toolbox' && !hardwareProfile) void loadHardware()
+    if (view === 'processes' && !processesSnap) { void loadProcesses(false) }
+    else if (view === 'battery' && !batterySnap) { void loadBattery(false) }
+    else if (view === 'storage' && !storageSnap) { void loadStorage() }
+    else if (view === 'toolbox' && !hardwareProfile) { void loadHardware() }
     else if (view === 'startup') {
-      if (installedApps.length === 0) void loadInstalledApps()
-      if (startupItems.length === 0) void loadStartup()
+      if (installedApps.length === 0) { void loadInstalledApps() }
+      if (startupItems.length === 0) { void loadStartup() }
     } else if (view === 'network') {
-      if (!networkSnap) void loadNetwork(false)
-      if (!networkEnv) void loadNetworkEnv()
+      if (!networkSnap) { void loadNetwork(false) }
+      if (!networkEnv) { void loadNetworkEnv() }
       void loadWeeklyNetStats()
       void loadFirewallApps()
-    } else if (view === 'audit') void loadAudit()
+    } else if (view === 'audit') { void loadAudit() }
   }, [
     view,
     processesSnap,
@@ -641,13 +713,13 @@ export function App() {
   ])
 
   useEffect(() => {
-    if (livePaused) return
+    if (livePaused) { return }
     const effectiveSec =
       prefs.powerMode === 'eco' ? Math.max(6, prefs.pollIntervalSec) : Math.max(3, prefs.pollIntervalSec)
     const intervalMs = effectiveSec * 1000
     const tick = async () => {
-      if (document.visibilityState !== 'visible' || inFlightPollRef.current) return
-      if (prefs.powerMode === 'eco' && !windowFocused) return
+      if (document.visibilityState !== 'visible' || inFlightPollRef.current) { return }
+      if (prefs.powerMode === 'eco' && !windowFocused) { return }
       inFlightPollRef.current = true
       try {
         if (view === 'overview') {
@@ -683,9 +755,9 @@ export function App() {
     try {
       await guardApi.stopProcess(pid, force)
       notify('ok', `已向 PID ${pid} 发送退出信号`)
-      if (view === 'processes') await loadProcesses(true)
-      if (view === 'battery') await Promise.all([loadBattery(true), loadProcesses(true)])
-      if (view === 'network') await loadNetwork(true)
+      if (view === 'processes') { await loadProcesses(true) }
+      if (view === 'battery') { await Promise.all([loadBattery(true), loadProcesses(true)]) }
+      if (view === 'network') { await loadNetwork(true) }
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -701,7 +773,7 @@ export function App() {
           : `已退出「${appName}」的全部 ${stopped} 个进程`
       )
       await loadProcesses(true)
-      if (view === 'overview') await loadOverview(false)
+      if (view === 'overview') { await loadOverview(false) }
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -756,7 +828,7 @@ export function App() {
       const res = await guardApi.runLaptopTool(action, flag, value)
       notify('ok', res.message)
       setHardwareProfile((prev) => {
-        if (!prev) return prev
+        if (!prev) { return prev }
         return {
           ...prev,
           showHiddenFiles: res.showHiddenFiles ?? prev.showHiddenFiles,
@@ -793,14 +865,8 @@ export function App() {
       await handleRunCheckup()
       return
     }
-    if (
-      actionId === 'toggle_desktop_icons' ||
-      actionId === 'toggle_hidden_files' ||
-      actionId === 'toggle_system_dark_mode' ||
-      actionId === 'toggle_finder_pathbar' ||
-      actionId === 'toggle_dock_autohide' ||
-      actionId === 'toggle_mute'
-    ) {
+    const resolveToggle = TOGGLE_ACTION_RESOLVERS[actionId]
+    if (resolveToggle) {
       let current = hardwareProfile
       if (!current) {
         try {
@@ -810,19 +876,7 @@ export function App() {
           return
         }
       }
-      if (actionId === 'toggle_desktop_icons') {
-        await handleRunLaptopTool('toggle_desktop_icons', !current.showDesktopIcons)
-      } else if (actionId === 'toggle_hidden_files') {
-        await handleRunLaptopTool('toggle_hidden_files', !current.showHiddenFiles)
-      } else if (actionId === 'toggle_system_dark_mode') {
-        await handleRunLaptopTool('toggle_system_dark_mode', !current.systemDarkMode)
-      } else if (actionId === 'toggle_finder_pathbar') {
-        await handleRunLaptopTool('toggle_finder_pathbar', !current.showFinderPathbar)
-      } else if (actionId === 'toggle_dock_autohide') {
-        await handleRunLaptopTool('toggle_dock_autohide', !current.dockAutohide)
-      } else {
-        await handleRunLaptopTool('toggle_mute', !(current.systemMuted ?? false))
-      }
+      await handleRunLaptopTool(actionId, resolveToggle(current))
       return
     }
     await handleRunLaptopTool(actionId)
@@ -860,7 +914,7 @@ export function App() {
     try {
       const recs = await guardApi.quarantineResidues(appName, paths)
       notify('ok', `已将「${appName}」的 ${recs.length} 项移入隔离箱，可随时恢复`)
-      if (view === 'startup') await loadResidues()
+      if (view === 'startup') { await loadResidues() }
       await loadOverview()
       return true
     } catch (err) {
@@ -976,8 +1030,8 @@ export function App() {
     }
     await loadAudit()
     await loadOverview()
-    if (okCount > 0) notify('ok', `已批量恢复 ${okCount} 项至原位`)
-    else notify('danger', '批量恢复失败，请重试')
+    if (okCount > 0) { notify('ok', `已批量恢复 ${okCount} 项至原位`) }
+    else { notify('danger', '批量恢复失败，请重试') }
   }
 
   const handleBatchPurgeRecords = async (recordIds: string[]) => {
@@ -992,8 +1046,8 @@ export function App() {
     }
     await loadAudit()
     await loadOverview()
-    if (okCount > 0) notify('info', `已批量永久删除 ${okCount} 项隔离记录`)
-    else notify('danger', '批量删除失败，请重试')
+    if (okCount > 0) { notify('info', `已批量永久删除 ${okCount} 项隔离记录`) }
+    else { notify('danger', '批量删除失败，请重试') }
   }
 
   const handlePurgeAllQuarantined = async () => {
@@ -1021,7 +1075,7 @@ export function App() {
 
   const handleDismissAllEvents = async () => {
     const unread = events.filter((e) => !e.dismissed)
-    if (unread.length === 0) return
+    if (unread.length === 0) { return }
     let okCount = 0
     for (const ev of unread) {
       try {
@@ -1111,8 +1165,8 @@ export function App() {
     subTab?: 'apps' | 'startup' | 'residue'
   ) => {
     setFocusStartupSubTab(subTab ?? 'startup')
-    if (itemId) setFocusStartupId(itemId)
-    if (filter) setFocusStartupFilter(filter)
+    if (itemId) { setFocusStartupId(itemId) }
+    if (filter) { setFocusStartupFilter(filter) }
     navigateTo('startup')
     setPaletteOpen(false)
   }
@@ -1187,7 +1241,7 @@ export function App() {
                 <span className="truncate">搜索应用、端口、启动项或工具…</span>
               </span>
               <span className="shrink-0 rounded-xs border border-line bg-card px-1 py-0.5 font-num text-2xs text-ink-tertiary mg-kbd">
-                ⌘ K
+                {formatShortcut(MOD_KEY, 'K')}
               </span>
             </div>
 
@@ -1195,7 +1249,7 @@ export function App() {
               <Button
                 size="md"
                 variant="secondary"
-                title="刷新当前页 (⌘R)"
+                title={`刷新当前页 (${formatShortcut(MOD_KEY, 'R')})`}
                 onClick={handleManualRefreshCurrent}
               >
                 <RefreshCw
@@ -1451,7 +1505,7 @@ export function App() {
               open={settingsOpen}
               onOpenChange={(next) => {
                 setSettingsOpen(next)
-                if (next) void loadSettingsMeta()
+                if (next) { void loadSettingsMeta() }
               }}
               prefs={prefs}
               diagnostics={diagnostics}

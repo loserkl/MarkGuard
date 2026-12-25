@@ -1,5 +1,5 @@
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (!Number.isFinite(bytes) || bytes <= 0) { return '0 B' }
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
   const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
   const val = bytes / Math.pow(1024, idx)
@@ -11,7 +11,7 @@ export function formatRate(bytesPerSec: number): string {
 }
 
 export function formatPercent(value: number): string {
-  if (!Number.isFinite(value)) return '0.0%'
+  if (!Number.isFinite(value)) { return '0.0%' }
   return `${Math.max(0, value).toFixed(1)}%`
 }
 
@@ -32,20 +32,20 @@ export function formatTimeShort(iso: string): string {
 }
 
 export function formatDurationSecs(secs: number): string {
-  if (!Number.isFinite(secs) || secs <= 0) return '刚启动'
+  if (!Number.isFinite(secs) || secs <= 0) { return '刚启动' }
   const days = Math.floor(secs / 86400)
   const hours = Math.floor((secs % 86400) / 3600)
   const mins = Math.floor((secs % 3600) / 60)
-  if (days > 0) return `${days} 天 ${hours} 小时`
-  if (hours > 0) return `${hours} 小时 ${mins} 分钟`
+  if (days > 0) { return `${days} 天 ${hours} 小时` }
+  if (hours > 0) { return `${hours} 小时 ${mins} 分钟` }
   return `${Math.max(1, mins)} 分钟`
 }
 
 export function formatMinutesShort(mins: number | null): string {
-  if (mins === null || mins <= 0) return '估算中'
+  if (mins === null || mins <= 0) { return '估算中' }
   const h = Math.floor(mins / 60)
   const m = mins % 60
-  if (h > 0) return `${h} 小时 ${m} 分`
+  if (h > 0) { return `${h} 小时 ${m} 分` }
   return `${m} 分钟`
 }
 

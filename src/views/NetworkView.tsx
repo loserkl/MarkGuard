@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
 import { formatBytes, formatRate } from '../lib/format'
+import { copyPlainText, OPEN_IN_FM_LABEL, readPersisted, savePersisted } from '../lib/platform'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   FirewallBlockedApp,
@@ -29,6 +30,7 @@ import { MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
+import { InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
@@ -74,7 +76,13 @@ export function NetworkView({
   onNotify
 }: NetworkViewProps) {
   const [filter, setFilter] = useState<NetFilter>('all')
-  const [sortBy, setSortBy] = useState<NetSort>('traffic')
+  const [sortBy, setSortBy] = useState<NetSort>(() =>
+    readPersisted<NetSort>(
+      'network.sortBy',
+      'traffic',
+      (v): v is NetSort => v === 'traffic' || v === 'rate' || v === 'conns' || v === 'name'
+    )
+  )
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('clusters')
   const [query, setQuery] = useState('')
   const [hoveringList, setHoveringList] = useState(false)
@@ -101,9 +109,9 @@ export function NetworkView({
   const filteredApps = useMemo(() => {
     const apps = snapshot?.apps ?? []
     const base = apps.filter((app) => {
-      if (filter === 'public' && !app.hasPublicConnections) return false
-      if (filter === 'proxy' && !app.hasProxyConnections) return false
-      if (!q) return true
+      if (filter === 'public' && !app.hasPublicConnections) { return false }
+      if (filter === 'proxy' && !app.hasProxyConnections) { return false }
+      if (!q) { return true }
       return (
         app.displayName.toLowerCase().includes(q) ||
         app.connections.some(
@@ -117,7 +125,7 @@ export function NetworkView({
       if (hoveringList && frozenOrderRef.current.size > 0) {
         const ia = frozenOrderRef.current.get(a.appKey)
         const ib = frozenOrderRef.current.get(b.appKey)
-        if (ia !== undefined && ib !== undefined) return ia - ib
+        if (ia !== undefined && ib !== undefined) { return ia - ib }
       }
       if (sortBy === 'rate') {
         return (
@@ -126,8 +134,8 @@ export function NetworkView({
           (a.uploadBytesPerSec + a.downloadBytesPerSec)
         )
       }
-      if (sortBy === 'conns') return b.connections.length - a.connections.length
-      if (sortBy === 'name') return a.displayName.localeCompare(b.displayName)
+      if (sortBy === 'conns') { return b.connections.length - a.connections.length }
+      if (sortBy === 'name') { return a.displayName.localeCompare(b.displayName) }
       const totB = b.bytesOutTotal + b.bytesInTotal
       const totA = a.bytesOutTotal + a.bytesInTotal
       return totB - totA || a.displayName.localeCompare(b.displayName)
@@ -144,7 +152,7 @@ export function NetworkView({
   const sections = useMemo(() => buildNetworkSections(filteredApps), [filteredApps])
 
   const activeApp = useMemo(() => {
-    if (filteredApps.length === 0) return null
+    if (filteredApps.length === 0) { return null }
     return filteredApps.find((a) => a.appKey === selectedKey) ?? filteredApps[0]
   }, [filteredApps, selectedKey])
 
@@ -167,43 +175,43 @@ export function NetworkView({
   )
 
   const filteredFirewallApps = useMemo(() => {
-    if (!q) return blockedFirewallApps
+    if (!q) { return blockedFirewallApps }
     return blockedFirewallApps.filter(
       (a) => a.name.toLowerCase().includes(q) || a.path.toLowerCase().includes(q)
     )
   }, [blockedFirewallApps, q])
 
   const isActiveAppBlocked = useMemo(() => {
-    if (!activeApp?.exePath) return false
+    if (!activeApp?.exePath) { return false }
     return blockedFirewallApps.some(
       (f) => activeApp.exePath.startsWith(f.path) || f.path.startsWith(activeApp.exePath)
     )
   }, [activeApp, blockedFirewallApps])
 
   const confirmBlockFirewall = async () => {
-    if (!firewallTarget) return
+    if (!firewallTarget) { return }
     setBusyFirewall(true)
     try {
       const ok = await onBlockFirewall(firewallTarget.appName, firewallTarget.exePath)
-      if (ok) setFirewallTarget(null)
+      if (ok) { setFirewallTarget(null) }
     } finally {
       setBusyFirewall(false)
     }
   }
 
   const confirmUnblockFirewall = async () => {
-    if (!unblockTarget) return
+    if (!unblockTarget) { return }
     setBusyFirewall(true)
     try {
       const ok = await onUnblockFirewall(unblockTarget.name, unblockTarget.path)
-      if (ok) setUnblockTarget(null)
+      if (ok) { setUnblockTarget(null) }
     } finally {
       setBusyFirewall(false)
     }
   }
 
   const confirmStop = async () => {
-    if (!stopTarget) return
+    if (!stopTarget) { return }
     setBusyStop(true)
     try {
       await onStopProcess(stopTarget.pid, false)
@@ -287,6 +295,12 @@ export function NetworkView({
                   data-view-search="true"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && query) {
+                      e.preventDefault()
+                      setQuery('')
+                    }
+                  }}
                   placeholder="筛选应用、IP 或服务商…"
                   className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                 />
@@ -304,6 +318,7 @@ export function NetworkView({
                   onChange={(next) => {
                     frozenOrderRef.current.clear()
                     setSortBy(next)
+                    savePersisted('network.sortBy', next)
                   }}
                 />
               )}
@@ -560,7 +575,7 @@ export function NetworkView({
                   onClick={() => onRevealPath(networkEnv?.hostsPath || '/etc/hosts')}
                 >
                   <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  访达打开
+                  {OPEN_IN_FM_LABEL}
                 </Button>
               </div>
               {(networkEnv?.hostsEntries.length ?? 0) === 0 ? (
@@ -817,8 +832,11 @@ export function NetworkView({
                             (a, i) => `${i + 1}. ${a.displayName} — ${formatBytes(a.totalBytes)}`
                           )
                         ].join('\n')
-                        void navigator.clipboard.writeText(md)
-                        onNotify('ok', '已复制 7 日网络流量报告')
+                        void copyPlainText(md).then((ok) => {
+                          if (ok) {
+                            onNotify('ok', '已复制 7 日网络流量报告')
+                          }
+                        })
                       }}
                     >
                       复制 7 日报告
@@ -920,12 +938,30 @@ export function NetworkView({
         ) : activeApp ? (
           <>
             <div className="border-b border-line bg-card px-3.5 pt-3.5">
-              <AppGlyph
-                name={activeApp.displayName}
-                category="网络"
-                iconPath={activeApp.exePath}
-                size="md"
-              />
+              <div className="flex items-start justify-between gap-2">
+                <AppGlyph
+                  name={activeApp.displayName}
+                  category="网络"
+                  iconPath={activeApp.exePath}
+                  size="md"
+                />
+                <InspectorPager
+                  index={filteredApps.findIndex((a) => a.appKey === activeApp.appKey)}
+                  total={filteredApps.length}
+                  onPrev={() => {
+                    const idx = filteredApps.findIndex((a) => a.appKey === activeApp.appKey)
+                    if (idx > 0) {
+                      setSelectedKey(filteredApps[idx - 1].appKey)
+                    }
+                  }}
+                  onNext={() => {
+                    const idx = filteredApps.findIndex((a) => a.appKey === activeApp.appKey)
+                    if (idx >= 0 && idx < filteredApps.length - 1) {
+                      setSelectedKey(filteredApps[idx + 1].appKey)
+                    }
+                  }}
+                />
+              </div>
               <div className="mt-2.5 flex items-center gap-2">
                 <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                   {activeApp.displayName}

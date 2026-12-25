@@ -30,7 +30,7 @@ export function ConfirmDialog({
     <Dialog.Root
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && !busy) onCancel()
+        if (!nextOpen && !busy) { onCancel() }
       }}
     >
       <Dialog.Portal>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import appIconImg from '../assets/app-icon.png'
 import { formatBytes, formatPercent } from '../lib/format'
+import { formatShortcut, MOD_KEY } from '../lib/platform'
 import type { NavView, SystemOverview } from '../lib/types'
 import { IconButton } from '../ui/IconButton'
 import { Tooltip } from '../ui/Tooltip'
@@ -92,7 +93,7 @@ export function Sidebar({
   onToggleRail
 }: SidebarProps) {
   const navBadgeText = (id: NavView): string | null => {
-    if (id === 'processes' && overview) return String(overview.appGroupCount)
+    if (id === 'processes' && overview) { return String(overview.appGroupCount) }
     if (
       id === 'battery' &&
       overview?.batteryPercent !== null &&
@@ -100,9 +101,9 @@ export function Sidebar({
     ) {
       return `${overview.batteryPercent}%`
     }
-    if (id === 'startup' && overview) return String(overview.startupItemCount)
-    if (id === 'network' && networkActiveCount !== null) return String(networkActiveCount)
-    if (id === 'audit') return unreadAlerts > 0 ? String(unreadAlerts) : null
+    if (id === 'startup' && overview) { return String(overview.startupItemCount) }
+    if (id === 'network' && networkActiveCount !== null) { return String(networkActiveCount) }
+    if (id === 'audit') { return unreadAlerts > 0 ? String(unreadAlerts) : null }
     return null
   }
 
@@ -263,7 +264,7 @@ export function Sidebar({
 
         {railCollapsed ? (
           <div className="flex flex-col items-center gap-1">
-            <Tooltip side="right" content="设置 (⌘,)">
+            <Tooltip side="right" content={`设置 (${formatShortcut(MOD_KEY, ',')})`}>
               <button
                 type="button"
                 role="tab"
@@ -282,7 +283,7 @@ export function Sidebar({
                 />
               </button>
             </Tooltip>
-            <Tooltip side="right" content="展开导航栏 (⌘\)">
+            <Tooltip side="right" content={`展开导航栏 (${formatShortcut(MOD_KEY, '\\')})`}>
               <IconButton label="展开导航栏" onClick={onToggleRail}>
                 <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
               </IconButton>
@@ -307,7 +308,7 @@ export function Sidebar({
               />
               <span>设置</span>
             </button>
-            <Tooltip side="right" content="收起导航栏 (⌘\)">
+            <Tooltip side="right" content={`收起导航栏 (${formatShortcut(MOD_KEY, '\\')})`}>
               <IconButton label="收起导航栏" onClick={onToggleRail}>
                 <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.75} />
               </IconButton>
