@@ -418,22 +418,6 @@ export function ProcessesView({
                 )
               })}
 
-            {tab === 'apps' && !q && bucketFilter === 'all' && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="ml-auto"
-                onClick={() =>
-                  setCollapsedSections((prev) => ({
-                    ...prev,
-                    system: !(prev.system ?? true)
-                  }))
-                }
-              >
-                {collapsedSections.system ?? true ? '展开系统进程' : '折叠系统进程'}
-              </Button>
-            )}
-
             {tab === 'ports' &&
               (
                 [
