@@ -1399,7 +1399,16 @@ impl PlatformProbe for MacOsPlatform {
             return Err(GuardError::NotFound("无法定位当前用户主目录".to_string()));
         };
         let target = match path {
-            Some(p) if !p.trim().is_empty() => PathBuf::from(p),
+            Some(p) if !p.trim().is_empty() => {
+                let trimmed = p.trim();
+                if trimmed == "~" {
+                    home.clone()
+                } else if let Some(rest) = trimmed.strip_prefix("~/") {
+                    home.join(rest)
+                } else {
+                    PathBuf::from(trimmed)
+                }
+            }
             _ => home.clone(),
         };
         let canonical = fs::canonicalize(&target).unwrap_or(target);

@@ -35,7 +35,7 @@ import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'ports' | 'sleep'
-type BucketFilter = 'all' | ProcessBucketKey
+type BucketFilter = 'all' | 'heavy' | ProcessBucketKey
 type PortFilter = 'all' | 'exposed' | 'local'
 type SortBy = 'memory' | 'cpu' | 'name'
 type DrawerTab = 'about' | 'children'
@@ -119,7 +119,11 @@ export function ProcessesView({
 
   const filteredGroups = useMemo(() => {
     const filtered = allGroups.filter((g) => {
-      if (bucketFilter !== 'all' && classifyProcessBucket(g) !== bucketFilter) return false
+      if (bucketFilter === 'heavy') {
+        if (g.totalCpuPercent < 10 && g.totalMemoryBytes < 512 * 1024 * 1024) return false
+      } else if (bucketFilter !== 'all' && classifyProcessBucket(g) !== bucketFilter) {
+        return false
+      }
       if (!q) return true
       return (
         g.displayName.toLowerCase().includes(q) ||
@@ -158,6 +162,16 @@ export function ProcessesView({
     if (filteredGroups.length === 0) return null
     return filteredGroups.find((g) => g.groupId === selectedGroupId) ?? filteredGroups[0]
   }, [filteredGroups, selectedGroupId])
+
+  const liveSummary = useMemo(() => {
+    const totalProcs = allGroups.reduce((acc, g) => acc + g.processCount, 0)
+    const totalMem = allGroups.reduce((acc, g) => acc + g.totalMemoryBytes, 0)
+    const totalCpu = allGroups.reduce((acc, g) => acc + g.totalCpuPercent, 0)
+    const heavyCount = allGroups.filter(
+      (g) => g.totalCpuPercent >= 10 || g.totalMemoryBytes >= 512 * 1024 * 1024
+    ).length
+    return { totalProcs, totalMem, totalCpu, heavyCount }
+  }, [allGroups])
 
   const portCounts = useMemo(() => {
     const list = snapshot?.ports ?? []
@@ -296,6 +310,7 @@ export function ProcessesView({
               (
                 [
                   ['all', '全部', allGroups.length],
+                  ['heavy', '高负载', liveSummary.heavyCount],
                   ['desktop', '桌面应用', bucketStats.desktop.count],
                   ['dev', '开发服务', bucketStats.dev.count],
                   ['network', '网络代理', bucketStats.network.count],
@@ -321,6 +336,22 @@ export function ProcessesView({
                   </button>
                 )
               })}
+
+            {tab === 'apps' && !q && bucketFilter === 'all' && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto"
+                onClick={() =>
+                  setCollapsedSections((prev) => ({
+                    ...prev,
+                    system: !(prev.system ?? true)
+                  }))
+                }
+              >
+                {collapsedSections.system ?? true ? '展开系统进程' : '折叠系统进程'}
+              </Button>
+            )}
 
             {tab === 'ports' &&
               (
@@ -350,6 +381,48 @@ export function ProcessesView({
                 )
               })}
           </div>
+
+          {tab === 'apps' && (
+            <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
+              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+                <span className="text-ink-tertiary">应用 / 进程</span>
+                <span className="font-semibold text-ink-primary">
+                  {allGroups.length} / {liveSummary.totalProcs}
+                </span>
+              </div>
+              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+                <span className="text-ink-tertiary">合计物理内存</span>
+                <span className="font-semibold text-ink-primary">
+                  {formatBytes(liveSummary.totalMem)}
+                </span>
+              </div>
+              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+                <span className="text-ink-tertiary">合计 CPU</span>
+                <span className="font-semibold text-ink-primary">
+                  {formatPercent(liveSummary.totalCpu)}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                onClick={() => {
+                  setTab('ports')
+                  setPortFilter('exposed')
+                }}
+                className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus"
+              >
+                <span className="text-ink-tertiary">对外暴露端口</span>
+                <span
+                  className={`font-semibold ${
+                    portCounts.exposed > 0 ? 'text-warn' : 'text-ok'
+                  }`}
+                >
+                  {portCounts.exposed} 个
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Tab 1: Apps Table */}
@@ -661,7 +734,29 @@ export function ProcessesView({
                   {drawerTab === 'about' ? (
                     <div className="space-y-2.5">
                       <div className="mg-inset-card p-3">
-                        <h3 className="mb-2 text-xs font-semibold text-ink-primary">运行信息</h3>
+                        <div className="mb-2 flex items-center justify-between">
+                          <h3 className="text-xs font-semibold text-ink-primary">运行信息</h3>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              void copyValue(
+                                'diag',
+                                [
+                                  `应用: ${activeGroup.displayName}`,
+                                  `分类: ${activeGroup.category}`,
+                                  `进程数: ${activeGroup.processCount}`,
+                                  `物理内存: ${formatBytes(activeGroup.totalMemoryBytes)}`,
+                                  `CPU: ${formatPercent(activeGroup.totalCpuPercent)}`,
+                                  `路径: ${activeGroup.bundlePath || activeGroup.processes[0]?.exePath || '—'}`,
+                                  `参数: ${activeGroup.processes[0]?.command || '—'}`
+                                ].join('\n')
+                              )
+                            }
+                          >
+                            {copiedKey === 'diag' ? '已复制' : '复制诊断'}
+                          </Button>
+                        </div>
                         <div className="space-y-2 text-xs">
                           <div className="grid grid-cols-[84px_1fr] items-center gap-2">
                             <span className="flex items-center gap-1.5 text-ink-tertiary">
@@ -783,9 +878,16 @@ export function ProcessesView({
                           <div key={proc.pid} className="space-y-1 py-2 text-2xs">
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0">
-                                <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code font-medium text-ink-primary tabular-nums">
-                                  {proc.pid}
-                                </span>
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={false}
+                                  title="点击复制 PID"
+                                  onClick={() => void copyValue(`pid-${proc.pid}`, String(proc.pid))}
+                                  className="rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code font-medium text-ink-primary hover:bg-selected transition-colors tabular-nums mg-focus"
+                                >
+                                  {copiedKey === `pid-${proc.pid}` ? '已复制' : proc.pid}
+                                </button>
                                 <span className="truncate font-medium text-ink-primary">
                                   {proc.name}
                                 </span>

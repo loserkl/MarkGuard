@@ -16,14 +16,21 @@ import type { AppProcessGroup, BatteryPowerSnapshot } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { MicroBar, TwoToneBar } from '../ui/Charts'
+import { MercuryAreaChart, MicroBar, TwoToneBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
 import { Switch } from '../ui/Switch'
 
+interface PowerPoint {
+  label: string
+  watts: number
+  charge: number
+}
+
 interface BatteryViewProps {
   snapshot: BatteryPowerSnapshot | null
   topAppGroups: AppProcessGroup[]
+  powerHistory: PowerPoint[]
   loading: boolean
   onRefresh: () => void
   onOpenApp: (groupId: string) => void
@@ -34,15 +41,18 @@ interface BatteryViewProps {
   ) => Promise<void>
   onSetLowPowerMode: (enabled: boolean) => Promise<void>
   onStopProcess: (pid: number, force: boolean) => Promise<void>
+  onOpenSystemPane: (pane: string) => void
 }
 
 export function BatteryView({
   snapshot,
   topAppGroups,
+  powerHistory,
   onOpenApp,
   onSetKeepAwake,
   onSetLowPowerMode,
-  onStopProcess
+  onStopProcess,
+  onOpenSystemPane
 }: BatteryViewProps) {
   const [busyAwake, setBusyAwake] = useState(false)
   const [busyLpm, setBusyLpm] = useState(false)
@@ -217,22 +227,31 @@ export function BatteryView({
           </div>
         </section>
 
-        {/* Row 2: Built-in Dual-Mode Keep-Awake + Top Energy Consumers */}
-        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
-          <div className="mg-card p-3 lg:col-span-5 flex flex-col justify-between space-y-2.5">
+        {/* Row 2: Balanced 6:6 Keep-Awake Control + Live Power Curve */}
+        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
+          <div className="mg-card p-3 lg:col-span-6 flex flex-col justify-between space-y-2.5">
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Coffee className="h-4 w-4 text-accent" strokeWidth={1.75} />
-                  <h2 className="text-sm font-semibold text-ink-primary">防休眠控制</h2>
+                  <h2 className="text-sm font-semibold text-ink-primary">防休眠与电源控制</h2>
                 </div>
-                <Badge tone={snapshot?.caffeinateActive ? 'accent' : 'neutral'}>
-                  {snapshot?.caffeinateActive
-                    ? snapshot.caffeinateMode === 'system'
-                      ? '后台运行中'
-                      : '保持亮屏中'
-                    : '未开启'}
-                </Badge>
+                <div className="flex items-center gap-1.5">
+                  <Badge tone={snapshot?.caffeinateActive ? 'accent' : 'neutral'}>
+                    {snapshot?.caffeinateActive
+                      ? snapshot.caffeinateMode === 'system'
+                        ? '后台运行中'
+                        : '保持亮屏中'
+                      : '未开启'}
+                  </Badge>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onOpenSystemPane('battery')}
+                  >
+                    电池设置
+                  </Button>
+                </div>
               </div>
               <p className="text-2xs text-ink-tertiary">
                 保持亮屏或息屏后台运行，退出应用自动恢复
@@ -353,8 +372,64 @@ export function BatteryView({
             )}
           </div>
 
-          {/* Right: Live High-CPU / High-Energy Culprits */}
-          <div className="mg-card flex flex-col overflow-hidden lg:col-span-7">
+          {/* Right: Real-time Power Consumption Curve */}
+          <div className="mg-card overflow-hidden lg:col-span-6 flex flex-col justify-between">
+            <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-accent" strokeWidth={1.75} />
+                <h2 className="text-sm font-semibold text-ink-primary">实时功耗走势</h2>
+              </div>
+              <span className="text-2xs text-ink-tertiary font-num">
+                {powerHistory.length} 个采样点
+              </span>
+            </div>
+
+            <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+              <MercuryAreaChart
+                primaryValues={
+                  powerHistory.length > 0 ? powerHistory.map((p) => p.watts) : [powerAbs]
+                }
+                timestamps={
+                  powerHistory.length > 0 ? powerHistory.map((p) => p.label) : ['当前']
+                }
+                primaryLabel="功率"
+                formatValue={(v) => `${v.toFixed(1)} W`}
+                heightClass="h-32"
+              />
+              <div className="grid grid-cols-3 gap-2 font-num">
+                <div className="mg-subtile px-2.5 py-1.5">
+                  <div className="text-2xs text-ink-tertiary">当前功耗</div>
+                  <div className="text-xs font-semibold text-ink-primary">
+                    {snapshot?.present ? `${powerAbs.toFixed(1)} W` : '—'}
+                  </div>
+                </div>
+                <div className="mg-subtile px-2.5 py-1.5">
+                  <div className="text-2xs text-ink-tertiary">采样峰值</div>
+                  <div className="text-xs font-semibold text-ink-primary">
+                    {powerHistory.length > 0
+                      ? `${Math.max(...powerHistory.map((p) => p.watts)).toFixed(1)} W`
+                      : snapshot?.present
+                        ? `${powerAbs.toFixed(1)} W`
+                        : '—'}
+                  </div>
+                </div>
+                <div className="mg-subtile px-2.5 py-1.5">
+                  <div className="text-2xs text-ink-tertiary">息屏策略</div>
+                  <div className="text-xs font-semibold text-ink-primary">
+                    {snapshot?.batteryDisplaySleepMins !== null &&
+                    snapshot?.batteryDisplaySleepMins !== undefined
+                      ? `${snapshot.batteryDisplaySleepMins}/${snapshot.acDisplaySleepMins ?? '—'}m`
+                      : '默认'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Row 3: Balanced 6:6 Top Energy Consumers + Sleep Assertions */}
+        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
+          <div className="mg-card flex flex-col overflow-hidden lg:col-span-6">
             <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
@@ -418,10 +493,9 @@ export function BatteryView({
               )}
             </div>
           </div>
-        </section>
 
-        {/* Row 3: Live Sleep Assertions List */}
-        <section className="mg-card overflow-hidden">
+        {/* Right: Live Sleep Assertions List */}
+        <div className="mg-card flex flex-col overflow-hidden lg:col-span-6">
           <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
             <div className="flex items-center gap-2">
               <Moon className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
@@ -431,13 +505,31 @@ export function BatteryView({
             <span className="text-2xs text-ink-tertiary">合盖掉电排查</span>
           </div>
 
-          <div className="divide-y divide-line-hairline">
+          <div className="flex-1 divide-y divide-line-hairline">
             {!snapshot || snapshot.sleepAssertions.length === 0 ? (
-              <EmptyState
-                icon={<Moon className="h-5 w-5" strokeWidth={1.75} />}
-                title="无进程阻止休眠"
-                description="电脑可正常息屏与休眠"
-              />
+              <div className="flex flex-col justify-between h-full">
+                <EmptyState
+                  icon={<Moon className="h-5 w-5" strokeWidth={1.75} />}
+                  title="无进程阻止休眠"
+                  description="电脑可正常息屏与休眠"
+                />
+                {snapshot?.present && (
+                  <div className="grid grid-cols-2 gap-2 border-t border-line-hairline bg-chrome/40 p-2.5 font-num text-2xs">
+                    <div className="mg-subtile px-2.5 py-1.5">
+                      <div className="text-ink-tertiary">实际 / 设计容量</div>
+                      <div className="font-semibold text-ink-primary">
+                        {snapshot.maxCapacityMah} / {snapshot.designCapacityMah} mAh
+                      </div>
+                    </div>
+                    <div className="mg-subtile px-2.5 py-1.5">
+                      <div className="text-ink-tertiary">散热状态</div>
+                      <div className="font-semibold text-ink-primary">
+                        {snapshot.thermalStatus}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
               snapshot.sleepAssertions.map((s) => {
                 const groupId = findGroupIdByPid(s.pid)
@@ -481,6 +573,7 @@ export function BatteryView({
               })
             )}
           </div>
+        </div>
         </section>
       </div>
 

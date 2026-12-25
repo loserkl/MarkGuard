@@ -1,5 +1,18 @@
 import { useMemo, useState } from 'react'
-import { BatteryMedium, ChevronRight, Cpu, HardDrive, ShieldCheck } from 'lucide-react'
+import {
+  BatteryMedium,
+  ChevronRight,
+  ClipboardX,
+  Coffee,
+  Cpu,
+  Globe,
+  HardDrive,
+  Monitor,
+  MonitorOff,
+  ShieldCheck,
+  Sparkles,
+  Zap
+} from 'lucide-react'
 import { formatBytes, formatPercent, formatRate, formatTimeShort } from '../lib/format'
 import type {
   AppProcessGroup,
@@ -22,12 +35,16 @@ interface OverviewViewProps {
   events: SentinelEvent[]
   runningCheckup: boolean
   livePaused: boolean
+  caffeinateActive: boolean
+  pureDesktopActive: boolean
   onRunCheckup: () => void
   onNavigate: (view: NavView) => void
   onOpenApp: (groupId: string) => void
   onOpenPorts: () => void
   onOpenOrphanStartups: () => void
   onOpenSystemPane: (pane: string) => void
+  onToggleKeepAwake: () => Promise<void>
+  onExecuteQuickAction: (actionId: string) => void
 }
 
 function splitMetricParts(formatted: string): { whole: string; dec: string; unit: string } {
@@ -48,15 +65,20 @@ export function OverviewView({
   events,
   runningCheckup,
   livePaused,
+  caffeinateActive,
+  pureDesktopActive,
   onRunCheckup,
   onNavigate,
   onOpenApp,
   onOpenPorts,
   onOpenOrphanStartups,
-  onOpenSystemPane
+  onOpenSystemPane,
+  onToggleKeepAwake,
+  onExecuteQuickAction
 }: OverviewViewProps) {
   const [chartMode, setChartMode] = useState<'memory' | 'network'>('memory')
   const [chartSlots, setChartSlots] = useState<30 | 60>(30)
+  const [rankMode, setRankMode] = useState<'memory' | 'cpu'>('memory')
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
 
   const memSeries = useMemo(() => telemetry.map((t) => t.memoryPercent), [telemetry])
@@ -72,9 +94,20 @@ export function OverviewView({
     return { avg: sum / slice.length, peak: Math.max(...slice) }
   }, [cpuSeries, chartSlots])
 
-  const topSix = useMemo(() => topAppGroups.slice(0, 6), [topAppGroups])
+  const topSix = useMemo(() => {
+    if (rankMode === 'cpu') {
+      return [...topAppGroups]
+        .sort((a, b) => b.totalCpuPercent - a.totalCpuPercent)
+        .slice(0, 6)
+    }
+    return topAppGroups.slice(0, 6)
+  }, [topAppGroups, rankMode])
   const topMaxMem = useMemo(
     () => Math.max(1, ...(topSix.map((g) => g.totalMemoryBytes) ?? [1])),
+    [topSix]
+  )
+  const topMaxCpu = useMemo(
+    () => Math.max(10, ...(topSix.map((g) => g.totalCpuPercent) ?? [10])),
     [topSix]
   )
   const memDenom = useMemo(() => {
@@ -287,6 +320,60 @@ export function OverviewView({
           </div>
         </section>
 
+        {/* Compact Quick Control Strip */}
+        <section className="mg-card flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+          <div className="inline-flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
+            <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+            <span>快捷控制</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={caffeinateActive ? 'accent' : 'secondary'}
+              onClick={() => void onToggleKeepAwake()}
+            >
+              <Coffee className="h-3 w-3" strokeWidth={1.75} />
+              {caffeinateActive ? '常亮中' : '防休眠'}
+            </Button>
+            <Button
+              size="sm"
+              variant={pureDesktopActive ? 'accent' : 'secondary'}
+              onClick={() => onExecuteQuickAction('toggle_desktop_icons')}
+            >
+              <MonitorOff className="h-3 w-3" strokeWidth={1.75} />
+              {pureDesktopActive ? '纯净中' : '纯净桌面'}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => onExecuteQuickAction('clear_clipboard')}
+            >
+              <ClipboardX className="h-3 w-3" strokeWidth={1.75} />
+              清空剪贴板
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => onExecuteQuickAction('flush_dns')}
+            >
+              <Globe className="h-3 w-3" strokeWidth={1.75} />
+              刷新 DNS
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => onExecuteQuickAction('sleep_display')}
+            >
+              <Monitor className="h-3 w-3" strokeWidth={1.75} />
+              立即息屏
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onNavigate('storage')}>
+              <Sparkles className="h-3 w-3 text-accent" strokeWidth={1.75} />
+              深度清理
+            </Button>
+          </div>
+        </section>
+
         {/* Row 2: Equal-Height 7:5 Bento (Real-time Trend + Top 6 Memory Apps) */}
         <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
           <div className="mg-card p-3 lg:col-span-7 flex flex-col justify-between">
@@ -417,8 +504,44 @@ export function OverviewView({
           </div>
 
           <div className="mg-card p-3 lg:col-span-5 flex flex-col justify-between">
-            <div className="flex items-center justify-between border-b border-line-hairline pb-2">
-              <h2 className="text-sm font-semibold text-ink-primary">内存占用排行</h2>
+            <div className="flex items-center justify-between gap-2 border-b border-line-hairline pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-semibold text-ink-primary whitespace-nowrap">
+                  {rankMode === 'memory' ? '内存排行' : 'CPU 排行'}
+                </h2>
+                <div
+                  role="tablist"
+                  aria-label="切换排行指标"
+                  className="inline-flex items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rankMode === 'memory'}
+                    onClick={() => setRankMode('memory')}
+                    className={`rounded-xs px-1.5 py-0.5 font-medium transition-colors mg-focus ${
+                      rankMode === 'memory'
+                        ? 'bg-segActive text-ink-primary shadow-sm'
+                        : 'text-ink-tertiary hover:text-ink-primary'
+                    }`}
+                  >
+                    内存
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={rankMode === 'cpu'}
+                    onClick={() => setRankMode('cpu')}
+                    className={`rounded-xs px-1.5 py-0.5 font-medium transition-colors mg-focus ${
+                      rankMode === 'cpu'
+                        ? 'bg-segActive text-ink-primary shadow-sm'
+                        : 'text-ink-tertiary hover:text-ink-primary'
+                    }`}
+                  >
+                    CPU
+                  </button>
+                </div>
+              </div>
               <Button size="sm" variant="ghost" onClick={() => onNavigate('processes')}>
                 查看全部
                 <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
@@ -428,7 +551,10 @@ export function OverviewView({
             <div className="mt-1 flex-1 divide-y divide-line-hairline">
               {topSix.map((group, idx) => {
                 const parts = splitMetricParts(formatBytes(group.totalMemoryBytes))
-                const relPct = (group.totalMemoryBytes / topMaxMem) * 100
+                const relPct =
+                  rankMode === 'cpu'
+                    ? (group.totalCpuPercent / topMaxCpu) * 100
+                    : (group.totalMemoryBytes / topMaxMem) * 100
                 const share = ((group.totalMemoryBytes / memDenom) * 100).toFixed(1)
                 const isHovered = hoveredGroupId === group.groupId
                 const placeBelow = idx < 2
@@ -441,7 +567,10 @@ export function OverviewView({
                     onClick={() => onOpenApp(group.groupId)}
                     className="relative flex h-8 cursor-pointer items-center justify-between gap-2 px-1.5 -mx-1.5 rounded-xs transition-colors hover:bg-hover"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="w-3 shrink-0 text-center font-num text-2xs text-ink-tertiary">
+                        {idx + 1}
+                      </span>
                       <AppGlyph
                         name={group.displayName}
                         category={group.category}
@@ -454,15 +583,30 @@ export function OverviewView({
                     </div>
 
                     <div className="hidden sm:block w-16 shrink-0">
-                      <MicroBar percent={relPct} tone="accent" />
+                      <MicroBar
+                        percent={relPct}
+                        tone={rankMode === 'cpu' && group.totalCpuPercent >= 35 ? 'danger' : 'accent'}
+                      />
                     </div>
 
                     <div className="w-16 shrink-0 font-num text-right">
-                      <span className="text-xs font-semibold text-ink-primary">{parts.whole}</span>
-                      {parts.dec && (
-                        <span className="text-2xs font-medium text-ink-secondary">{parts.dec}</span>
+                      {rankMode === 'cpu' ? (
+                        <span className="text-xs font-semibold text-ink-primary">
+                          {formatPercent(group.totalCpuPercent)}
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-xs font-semibold text-ink-primary">
+                            {parts.whole}
+                          </span>
+                          {parts.dec && (
+                            <span className="text-2xs font-medium text-ink-secondary">
+                              {parts.dec}
+                            </span>
+                          )}
+                          <span className="ml-0.5 text-2xs text-ink-tertiary">{parts.unit}</span>
+                        </>
                       )}
-                      <span className="ml-0.5 text-2xs text-ink-tertiary">{parts.unit}</span>
                     </div>
 
                     {isHovered && (

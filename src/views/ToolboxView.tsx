@@ -13,6 +13,7 @@ import {
   Monitor,
   MonitorOff,
   Moon,
+  RefreshCw,
   RotateCcw,
   Scissors,
   SlidersHorizontal,
@@ -24,16 +25,18 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { TwoToneBar } from '../ui/Charts'
 import { DropdownSelect } from '../ui/DropdownSelect'
+import { IconButton } from '../ui/IconButton'
 import { Switch } from '../ui/Switch'
 
 interface ToolboxViewProps {
   profile: HardwareProfile | null
   loading: boolean
+  onRefresh: () => void
   onRunTool: (action: string, flag?: boolean, value?: string) => Promise<void>
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
-export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxViewProps) {
+export function ToolboxView({ profile, loading, onRefresh, onRunTool, onNotify }: ToolboxViewProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [copiedSpec, setCopiedSpec] = useState(false)
 
@@ -120,6 +123,17 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
                 )}
                 {copiedSpec ? '已复制' : '复制摘要'}
               </Button>
+              <IconButton
+                surface="subtle"
+                label="刷新硬件信息"
+                disabled={loading}
+                onClick={onRefresh}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
+              </IconButton>
             </div>
           </div>
 
@@ -162,9 +176,24 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             </div>
             <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">系统代理</div>
-              <div className="mt-0.5 text-xs font-medium text-ink-primary truncate">
-                {profile?.proxySummary ?? '直连'}
-              </div>
+              {profile?.proxySummary ? (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  title="点击复制代理地址"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(profile.proxySummary ?? '')
+                    onNotify('ok', `已复制代理：${profile.proxySummary}`)
+                  }}
+                  className="mt-0.5 inline-flex max-w-full items-center gap-1 rounded-xs text-xs font-medium text-ink-primary hover:text-accent-ink transition-colors mg-focus"
+                >
+                  <span className="truncate">{profile.proxySummary}</span>
+                  <Copy className="h-3 w-3 shrink-0 text-ink-tertiary" strokeWidth={1.75} />
+                </button>
+              ) : (
+                <div className="mt-0.5 text-xs font-medium text-ink-primary truncate">直连</div>
+              )}
             </div>
             <div className="mg-subtile px-2.5 py-2">
               <div className="text-2xs text-ink-tertiary">截图格式</div>
@@ -258,8 +287,10 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           )}
         </section>
 
-        {/* Symmetric 3×4 Daily Mac Management Toolbox */}
-        <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Categorized 3×4 Daily Mac Management Toolbox */}
+        <section className="space-y-1.5">
+          <div className="px-0.5 text-2xs font-medium text-ink-tertiary">外观与访达</div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {/* 1. Pure Desktop */}
           <div
             className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
@@ -351,6 +382,12 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             </div>
             <p className="text-2xs text-ink-tertiary">切换系统浅色 / 深色外观</p>
           </div>
+          </div>
+        </section>
+
+        <section className="space-y-1.5">
+          <div className="px-0.5 text-2xs font-medium text-ink-tertiary">截屏与隐私</div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
 
           {/* 5. Screenshot Format */}
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
@@ -439,6 +476,12 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             </div>
             <p className="text-2xs text-ink-tertiary">离开座位一键息屏锁机</p>
           </div>
+          </div>
+        </section>
+
+        <section className="space-y-1.5">
+          <div className="px-0.5 text-2xs font-medium text-ink-tertiary">网络与系统</div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
 
           {/* 9. Wi-Fi Switch */}
           <div
@@ -573,6 +616,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
                 存储
               </Button>
             </div>
+          </div>
           </div>
         </section>
       </div>

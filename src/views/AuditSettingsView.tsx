@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Archive,
   Bell,
+  CheckCircle2,
+  Database,
   FolderOpen,
   RotateCcw,
+  Search,
   Settings,
   ShieldCheck,
   Trash2
@@ -17,6 +20,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type AuditTab = 'rollback' | 'sentinel'
+type RecordStatusFilter = 'all' | 'quarantined' | 'restored' | 'purged'
 
 interface AuditSettingsViewProps {
   records: RollbackRecord[]
@@ -26,6 +30,7 @@ interface AuditSettingsViewProps {
   onPurgeRecord: (recordId: string) => Promise<void>
   onPurgeAll: () => Promise<void>
   onDismissEvent: (eventId: string) => Promise<void>
+  onDismissAllEvents: () => Promise<void>
   onRevealPath: (path: string) => void
   onOpenSettings: () => void
 }
@@ -38,10 +43,13 @@ export function AuditSettingsView({
   onPurgeRecord,
   onPurgeAll,
   onDismissEvent,
+  onDismissAllEvents,
   onRevealPath,
   onOpenSettings
 }: AuditSettingsViewProps) {
   const [tab, setTab] = useState<AuditTab>('rollback')
+  const [statusFilter, setStatusFilter] = useState<RecordStatusFilter>('all')
+  const [query, setQuery] = useState('')
   const [purgeTarget, setPurgeTarget] = useState<RollbackRecord | null>(null)
   const [confirmPurgeAll, setConfirmPurgeAll] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -78,8 +86,23 @@ export function AuditSettingsView({
   }
 
   const activeQuarantineRecords = records.filter((r) => r.status === 'quarantined')
+  const restoredCount = records.filter((r) => r.status === 'restored').length
+  const purgedCount = records.filter((r) => r.status === 'purged').length
   const activeQuarantineCount = activeQuarantineRecords.length
   const activeQuarantineBytes = activeQuarantineRecords.reduce((sum, r) => sum + r.sizeBytes, 0)
+  const unreadEventCount = events.filter((e) => !e.dismissed).length
+
+  const q = query.trim().toLowerCase()
+  const filteredRecords = useMemo(() => {
+    return records.filter((r) => {
+      if (statusFilter !== 'all' && r.status !== statusFilter) return false
+      if (!q) return true
+      return (
+        r.targetLabel.toLowerCase().includes(q) ||
+        r.originalPath.toLowerCase().includes(q)
+      )
+    })
+  }, [records, statusFilter, q])
 
   return (
     <div className="flex h-full overflow-hidden bg-window">
@@ -112,7 +135,7 @@ export function AuditSettingsView({
                 {activeQuarantineCount} 项暂存
                 {activeQuarantineBytes > 0 ? ` · ${formatBytes(activeQuarantineBytes)}` : ''}
               </Badge>
-              {activeQuarantineCount > 0 && (
+              {tab === 'rollback' && activeQuarantineCount > 0 && (
                 <Button
                   size="sm"
                   variant="danger"
@@ -123,24 +146,82 @@ export function AuditSettingsView({
                   清空
                 </Button>
               )}
+              {tab === 'sentinel' && unreadEventCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void onDismissAllEvents()}
+                >
+                  全部标为已读 ({unreadEventCount})
+                </Button>
+              )}
             </div>
           </div>
+
+          {tab === 'rollback' && records.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 py-1.5 border-b border-line-hairline">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
+                  strokeWidth={1.75}
+                />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="筛选名称或原路径…"
+                  className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                />
+              </div>
+              {(
+                [
+                  ['all', '全部', records.length],
+                  ['quarantined', '暂存中', activeQuarantineCount],
+                  ['restored', '已恢复', restoredCount],
+                  ['purged', '已删除', purgedCount]
+                ] as const
+              ).map(([key, label, count]) => {
+                const active = statusFilter === key
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setStatusFilter(key)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
+                      active
+                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         <div className="mg-scroll-pane flex-1 px-3.5 py-2">
           {tab === 'rollback' ? (
-            records.length === 0 ? (
+            filteredRecords.length === 0 ? (
               <EmptyState
                 icon={<RotateCcw className="h-5 w-5" strokeWidth={1.75} />}
-                title="隔离箱为空"
-                description="禁用的启动项和清理的残留目录都会先暂存在这里，随时可以恢复原位。"
+                title={records.length === 0 ? '隔离箱为空' : '没有匹配的隔离记录'}
+                description={
+                  records.length === 0
+                    ? '禁用的启动项和清理的残留目录都会先暂存在这里，随时可以恢复原位。'
+                    : '尝试清空搜索词或切换筛选状态。'
+                }
               />
             ) : (
               <div className="divide-y divide-line-hairline">
-                {records.map((rec) => (
+                {filteredRecords.map((rec) => (
                   <div
                     key={rec.id}
-                    className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 hover:bg-hover px-2 -mx-2 rounded-sm transition-colors"
+                    className="flex flex-wrap items-center justify-between gap-2.5 py-2 hover:bg-hover px-2 -mx-2 rounded-sm transition-colors"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -166,7 +247,7 @@ export function AuditSettingsView({
                           {formatBytes(rec.sizeBytes)} · {formatTimeShort(rec.createdAt)}
                         </span>
                       </div>
-                      <div className="mt-1 truncate font-mono-code text-2xs text-ink-tertiary">
+                      <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
                         {rec.originalPath}
                       </div>
                     </div>
@@ -257,7 +338,43 @@ export function AuditSettingsView({
               </div>
             </div>
           </div>
+          <div className="grid grid-cols-3 gap-1.5 text-center font-num text-2xs">
+            <div className="mg-subtile py-1.5">
+              <div className="text-ink-tertiary">暂存</div>
+              <div className="font-semibold text-warn">{activeQuarantineCount}</div>
+            </div>
+            <div className="mg-subtile py-1.5">
+              <div className="text-ink-tertiary">已恢复</div>
+              <div className="font-semibold text-ok">{restoredCount}</div>
+            </div>
+            <div className="mg-subtile py-1.5">
+              <div className="text-ink-tertiary">已删除</div>
+              <div className="font-semibold text-ink-secondary">{purgedCount}</div>
+            </div>
+          </div>
         </div>
+
+        {diagnostics && (
+          <div className="mg-inset-card p-3 space-y-2 text-xs font-num">
+            <div className="flex items-center gap-1.5 font-semibold text-ink-primary">
+              <Database className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
+              本地账本状态
+            </div>
+            <div className="flex items-center justify-between text-2xs">
+              <span className="text-ink-tertiary">SQLite 完整性</span>
+              <span className="inline-flex items-center gap-1 font-medium text-ok">
+                <CheckCircle2 className="h-3 w-3" strokeWidth={2} />
+                {diagnostics.dbIntegrityOk ? '正常' : '异常'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-2xs">
+              <span className="text-ink-tertiary">数据库体积</span>
+              <span className="font-medium text-ink-primary">
+                {formatBytes(diagnostics.dbSizeBytes)}
+              </span>
+            </div>
+          </div>
+        )}
 
         <div className="mg-inset-card p-3 space-y-2.5">
           <div className="text-xs font-semibold text-ink-primary">快捷操作</div>

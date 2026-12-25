@@ -90,6 +90,7 @@ export function App() {
 
   const [overview, setOverview] = useState<SystemOverview | null>(null)
   const [telemetry, setTelemetry] = useState<TelemetrySample[]>([])
+  const [powerHistory, setPowerHistory] = useState<{ label: string; watts: number; charge: number }[]>([])
   const [checkup, setCheckup] = useState<CheckupReport | null>(null)
   const [processesSnap, setProcessesSnap] = useState<ProcessesAndPortsSnapshot | null>(null)
   const [batterySnap, setBatterySnap] = useState<BatteryPowerSnapshot | null>(null)
@@ -294,6 +295,16 @@ export function App() {
       try {
         const snap = await guardApi.getBatteryPower()
         setBatterySnap(snap)
+        if (snap.present) {
+          setPowerHistory((prev) => [
+            ...prev.slice(-59),
+            {
+              label: nowClockLabel(),
+              watts: Math.abs(snap.powerWatts),
+              charge: snap.chargePercent
+            }
+          ])
+        }
       } catch (err) {
         if (!silent) notify('danger', extractErrorMessage(err))
       } finally {
@@ -857,6 +868,30 @@ export function App() {
     }
   }
 
+  const handleDismissAllEvents = async () => {
+    const unread = events.filter((e) => !e.dismissed)
+    if (unread.length === 0) return
+    let okCount = 0
+    for (const ev of unread) {
+      try {
+        await guardApi.dismissSentinelEvent(ev.id)
+        okCount += 1
+      } catch {
+        // Continue dismissing remaining items
+      }
+    }
+    setEvents((prev) => prev.map((e) => ({ ...e, dismissed: true })))
+    setOverview((prev) =>
+      prev ? { ...prev, unreadAlertCount: Math.max(0, prev.unreadAlertCount - okCount) } : prev
+    )
+    notify('ok', `已将 ${okCount} 条提醒标记为已读`)
+  }
+
+  const handleToggleOverviewKeepAwake = async () => {
+    const currentlyActive = batterySnap?.caffeinateActive ?? hardwareProfile?.caffeinateActive ?? false
+    await handleSetKeepAwake(!currentlyActive, currentlyActive ? null : 60, 'display')
+  }
+
   const handleSavePrefs = async (next: AppPreferences) => {
     setPrefs(next)
     try {
@@ -1052,12 +1087,18 @@ export function App() {
                 events={events}
                 runningCheckup={runningCheckup}
                 livePaused={livePaused}
+                caffeinateActive={
+                  batterySnap?.caffeinateActive ?? hardwareProfile?.caffeinateActive ?? false
+                }
+                pureDesktopActive={hardwareProfile?.showDesktopIcons === false}
                 onRunCheckup={handleRunCheckup}
                 onNavigate={navigateTo}
                 onOpenApp={jumpToApp}
                 onOpenPorts={jumpToPorts}
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
                 onOpenSystemPane={handleOpenSystemPane}
+                onToggleKeepAwake={handleToggleOverviewKeepAwake}
+                onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
               />
             )}
             {view === 'processes' && (
@@ -1083,12 +1124,14 @@ export function App() {
               <BatteryView
                 snapshot={batterySnap}
                 topAppGroups={processesSnap?.groups ?? []}
+                powerHistory={powerHistory}
                 loading={loadingBattery}
                 onRefresh={() => void loadBattery(false)}
                 onOpenApp={jumpToApp}
                 onSetKeepAwake={handleSetKeepAwake}
                 onSetLowPowerMode={handleSetLowPowerMode}
                 onStopProcess={handleStopProcess}
+                onOpenSystemPane={handleOpenSystemPane}
               />
             )}
             {view === 'storage' && (
@@ -1116,6 +1159,7 @@ export function App() {
               <ToolboxView
                 profile={hardwareProfile}
                 loading={loadingHardware}
+                onRefresh={() => void loadHardware()}
                 onRunTool={handleRunLaptopTool}
                 onNotify={notify}
               />
@@ -1123,6 +1167,7 @@ export function App() {
             {view === 'startup' && (
               <StartupView
                 installedApps={installedApps}
+                runningAppGroups={processesSnap?.groups ?? []}
                 startupItems={startupItems}
                 residueGroups={residueGroups}
                 trustedLabels={prefs.trustedLabels}
@@ -1144,6 +1189,8 @@ export function App() {
                 onDisableOrphanStartups={handleDisableOrphanStartups}
                 onQuarantineResidues={handleQuarantineResidues}
                 onToggleTrustedLabel={handleToggleTrustedLabel}
+                onStopAppGroup={handleStopAppGroup}
+                onOpenSystemPane={handleOpenSystemPane}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
               />
@@ -1152,6 +1199,7 @@ export function App() {
               <NetworkView
                 snapshot={networkSnap}
                 firewallApps={firewallApps}
+                firewallEnabled={checkup?.firewallEnabled ?? null}
                 telemetry={telemetry}
                 loading={loadingNetwork}
                 livePaused={livePaused}
@@ -1163,6 +1211,8 @@ export function App() {
                 onStopProcess={handleStopProcess}
                 onBlockFirewall={handleBlockFirewall}
                 onUnblockFirewall={handleUnblockFirewall}
+                onOpenSystemPane={handleOpenSystemPane}
+                onNotify={notify}
               />
             )}
             {view === 'audit' && (
@@ -1174,6 +1224,7 @@ export function App() {
                 onPurgeRecord={handlePurgeRecord}
                 onPurgeAll={handlePurgeAllQuarantined}
                 onDismissEvent={handleDismissEvent}
+                onDismissAllEvents={handleDismissAllEvents}
                 onRevealPath={handleRevealPath}
                 onOpenSettings={openSettingsModal}
               />

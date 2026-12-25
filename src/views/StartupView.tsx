@@ -19,7 +19,12 @@ import {
 } from 'lucide-react'
 import { buildStartupSections } from '../lib/classify'
 import { formatBytes, residueKindLabel, startupScopeLabel } from '../lib/format'
-import type { AppResidueGroup, InstalledAppSummary, StartupItem } from '../lib/types'
+import type {
+  AppProcessGroup,
+  AppResidueGroup,
+  InstalledAppSummary,
+  StartupItem
+} from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -32,11 +37,13 @@ import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'startup' | 'residue'
 type StartupFilter = 'all' | 'running' | 'orphan' | 'user'
+type AppFilter = 'all' | 'running' | 'with_data'
 type AppSort = 'size' | 'name' | 'running'
 type DrawerTab = 'about' | 'files'
 
 interface StartupViewProps {
   installedApps: InstalledAppSummary[]
+  runningAppGroups: AppProcessGroup[]
   startupItems: StartupItem[]
   residueGroups: AppResidueGroup[]
   trustedLabels: string[]
@@ -54,12 +61,15 @@ interface StartupViewProps {
   onDisableOrphanStartups: (itemIds: string[]) => Promise<void>
   onQuarantineResidues: (appName: string, paths: string[]) => Promise<boolean>
   onToggleTrustedLabel: (label: string) => Promise<void>
+  onStopAppGroup: (appName: string, pids: number[], force: boolean) => Promise<void>
+  onOpenSystemPane: (pane: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 export function StartupView({
   installedApps,
+  runningAppGroups,
   startupItems,
   residueGroups,
   trustedLabels,
@@ -75,11 +85,15 @@ export function StartupView({
   onDisableOrphanStartups,
   onQuarantineResidues,
   onToggleTrustedLabel,
+  onStopAppGroup,
+  onOpenSystemPane,
   onRevealPath,
   onNotify
 }: StartupViewProps) {
   const [tab, setTab] = useState<SubTab>('apps')
   const [filter, setFilter] = useState<StartupFilter>('all')
+  const [appFilter, setAppFilter] = useState<AppFilter>('all')
+  const [residueOrphanOnly, setResidueOrphanOnly] = useState(false)
   const [appSort, setAppSort] = useState<AppSort>('size')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [query, setQuery] = useState('')
@@ -91,6 +105,7 @@ export function StartupView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [confirmStartup, setConfirmStartup] = useState<StartupItem | null>(null)
   const [confirmCleanOrphans, setConfirmCleanOrphans] = useState(false)
+  const [confirmCleanOrphanResidues, setConfirmCleanOrphanResidues] = useState(false)
   const [confirmQuarantine, setConfirmQuarantine] = useState<{
     appName: string
     paths: string[]
@@ -128,14 +143,16 @@ export function StartupView({
   const q = query.trim().toLowerCase()
 
   const filteredApps = useMemo(() => {
-    const base = !q
-      ? installedApps
-      : installedApps.filter(
-          (a) =>
-            a.name.toLowerCase().includes(q) ||
-            (a.bundleId?.toLowerCase().includes(q) ?? false) ||
-            a.appPath.toLowerCase().includes(q)
-        )
+    const base = installedApps.filter((a) => {
+      if (appFilter === 'running' && !a.isRunning) return false
+      if (appFilter === 'with_data' && a.relatedEntries.length === 0) return false
+      if (!q) return true
+      return (
+        a.name.toLowerCase().includes(q) ||
+        (a.bundleId?.toLowerCase().includes(q) ?? false) ||
+        a.appPath.toLowerCase().includes(q)
+      )
+    })
     return [...base].sort((a, b) => {
       if (appSort === 'name') return a.name.localeCompare(b.name)
       if (appSort === 'running') {
@@ -143,7 +160,32 @@ export function StartupView({
       }
       return b.totalSizeBytes - a.totalSizeBytes
     })
-  }, [installedApps, q, appSort])
+  }, [installedApps, q, appSort, appFilter])
+
+  const totalAppsSize = useMemo(
+    () => installedApps.reduce((sum, a) => sum + a.totalSizeBytes, 0),
+    [installedApps]
+  )
+
+  const totalResidueSize = useMemo(
+    () => residueGroups.reduce((sum, g) => sum + g.totalSizeBytes, 0),
+    [residueGroups]
+  )
+
+  const orphanResidueGroups = useMemo(
+    () => residueGroups.filter((g) => g.isOrphan),
+    [residueGroups]
+  )
+
+  const orphanResiduePaths = useMemo(
+    () => orphanResidueGroups.flatMap((g) => g.entries.map((e) => e.path)),
+    [orphanResidueGroups]
+  )
+
+  const orphanResidueBytes = useMemo(
+    () => orphanResidueGroups.reduce((sum, g) => sum + g.totalSizeBytes, 0),
+    [orphanResidueGroups]
+  )
 
   const orphanIds = useMemo(
     () => startupItems.filter((i) => i.isOrphan).map((i) => i.id),
@@ -186,14 +228,14 @@ export function StartupView({
 
   const filteredResidues = useMemo(() => {
     return residueGroups.filter((g) => {
-      if (filter === 'orphan' && !g.isOrphan) return false
+      if ((filter === 'orphan' || residueOrphanOnly) && !g.isOrphan) return false
       if (!q) return true
       return (
         g.appName.toLowerCase().includes(q) ||
         (g.bundleId?.toLowerCase().includes(q) ?? false)
       )
     })
-  }, [residueGroups, filter, q])
+  }, [residueGroups, filter, residueOrphanOnly, q])
 
   const activeStartup = useMemo(() => {
     if (filteredStartups.length === 0) return null
@@ -291,6 +333,62 @@ export function StartupView({
             ]}
           />
 
+          <div className="mt-1.5 grid grid-cols-3 gap-1.5 font-num">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'apps'}
+              onClick={() => {
+                setTab('apps')
+                if (installedApps.length === 0) onRefreshApps()
+              }}
+              className={`mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus ${
+                tab === 'apps' ? 'border-accent-bd' : ''
+              }`}
+            >
+              <span className="text-ink-tertiary">已装应用</span>
+              <span className="font-semibold text-ink-primary">
+                {installedApps.length} · {formatBytes(totalAppsSize)}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'startup'}
+              onClick={() => setTab('startup')}
+              className={`mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus ${
+                tab === 'startup' ? 'border-accent-bd' : ''
+              }`}
+            >
+              <span className="text-ink-tertiary">开机启动</span>
+              <span className="font-semibold text-ink-primary">
+                {counts.all}
+                {counts.orphan > 0 && (
+                  <span className="ml-1 text-danger">({counts.orphan} 失效)</span>
+                )}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'residue'}
+              onClick={() => {
+                setTab('residue')
+                if (residueGroups.length === 0) onScanResidues()
+              }}
+              className={`mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus ${
+                tab === 'residue' ? 'border-accent-bd' : ''
+              }`}
+            >
+              <span className="text-ink-tertiary">卸载残留</span>
+              <span className="font-semibold text-ink-primary">
+                {residueGroups.length > 0
+                  ? `${residueGroups.length} · ${formatBytes(totalResidueSize)}`
+                  : '点击扫描'}
+              </span>
+            </button>
+          </div>
+
           <div className="flex flex-wrap items-center gap-1.5 py-1.5">
             <div className="relative">
               <Search
@@ -309,56 +407,121 @@ export function StartupView({
             </div>
 
             {tab === 'apps' && (
-              <DropdownSelect
-                ariaLabel="应用排序方式"
-                value={appSort}
-                options={[
-                  { value: 'size', label: '按总占用 ↓' },
-                  { value: 'name', label: '按名称 A-Z' },
-                  { value: 'running', label: '运行中优先' }
-                ]}
-                onChange={setAppSort}
-              />
-            )}
-
-            {tab === 'startup' &&
-              (
-                [
-                  ['all', '全部', counts.all],
-                  ['orphan', '文件缺失', counts.orphan],
-                  ['user', '当前用户', counts.user],
-                  ['running', '运行中', counts.running]
-                ] as const
-              ).map(([key, label, count]) => {
-                const active = filter === key
-                return (
+              <>
+                <DropdownSelect
+                  ariaLabel="应用排序方式"
+                  value={appSort}
+                  options={[
+                    { value: 'size', label: '按总占用 ↓' },
+                    { value: 'name', label: '按名称 A-Z' },
+                    { value: 'running', label: '运行中优先' }
+                  ]}
+                  onChange={setAppSort}
+                />
+                {(
+                  [
+                    ['all', '全部'],
+                    ['running', '运行中'],
+                    ['with_data', '含关联数据']
+                  ] as const
+                ).map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
                     role="tab"
-                    aria-selected={active}
-                    onClick={() => setFilter(key)}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
-                      active
+                    aria-selected={appFilter === key}
+                    onClick={() => setAppFilter(key)}
+                    className={`inline-flex h-7 items-center rounded-sm border px-2 text-2xs transition-colors mg-focus ${
+                      appFilter === key
                         ? 'border-ink-primary bg-selected font-medium text-ink-primary'
                         : 'border-line bg-window text-ink-secondary hover:bg-hover'
                     }`}
                   >
-                    <span>{label}</span>
-                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                    {label}
                   </button>
-                )
-              })}
+                ))}
+              </>
+            )}
 
-            {tab === 'startup' && counts.orphan > 0 && (
-              <Button
-                size="sm"
-                variant="danger"
-                className="ml-auto"
-                onClick={() => setConfirmCleanOrphans(true)}
-              >
-                清理全部失效项 ({counts.orphan})
-              </Button>
+            {tab === 'startup' && (
+              <>
+                {(
+                  [
+                    ['all', '全部', counts.all],
+                    ['orphan', '文件缺失', counts.orphan],
+                    ['user', '当前用户', counts.user],
+                    ['running', '运行中', counts.running]
+                  ] as const
+                ).map(([key, label, count]) => {
+                  const active = filter === key
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFilter(key)}
+                      className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
+                        active
+                          ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                          : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                    </button>
+                  )
+                })}
+                <div className="ml-auto flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onOpenSystemPane('login_items')}
+                  >
+                    系统登录项
+                  </Button>
+                  {counts.orphan > 0 && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => setConfirmCleanOrphans(true)}
+                    >
+                      清理失效项 ({counts.orphan})
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {tab === 'residue' && (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={residueOrphanOnly}
+                  onClick={() => setResidueOrphanOnly((v) => !v)}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
+                    residueOrphanOnly
+                      ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                      : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                  }`}
+                >
+                  <span>疑似已卸载</span>
+                  <span className="font-num text-2xs text-ink-tertiary">
+                    {orphanResidueGroups.length}
+                  </span>
+                </button>
+                {orphanResiduePaths.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    className="ml-auto"
+                    onClick={() => setConfirmCleanOrphanResidues(true)}
+                  >
+                    一键清理孤儿残留 ({formatBytes(orphanResidueBytes)})
+                  </Button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -604,16 +767,61 @@ export function StartupView({
                           <Badge tone="neutral">v{activeInstalledApp.version}</Badge>
                         )}
                       </div>
-                      <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
-                        {activeInstalledApp.bundleId ?? activeInstalledApp.appPath}
+                      <div className="mt-0.5 flex items-center gap-1">
+                        <span className="truncate font-mono-code text-2xs text-ink-tertiary">
+                          {activeInstalledApp.bundleId ?? activeInstalledApp.appPath}
+                        </span>
+                        {activeInstalledApp.bundleId && (
+                          <IconButton
+                            label="复制应用标识"
+                            onClick={() =>
+                              void copyText(
+                                'app-bid',
+                                activeInstalledApp.bundleId ?? '',
+                                '已复制应用标识'
+                              )
+                            }
+                          >
+                            {copiedKey === 'app-bid' ? (
+                              <Check className="h-3 w-3 text-ok" strokeWidth={2} />
+                            ) : (
+                              <Copy className="h-3 w-3" strokeWidth={1.75} />
+                            )}
+                          </IconButton>
+                        )}
                       </div>
                     </div>
 
-                    {activeInstalledApp.isRunning && (
-                      <div className="rounded-sm border border-warn-bd bg-warn-soft px-3 py-2 text-2xs text-warn">
-                        该应用当前正在运行，卸载前建议先退出主程序，避免配置回写。
-                      </div>
-                    )}
+                    {activeInstalledApp.isRunning &&
+                      (() => {
+                        const matchedProc = runningAppGroups.find(
+                          (g) =>
+                            (g.bundlePath &&
+                              g.bundlePath.toLowerCase() ===
+                                activeInstalledApp.appPath.toLowerCase()) ||
+                            g.displayName.toLowerCase() === activeInstalledApp.name.toLowerCase()
+                        )
+                        return (
+                          <div className="flex items-center justify-between gap-2 rounded-sm border border-warn-bd bg-warn-soft px-3 py-2 text-2xs text-warn">
+                            <span>应用正在运行，建议先退出再卸载。</span>
+                            {matchedProc && !matchedProc.isProtected && (
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                onClick={() =>
+                                  void onStopAppGroup(
+                                    activeInstalledApp.name,
+                                    matchedProc.pids,
+                                    false
+                                  ).then(() => onRefreshApps())
+                                }
+                              >
+                                退出应用
+                              </Button>
+                            )}
+                          </div>
+                        )
+                      })()}
 
                     {activeInstalledApp.requiresElevation && (
                       <div className="rounded-sm border border-line bg-subtle px-3 py-2 text-2xs text-ink-secondary">
@@ -1127,6 +1335,26 @@ export function StartupView({
           }
         }}
         onCancel={() => setConfirmCleanOrphans(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmCleanOrphanResidues}
+        title={`确认清理全部 ${orphanResidueGroups.length} 组孤儿残留`}
+        description={`将把疑似已卸载软件遗留的 ${orphanResiduePaths.length} 个目录/文件（共 ${formatBytes(orphanResidueBytes)}）移入本地隔离箱，随时可恢复原位。`}
+        confirmLabel={`移入隔离箱 (${formatBytes(orphanResidueBytes)})`}
+        danger
+        busy={busy}
+        onConfirm={async () => {
+          setBusy(true)
+          try {
+            const ok = await onQuarantineResidues('孤儿残留批量清理', orphanResiduePaths)
+            setConfirmCleanOrphanResidues(false)
+            if (ok) onScanResidues()
+          } finally {
+            setBusy(false)
+          }
+        }}
+        onCancel={() => setConfirmCleanOrphanResidues(false)}
       />
 
       <ConfirmDialog

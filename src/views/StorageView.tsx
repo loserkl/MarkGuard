@@ -13,6 +13,7 @@ import {
   HardDrive,
   PieChart,
   RefreshCw,
+  Search,
   Trash2
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
@@ -94,6 +95,9 @@ export function StorageView({
   const [checkedLarge, setCheckedLarge] = useState<Record<string, boolean>>({})
   const [hoveredLensPath, setHoveredLensPath] = useState<string | null>(null)
   const [customDevRoot, setCustomDevRoot] = useState('')
+  const [cacheQuery, setCacheQuery] = useState('')
+  const [devFilter, setDevFilter] = useState<'all' | 'idle' | 'node' | 'rust'>('all')
+  const [largeSort, setLargeSort] = useState<'size' | 'date'>('size')
   const [confirmBatch, setConfirmBatch] = useState<{
     title: string
     label: string
@@ -287,6 +291,70 @@ export function StorageView({
     [duplicateSnap]
   )
 
+  const filteredCategories = useMemo(() => {
+    const list = snapshot?.categories ?? []
+    const cq = cacheQuery.trim().toLowerCase()
+    if (!cq) return list
+    return list.filter(
+      (c) =>
+        c.name.toLowerCase().includes(cq) ||
+        c.description.toLowerCase().includes(cq)
+    )
+  }, [snapshot, cacheQuery])
+
+  const filteredDevArtifacts = useMemo(() => {
+    const list = devArtifacts ?? []
+    return list.filter((d) => {
+      if (devFilter === 'idle') return d.idleDays >= 14
+      if (devFilter === 'node') return d.kind.toLowerCase().includes('node')
+      if (devFilter === 'rust') return d.kind.toLowerCase().includes('rust')
+      return true
+    })
+  }, [devArtifacts, devFilter])
+
+  const sortedLargeFiles = useMemo(() => {
+    const list = snapshot?.largeFiles ?? []
+    return [...list].sort((a, b) =>
+      largeSort === 'date'
+        ? b.modifiedAt.localeCompare(a.modifiedAt)
+        : b.sizeBytes - a.sizeBytes
+    )
+  }, [snapshot, largeSort])
+
+  const selectAllCaches = () => {
+    if (!snapshot) return
+    const next: Record<string, boolean> = {}
+    for (const c of snapshot.categories) next[c.id] = true
+    setCheckedCats(next)
+  }
+
+  const clearAllCaches = () => {
+    if (!snapshot) return
+    const next: Record<string, boolean> = {}
+    for (const c of snapshot.categories) next[c.id] = false
+    setCheckedCats(next)
+  }
+
+  const toggleAllDev = () => {
+    const allSelected =
+      filteredDevArtifacts.length > 0 && filteredDevArtifacts.every((d) => checkedDev[d.id])
+    setCheckedDev((prev) => {
+      const next = { ...prev }
+      for (const d of filteredDevArtifacts) next[d.id] = !allSelected
+      return next
+    })
+  }
+
+  const toggleAllLarge = () => {
+    const allSelected =
+      sortedLargeFiles.length > 0 && sortedLargeFiles.every((f) => checkedLarge[f.path])
+    setCheckedLarge((prev) => {
+      const next = { ...prev }
+      for (const f of sortedLargeFiles) next[f.path] = !allSelected
+      return next
+    })
+  }
+
   const anyBusy = loading || loadingDir || loadingDev || loadingDup
 
   return (
@@ -309,26 +377,42 @@ export function StorageView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs font-num">
-              <div className="mg-subtile px-2.5 py-1">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'caches'}
+                onClick={() => setTab('caches')}
+                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
+              >
                 <div className="text-2xs text-ink-tertiary">可清理缓存</div>
                 <div className="text-xs font-semibold text-accent">
                   {formatBytes(snapshot?.totalCleanableBytes ?? 0)}
                 </div>
-              </div>
-              {devArtifacts !== null && (
-                <div className="mg-subtile px-2.5 py-1">
-                  <div className="text-2xs text-ink-tertiary">开发依赖</div>
-                  <div className="text-xs font-semibold text-violet">
-                    {formatBytes(devTotal)}
-                  </div>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'dev'}
+                onClick={() => setTab('dev')}
+                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
+              >
+                <div className="text-2xs text-ink-tertiary">开发依赖</div>
+                <div className="text-xs font-semibold text-violet">
+                  {devArtifacts !== null ? formatBytes(devTotal) : '点击扫描'}
                 </div>
-              )}
-              <div className="mg-subtile px-2.5 py-1">
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'large'}
+                onClick={() => setTab('large')}
+                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
+              >
                 <div className="text-2xs text-ink-tertiary">当前大文件</div>
                 <div className="text-xs font-semibold text-ink-primary">
                   {formatBytes(largeTotal)}
                 </div>
-              </div>
+              </button>
               <Button
                 size="sm"
                 variant="secondary"
@@ -408,20 +492,41 @@ export function StorageView({
               />
             ) : (
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
-                  <div className="text-xs text-ink-secondary font-num">
-                    已勾选{' '}
-                    <span className="font-semibold text-ink-primary">
-                      {selectedCategories.length}
-                    </span>{' '}
-                    类缓存 · 预计释放{' '}
-                    <span className="font-semibold text-accent">
-                      {formatBytes(selectedCatBytes)}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-3.5 py-2">
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-secondary font-num">
+                    <div className="relative">
+                      <Search
+                        className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
+                        strokeWidth={1.75}
+                      />
+                      <input
+                        type="text"
+                        value={cacheQuery}
+                        onChange={(e) => setCacheQuery(e.target.value)}
+                        placeholder="筛选缓存项…"
+                        className="h-7 w-40 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                      />
+                    </div>
+                    <span>
+                      已选{' '}
+                      <span className="font-semibold text-ink-primary">
+                        {selectedCategories.length}
+                      </span>{' '}
+                      类 ·{' '}
+                      <span className="font-semibold text-accent">
+                        {formatBytes(selectedCatBytes)}
+                      </span>
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Button size="sm" variant="ghost" onClick={selectAllCaches}>
+                      全选
+                    </Button>
                     <Button size="sm" variant="ghost" onClick={selectOnlySafe}>
-                      仅选安全项
+                      仅安全项
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={clearAllCaches}>
+                      全不选
                     </Button>
                     <Button
                       size="sm"
@@ -439,13 +544,13 @@ export function StorageView({
                       }
                     >
                       <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      一键移入隔离箱 ({formatBytes(selectedCatBytes)})
+                      移入隔离箱 ({formatBytes(selectedCatBytes)})
                     </Button>
                   </div>
                 </div>
 
                 <div className="divide-y divide-line-hairline">
-                  {snapshot.categories.map((cat) => {
+                  {filteredCategories.map((cat) => {
                     const checked = !!checkedCats[cat.id]
                     const expanded = !!expandedCats[cat.id]
                     const hasDetails = cat.entries.length > 1
@@ -573,7 +678,19 @@ export function StorageView({
                     </Button>
                   )}
                   <Button size="sm" variant="ghost" onClick={() => onInspectDir()}>
-                    主目录 (~)
+                    主目录
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => onInspectDir('~/Downloads')}>
+                    下载
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => onInspectDir('~/Desktop')}>
+                    桌面
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => onInspectDir('~/Documents')}>
+                    文稿
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => onInspectDir('~/Library')}>
+                    资源库
                   </Button>
                   <Button
                     size="sm"
@@ -721,14 +838,14 @@ export function StorageView({
           {/* Tab 3: Dormant Developer Artifacts Cleaner (node_modules / Rust target / venv / build) */}
           {tab === 'dev' && (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-3.5 py-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <input
                     type="text"
                     value={customDevRoot}
                     onChange={(e) => setCustomDevRoot(e.target.value)}
-                    placeholder="留空自动扫描常见代码目录，或输入指定目录路径…"
-                    className="h-7 w-72 rounded-sm border border-line bg-window px-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus font-mono-code"
+                    placeholder="留空扫描常见代码目录，或输入路径…"
+                    className="h-7 w-60 rounded-sm border border-line bg-window px-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus font-mono-code"
                   />
                   <Button
                     size="sm"
@@ -736,8 +853,36 @@ export function StorageView({
                     disabled={loadingDev}
                     onClick={() => onScanDevArtifacts(customDevRoot || undefined)}
                   >
-                    扫描目录
+                    扫描
                   </Button>
+                  {(
+                    [
+                      ['all', '全部'],
+                      ['idle', '闲置≥14天'],
+                      ['node', 'node_modules'],
+                      ['rust', 'Rust target']
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={devFilter === key}
+                      onClick={() => setDevFilter(key)}
+                      className={`inline-flex h-7 items-center rounded-sm border px-2 text-2xs transition-colors mg-focus ${
+                        devFilter === key
+                          ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                          : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {filteredDevArtifacts.length > 0 && (
+                    <Button size="sm" variant="ghost" onClick={toggleAllDev}>
+                      全选当前
+                    </Button>
+                  )}
                 </div>
 
                 {selectedDevItems.length > 0 && (
@@ -775,7 +920,7 @@ export function StorageView({
                 />
               ) : (
                 <div className="divide-y divide-line-hairline">
-                  {devArtifacts.map((item) => {
+                  {filteredDevArtifacts.map((item) => {
                     const checked = !!checkedDev[item.id]
                     return (
                       <div
@@ -897,16 +1042,32 @@ export function StorageView({
                   />
 
                   {largeSubMode === 'large' && (
-                    <DropdownSelect
-                      ariaLabel="选择大文件体积阈值"
-                      value={String(minLargeMb)}
-                      options={[
-                        { value: '30', label: '大于 30 MB' },
-                        { value: '100', label: '大于 100 MB' },
-                        { value: '500', label: '大于 500 MB' }
-                      ]}
-                      onChange={(nextMb) => onChangeLargeFilter(largeScope, Number(nextMb))}
-                    />
+                    <>
+                      <DropdownSelect
+                        ariaLabel="选择大文件体积阈值"
+                        value={String(minLargeMb)}
+                        options={[
+                          { value: '30', label: '大于 30 MB' },
+                          { value: '100', label: '大于 100 MB' },
+                          { value: '500', label: '大于 500 MB' }
+                        ]}
+                        onChange={(nextMb) => onChangeLargeFilter(largeScope, Number(nextMb))}
+                      />
+                      <DropdownSelect
+                        ariaLabel="选择大文件排序方式"
+                        value={largeSort}
+                        options={[
+                          { value: 'size', label: '按体积 ↓' },
+                          { value: 'date', label: '按修改时间 ↓' }
+                        ]}
+                        onChange={setLargeSort}
+                      />
+                      {sortedLargeFiles.length > 0 && (
+                        <Button size="sm" variant="ghost" onClick={toggleAllLarge}>
+                          全选
+                        </Button>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -966,7 +1127,7 @@ export function StorageView({
                   />
                 ) : (
                   <div className="divide-y divide-line-hairline">
-                    {snapshot.largeFiles.map((file) => {
+                    {sortedLargeFiles.map((file) => {
                       const checked = !!checkedLarge[file.path]
                       return (
                         <div

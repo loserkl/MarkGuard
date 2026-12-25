@@ -17,16 +17,19 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type NetFilter = 'all' | 'public' | 'proxy' | 'firewall'
+type NetSort = 'traffic' | 'rate' | 'conns' | 'name'
 type DrawerTab = 'clusters' | 'about'
 
 interface NetworkViewProps {
   snapshot: NetworkRadarSnapshot | null
   firewallApps: FirewallBlockedApp[]
+  firewallEnabled: boolean | null
   telemetry: TelemetrySample[]
   loading: boolean
   livePaused: boolean
@@ -35,17 +38,23 @@ interface NetworkViewProps {
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onBlockFirewall: (appName: string, exePath: string) => Promise<boolean>
   onUnblockFirewall: (appName: string, exePath: string) => Promise<boolean>
+  onOpenSystemPane: (pane: string) => void
+  onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 export function NetworkView({
   snapshot,
   firewallApps,
+  firewallEnabled,
   telemetry,
   onStopProcess,
   onBlockFirewall,
-  onUnblockFirewall
+  onUnblockFirewall,
+  onOpenSystemPane,
+  onNotify
 }: NetworkViewProps) {
   const [filter, setFilter] = useState<NetFilter>('all')
+  const [sortBy, setSortBy] = useState<NetSort>('traffic')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('clusters')
   const [query, setQuery] = useState('')
   const [hoveringList, setHoveringList] = useState(false)
@@ -90,6 +99,15 @@ export function NetworkView({
         const ib = frozenOrderRef.current.get(b.appKey)
         if (ia !== undefined && ib !== undefined) return ia - ib
       }
+      if (sortBy === 'rate') {
+        return (
+          b.uploadBytesPerSec +
+          b.downloadBytesPerSec -
+          (a.uploadBytesPerSec + a.downloadBytesPerSec)
+        )
+      }
+      if (sortBy === 'conns') return b.connections.length - a.connections.length
+      if (sortBy === 'name') return a.displayName.localeCompare(b.displayName)
       const totB = b.bytesOutTotal + b.bytesInTotal
       const totA = a.bytesOutTotal + a.bytesInTotal
       return totB - totA || a.displayName.localeCompare(b.displayName)
@@ -101,7 +119,7 @@ export function NetworkView({
       frozenOrderRef.current = map
     }
     return sorted
-  }, [snapshot, filter, q, hoveringList])
+  }, [snapshot, filter, q, hoveringList, sortBy])
 
   const sections = useMemo(() => buildNetworkSections(filteredApps), [filteredApps])
 
@@ -229,34 +247,78 @@ export function NetworkView({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="筛选应用、IP 或服务商…"
-                  className="h-7 w-52 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                  className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                 />
               </div>
-              {snapshot && (
-                <div className="flex items-center gap-2 text-2xs text-ink-tertiary">
-                  <span>
-                    本机 <span className="font-mono-code text-ink-secondary">{snapshot.localIp}</span>
-                  </span>
-                  <span>·</span>
-                  {snapshot.proxySummary ? (
-                    <Badge tone="info">代理 {snapshot.proxySummary}</Badge>
-                  ) : (
-                    <Badge tone="neutral">直连（未开系统代理）</Badge>
-                  )}
-                </div>
+              {filter !== 'firewall' && (
+                <DropdownSelect
+                  ariaLabel="联网排序方式"
+                  value={sortBy}
+                  options={[
+                    { value: 'traffic', label: '按总流量 ↓' },
+                    { value: 'rate', label: '按实时速率 ↓' },
+                    { value: 'conns', label: '按连接数 ↓' },
+                    { value: 'name', label: '按名称 A-Z' }
+                  ]}
+                  onChange={(next) => {
+                    frozenOrderRef.current.clear()
+                    setSortBy(next)
+                  }}
+                />
               )}
             </div>
-            <div className="flex items-center gap-3 text-2xs text-ink-tertiary">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-                下载速率
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald" />
-                上传速率（虚线）
-              </span>
-            </div>
+            {filter !== 'firewall' && (
+              <div className="flex items-center gap-3 text-2xs text-ink-tertiary">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                  下载速率
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald" />
+                  上传速率（虚线）
+                </span>
+              </div>
+            )}
           </div>
+
+          {filter !== 'firewall' && snapshot && (
+            <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
+              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+                <span className="text-ink-tertiary">实时上传</span>
+                <span className="font-semibold text-accent">
+                  {formatRate(snapshot.totalUploadBytesPerSec)}
+                </span>
+              </div>
+              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+                <span className="text-ink-tertiary">实时下载</span>
+                <span className="font-semibold text-emerald">
+                  {formatRate(snapshot.totalDownloadBytesPerSec)}
+                </span>
+              </div>
+              <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
+                <span className="text-ink-tertiary">活跃应用 / 公网</span>
+                <span className="font-semibold text-ink-primary">
+                  {snapshot.activeAppCount} / {snapshot.publicConnectionCount}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                title="点击复制本机 IP"
+                onClick={() => {
+                  void navigator.clipboard.writeText(snapshot.localIp)
+                  onNotify('ok', `已复制本机 IP：${snapshot.localIp}`)
+                }}
+                className="mg-subtile flex items-center justify-between gap-1 px-2.5 py-1 text-2xs transition-colors hover:border-line-strong mg-focus"
+              >
+                <span className="text-ink-tertiary shrink-0">本机 IP</span>
+                <span className="truncate font-mono-code font-medium text-ink-primary">
+                  {snapshot.localIp}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Firewall Rules List OR Live Chart + Active Apps */}
@@ -411,7 +473,59 @@ export function NetworkView({
 
       {/* Pure-White Right Detail Drawer */}
       <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
-        {activeApp ? (
+        {filter === 'firewall' ? (
+          <div className="p-3 space-y-2.5">
+            <div className="mg-inset-card p-3 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <Shield className="h-4 w-4 text-accent" strokeWidth={1.75} />
+                <h2 className="text-sm font-semibold text-ink-primary">防火墙概览</h2>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-ink-tertiary">系统防火墙</span>
+                <Badge
+                  tone={
+                    firewallEnabled === true
+                      ? 'safe'
+                      : firewallEnabled === false
+                        ? 'warn'
+                        : 'neutral'
+                  }
+                >
+                  {firewallEnabled === true
+                    ? '已开启'
+                    : firewallEnabled === false
+                      ? '未开启'
+                      : '未知'}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-2 gap-2 font-num text-xs">
+                <div className="mg-subtile px-2.5 py-2">
+                  <div className="text-2xs text-ink-tertiary">已拦截</div>
+                  <div className="text-base font-semibold text-danger">
+                    {blockedFirewallApps.length}
+                  </div>
+                </div>
+                <div className="mg-subtile px-2.5 py-2">
+                  <div className="text-2xs text-ink-tertiary">已放行</div>
+                  <div className="text-base font-semibold text-ok">
+                    {Math.max(0, firewallApps.length - blockedFirewallApps.length)}
+                  </div>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="w-full"
+                onClick={() => onOpenSystemPane('privacy')}
+              >
+                打开系统防火墙设置
+              </Button>
+            </div>
+            <div className="mg-inset-card p-3 text-2xs leading-relaxed text-ink-secondary">
+              点击左侧任意规则的「解除拦截」将弹出 macOS 授权框，移除后该应用恢复正常入站连接。
+            </div>
+          </div>
+        ) : activeApp ? (
           <>
             <div className="border-b border-line bg-card px-3.5 pt-3.5">
               <AppGlyph
@@ -469,9 +583,17 @@ export function NetworkView({
                       </div>
                       <div className="divide-y divide-line-hairline border-t border-line-hairline pt-1">
                         {cluster.connections.slice(0, 8).map((conn, idx) => (
-                          <div
+                          <button
                             key={`${conn.localAddr}-${conn.remoteAddr}-${idx}`}
-                            className="flex items-center justify-between gap-2 py-1.5 text-2xs"
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            title="点击复制远程地址"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(conn.remoteAddr)
+                              onNotify('ok', `已复制地址：${conn.remoteAddr}`)
+                            }}
+                            className="flex w-full items-center justify-between gap-2 py-1.5 text-left text-2xs hover:text-accent-ink transition-colors mg-focus"
                           >
                             <span className="truncate font-mono-code text-ink-secondary">
                               {conn.remoteAddr}
@@ -479,7 +601,7 @@ export function NetworkView({
                             <span className="shrink-0 font-mono-code text-ink-tertiary tabular-nums">
                               {conn.protocol}
                             </span>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </div>
