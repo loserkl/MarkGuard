@@ -5,10 +5,7 @@ import {
   Globe,
   Info,
   Layers,
-  Pause,
-  Play,
   Radio,
-  RefreshCw,
   Search,
   Shield
 } from 'lucide-react'
@@ -21,7 +18,6 @@ import { Button } from '../ui/Button'
 import { MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
-import { IconButton } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
@@ -42,10 +38,6 @@ interface NetworkViewProps {
 export function NetworkView({
   snapshot,
   telemetry,
-  loading,
-  livePaused,
-  onToggleLivePaused,
-  onRefresh,
   onStopProcess,
   onBlockFirewall
 }: NetworkViewProps) {
@@ -144,10 +136,35 @@ export function NetworkView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-4 pt-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="font-display text-xl font-semibold text-ink-primary">联网监控</h1>
-            <div className="flex items-center gap-3 text-xs font-num">
+        <div className="shrink-0 px-3.5 pt-1.5">
+          <div className="flex items-center justify-between gap-2.5 border-b border-line">
+            <UnderlineTabs
+              className="border-b-0"
+              ariaLabel="筛选连接类型"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                {
+                  value: 'all',
+                  label: '全部应用',
+                  count: snapshot?.activeAppCount ?? 0,
+                  icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'public',
+                  label: '公网直连',
+                  count: snapshot?.publicConnectionCount ?? 0,
+                  icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'proxy',
+                  label: '代理通道',
+                  count: snapshot?.proxyConnectionCount ?? 0,
+                  icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
+                }
+              ]}
+            />
+            <div className="flex items-center gap-2.5 pb-1 text-xs font-num">
               <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
                 <ArrowUp className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
                 {snapshot ? formatRate(snapshot.totalUploadBytesPerSec) : '0 B/s'}
@@ -156,57 +173,14 @@ export function NetworkView({
                 <ArrowDown className="h-3.5 w-3.5 text-emerald" strokeWidth={2} />
                 {snapshot ? formatRate(snapshot.totalDownloadBytesPerSec) : '0 B/s'}
               </span>
-              <IconButton
-                label={livePaused ? '继续自动刷新' : '暂停自动刷新'}
-                onClick={onToggleLivePaused}
-              >
-                {livePaused ? (
-                  <Play className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
-                ) : (
-                  <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
-                )}
-              </IconButton>
-              <IconButton label="立即刷新" onClick={onRefresh} disabled={loading}>
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-                  strokeWidth={1.75}
-                />
-              </IconButton>
             </div>
           </div>
 
-          <UnderlineTabs
-            className="mt-2"
-            ariaLabel="筛选连接类型"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              {
-                value: 'all',
-                label: '全部应用',
-                count: snapshot?.activeAppCount ?? 0,
-                icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
-              },
-              {
-                value: 'public',
-                label: '公网直连',
-                count: snapshot?.publicConnectionCount ?? 0,
-                icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
-              },
-              {
-                value: 'proxy',
-                label: '代理通道',
-                count: snapshot?.proxyConnectionCount ?? 0,
-                icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
-              }
-            ]}
-          />
-
-          <div className="py-2 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2.5">
+          <div className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search
-                  className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary"
+                  className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
                   strokeWidth={1.75}
                 />
                 <input
@@ -214,7 +188,7 @@ export function NetworkView({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="筛选应用、IP 或服务商…"
-                  className="h-8 w-56 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                  className="h-7 w-52 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                 />
               </div>
               {snapshot && (
@@ -301,7 +275,7 @@ export function NetworkView({
                           key={app.appKey}
                           data-composite-row="true"
                           onClick={() => setSelectedKey(app.appKey)}
-                          className={`mg-grid-net h-11 cursor-pointer px-4 transition-colors ${
+                          className={`mg-grid-net h-10 cursor-pointer px-3.5 transition-colors ${
                             selected ? 'mg-row-selected' : 'hover:bg-hover'
                           }`}
                         >
@@ -353,7 +327,7 @@ export function NetworkView({
       </div>
 
       {/* Pure-White Right Detail Drawer */}
-      <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-inspector">
+      <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
         {activeApp ? (
           <>
             <div className="px-4 pt-4 pb-1.5">
@@ -457,7 +431,7 @@ export function NetworkView({
               )}
             </div>
 
-            <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
+            <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-inspector px-3.5">
               <Button
                 size="md"
                 variant="ghost"

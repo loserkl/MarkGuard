@@ -212,6 +212,7 @@ pub trait PlatformProbe: Send + Sync {
             show_hidden_files: false,
             show_desktop_icons: true,
             screenshot_format: "png".to_string(),
+            system_dark_mode: false,
             caffeinate_active: false,
             dns_flush_command: "ipconfig /flushdns".to_string(),
             volumes: Vec::new(),
@@ -235,6 +236,17 @@ pub trait PlatformProbe: Send + Sync {
     }
     fn flush_dns_cache(&self) -> GuardResult<()> {
         Ok(())
+    }
+    fn toggle_system_dark_mode(&self, dark: bool) -> GuardResult<bool> {
+        Ok(dark)
+    }
+    fn sleep_display(&self) -> GuardResult<()> {
+        Ok(())
+    }
+    fn eject_volume(&self, _mount_point: &str) -> GuardResult<String> {
+        Err(crate::domain::error::GuardError::ProbeFailed(
+            "当前平台暂不支持快捷推出磁盘".to_string(),
+        ))
     }
     fn block_app_in_firewall(&self, _exe_path: &str) -> GuardResult<String> {
         Ok("当前平台暂不支持自动写入防火墙规则".to_string())

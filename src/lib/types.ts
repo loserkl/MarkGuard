@@ -438,6 +438,7 @@ export interface HardwareProfile {
   showHiddenFiles: boolean
   showDesktopIcons: boolean
   screenshotFormat: string
+  systemDarkMode: boolean
   caffeinateActive: boolean
   dnsFlushCommand: string
   volumes: MountedVolumeInfo[]
@@ -450,4 +451,5 @@ export interface LaptopToolResult {
   showHiddenFiles: boolean | null
   showDesktopIcons: boolean | null
   screenshotFormat: string | null
+  systemDarkMode: boolean | null
 }

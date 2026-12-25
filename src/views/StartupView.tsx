@@ -13,7 +13,6 @@ import {
   Layers,
   Package,
   PowerOff,
-  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck
@@ -62,14 +61,12 @@ export function StartupView({
   residueGroups,
   trustedLabels,
   loadingApps,
-  loadingStartup,
   loadingResidue,
   initialSubTab,
   initialStartupId,
   initialFilter,
   onClearInitialFocus,
   onRefreshApps,
-  onRefreshStartup,
   onScanResidues,
   onDisableStartup,
   onQuarantineResidues,
@@ -240,40 +237,12 @@ export function StartupView({
     }
   }
 
-  const activeLoading =
-    tab === 'apps' ? loadingApps : tab === 'startup' ? loadingStartup : loadingResidue
-
   return (
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-4 pt-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="font-display text-xl font-semibold text-ink-primary">应用与启动项</h1>
-            <IconButton
-              label={
-                tab === 'apps'
-                  ? '重新扫描已安装应用'
-                  : tab === 'startup'
-                    ? '重新扫描启动项'
-                    : '重新扫描卸载残留'
-              }
-              onClick={() => {
-                if (tab === 'apps') onRefreshApps()
-                else if (tab === 'startup') onRefreshStartup()
-                else onScanResidues()
-              }}
-              disabled={activeLoading}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${activeLoading ? 'animate-spin' : ''}`}
-                strokeWidth={1.75}
-              />
-            </IconButton>
-          </div>
-
+        <div className="shrink-0 px-3.5 pt-1.5">
           <UnderlineTabs
-            className="mt-2"
             ariaLabel="切换应用卸载、开机启动与卸载残留"
             value={tab}
             onChange={(next) => {
@@ -303,10 +272,10 @@ export function StartupView({
             ]}
           />
 
-          <div className="flex flex-wrap items-center gap-2 py-2">
+          <div className="flex flex-wrap items-center gap-1.5 py-1.5">
             <div className="relative">
               <Search
-                className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary"
+                className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
                 strokeWidth={1.75}
               />
               <input
@@ -316,7 +285,7 @@ export function StartupView({
                 placeholder={
                   tab === 'apps' ? '筛选已安装应用名称或标识…' : '筛选软件名或服务标识…'
                 }
-                className="h-8 w-56 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                className="h-7 w-52 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
               />
             </div>
 
@@ -337,7 +306,7 @@ export function StartupView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setFilter(key)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-colors mg-focus tabular-nums ${
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
                       active
                         ? 'border-ink-primary bg-selected font-medium text-ink-primary'
                         : 'border-line bg-window text-ink-secondary hover:bg-hover'
@@ -376,7 +345,7 @@ export function StartupView({
                       data-ctx-label="应用名称"
                       data-ctx-path={app.appPath}
                       onClick={() => setSelectedAppId(app.id)}
-                      className={`flex h-11 cursor-pointer items-center justify-between gap-2.5 px-4 transition-colors ${
+                      className={`flex h-10 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -453,7 +422,7 @@ export function StartupView({
                                 data-ctx-label="服务标识"
                                 data-ctx-path={item.plistOrSourcePath}
                                 onClick={() => setSelectedStartupId(item.id)}
-                                className={`mg-grid-startup h-11 cursor-pointer px-4 transition-colors ${
+                                className={`mg-grid-startup h-10 cursor-pointer px-3.5 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
@@ -525,7 +494,7 @@ export function StartupView({
                       key={group.id}
                       data-composite-row="true"
                       onClick={() => setSelectedResidueId(group.id)}
-                      className={`flex h-11 cursor-pointer items-center justify-between gap-2.5 px-4 transition-colors ${
+                      className={`flex h-10 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -561,7 +530,7 @@ export function StartupView({
       </div>
 
       {/* Pure-White Right Detail Drawer */}
-      <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-inspector">
+      <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
         {tab === 'apps' ? (
           activeInstalledApp ? (
             (() => {
@@ -704,7 +673,7 @@ export function StartupView({
                     })}
                   </div>
 
-                  <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
+                  <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-inspector px-3.5">
                     <Button
                       size="md"
                       variant="ghost"
@@ -980,13 +949,13 @@ export function StartupView({
                 )}
               </div>
 
-              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
+              <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-inspector px-3.5">
                 <Button
                   size="md"
                   variant="ghost"
                   onClick={() => onRevealPath(activeStartup.plistOrSourcePath)}
                 >
-                  在访达中显示
+                  访达显示
                 </Button>
                 <Button
                   size="md"
@@ -1063,7 +1032,7 @@ export function StartupView({
                   })}
                 </div>
 
-                <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
+                <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-inspector px-3.5">
                   <Button
                     size="md"
                     variant="primary"

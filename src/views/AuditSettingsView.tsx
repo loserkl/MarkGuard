@@ -85,10 +85,29 @@ export function AuditSettingsView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-4 pt-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="font-display text-xl font-semibold text-ink-primary">隔离箱</h1>
-            <div className="flex items-center gap-2">
+        <div className="shrink-0 px-3.5 pt-1.5">
+          <div className="flex items-center justify-between gap-2.5 border-b border-line">
+            <UnderlineTabs
+              className="border-b-0"
+              ariaLabel="切换隔离箱与变更记录"
+              value={tab}
+              onChange={setTab}
+              options={[
+                {
+                  value: 'rollback',
+                  label: '隔离箱',
+                  count: records.length,
+                  icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'sentinel',
+                  label: '变更记录',
+                  count: events.length,
+                  icon: <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
+                }
+              ]}
+            />
+            <div className="flex items-center gap-1.5 pb-1">
               <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="font-num">
                 {activeQuarantineCount} 项暂存
                 {activeQuarantineBytes > 0 ? ` · ${formatBytes(activeQuarantineBytes)}` : ''}
@@ -100,36 +119,15 @@ export function AuditSettingsView({
                   disabled={busyAll}
                   onClick={() => setConfirmPurgeAll(true)}
                 >
-                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  清空隔离箱
+                  <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                  清空
                 </Button>
               )}
             </div>
           </div>
-
-          <UnderlineTabs
-            className="mt-2"
-            ariaLabel="切换隔离箱与变更记录"
-            value={tab}
-            onChange={setTab}
-            options={[
-              {
-                value: 'rollback',
-                label: '隔离箱',
-                count: records.length,
-                icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-              },
-              {
-                value: 'sentinel',
-                label: '变更记录',
-                count: events.length,
-                icon: <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
-              }
-            ]}
-          />
         </div>
 
-        <div className="mg-scroll-pane flex-1 px-4 py-2.5">
+        <div className="mg-scroll-pane flex-1 px-3.5 py-2">
           {tab === 'rollback' ? (
             records.length === 0 ? (
               <EmptyState
@@ -236,8 +234,8 @@ export function AuditSettingsView({
       </div>
 
       {/* Right Quarantine Summary & Safety Drawer */}
-      <aside className="mg-scroll-pane w-80 shrink-0 border-l border-line bg-inspector divide-y divide-line-hairline">
-        <div className="px-4 py-4 space-y-3">
+      <aside className="mg-scroll-pane w-72 shrink-0 border-l border-line bg-inspector divide-y divide-line-hairline">
+        <div className="px-3.5 py-3 space-y-2.5">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
             <h2 className="text-sm font-semibold text-ink-primary">安全隔离说明</h2>
@@ -261,7 +259,7 @@ export function AuditSettingsView({
           </div>
         </div>
 
-        <div className="px-4 py-4 space-y-3">
+        <div className="px-3.5 py-3 space-y-2.5">
           <div className="text-xs font-semibold text-ink-primary">快捷操作</div>
           {diagnostics?.quarantineDir && (
             <div className="space-y-2">

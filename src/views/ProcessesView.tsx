@@ -10,10 +10,7 @@ import {
   Layers,
   Lock,
   Moon,
-  Pause,
-  Play,
   Radio,
-  RefreshCw,
   Search,
   Square,
   Tag
@@ -58,13 +55,9 @@ interface ProcessesViewProps {
 
 export function ProcessesView({
   snapshot,
-  loading,
-  livePaused,
   initialGroupId,
   initialTab,
   onClearInitialFocus,
-  onToggleLivePaused,
-  onRefresh,
   onStopProcess,
   onRevealPath
 }: ProcessesViewProps) {
@@ -228,11 +221,36 @@ export function ProcessesView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-4 pt-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="font-display text-xl font-semibold text-ink-primary">进程与端口</h1>
-            <div className="flex items-center gap-1.5">
-              {tab === 'apps' && (
+        <div className="shrink-0 px-3.5 pt-1.5">
+          <div className="flex items-center justify-between gap-2.5 border-b border-line">
+            <UnderlineTabs
+              className="border-b-0"
+              ariaLabel="切换进程与端口视图"
+              value={tab}
+              onChange={setTab}
+              options={[
+                {
+                  value: 'apps',
+                  label: '应用进程',
+                  count: allGroups.length,
+                  icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'ports',
+                  label: '监听端口',
+                  count: snapshot?.ports.length ?? 0,
+                  icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'sleep',
+                  label: '阻止休眠',
+                  count: sleepList.length,
+                  icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                }
+              ]}
+            />
+            {tab === 'apps' && (
+              <div className="pb-1">
                 <DropdownSelect
                   ariaLabel="排序方式"
                   value={sortBy}
@@ -246,57 +264,14 @@ export function ProcessesView({
                     setSortBy(next)
                   }}
                 />
-              )}
-              <IconButton
-                label={livePaused ? '继续自动刷新' : '暂停自动刷新'}
-                onClick={onToggleLivePaused}
-              >
-                {livePaused ? (
-                  <Play className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
-                ) : (
-                  <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
-                )}
-              </IconButton>
-              <IconButton label="立即刷新" onClick={onRefresh} disabled={loading}>
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-                  strokeWidth={1.75}
-                />
-              </IconButton>
-            </div>
+              </div>
+            )}
           </div>
 
-          <UnderlineTabs
-            className="mt-2"
-            ariaLabel="切换进程与端口视图"
-            value={tab}
-            onChange={setTab}
-            options={[
-              {
-                value: 'apps',
-                label: '应用进程',
-                count: allGroups.length,
-                icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />
-              },
-              {
-                value: 'ports',
-                label: '监听端口',
-                count: snapshot?.ports.length ?? 0,
-                icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
-              },
-              {
-                value: 'sleep',
-                label: '阻止休眠',
-                count: sleepList.length,
-                icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
-              }
-            ]}
-          />
-
-          <div className="flex flex-wrap items-center gap-2 py-2">
+          <div className="flex flex-wrap items-center gap-1.5 py-1.5">
             <div className="relative">
               <Search
-                className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary"
+                className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
                 strokeWidth={1.75}
               />
               <input
@@ -304,7 +279,7 @@ export function ProcessesView({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="筛选应用、端口或 PID…"
-                className="h-8 w-52 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
               />
             </div>
 
@@ -326,7 +301,7 @@ export function ProcessesView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setBucketFilter(key)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-colors mg-focus tabular-nums ${
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
                       active
                         ? 'border-ink-primary bg-selected font-medium text-ink-primary'
                         : 'border-line bg-window text-ink-secondary hover:bg-hover'
@@ -354,7 +329,7 @@ export function ProcessesView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setPortFilter(key)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-colors mg-focus tabular-nums ${
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
                       active
                         ? 'border-ink-primary bg-selected font-medium text-ink-primary'
                         : 'border-line bg-window text-ink-secondary hover:bg-hover'
@@ -419,7 +394,7 @@ export function ProcessesView({
                                 key={group.groupId}
                                 data-composite-row="true"
                                 onClick={() => setSelectedGroupId(group.groupId)}
-                                className={`mg-grid-proc h-11 cursor-pointer px-4 transition-colors ${
+                                className={`mg-grid-proc h-10 cursor-pointer px-3.5 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
@@ -607,7 +582,7 @@ export function ProcessesView({
 
       {/* Pure-White Right Detail Drawer */}
       {tab !== 'sleep' && (
-        <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-inspector">
+        <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
           {tab === 'apps' ? (
             activeGroup ? (
               <>
@@ -815,7 +790,7 @@ export function ProcessesView({
                   )}
                 </div>
 
-                <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
+                <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-inspector px-3.5">
                   {activeGroup.isProtected ? (
                     <span className="text-2xs text-ink-tertiary flex items-center gap-1.5">
                       <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />

@@ -572,6 +572,8 @@ pub struct HardwareProfile {
     pub show_hidden_files: bool,
     pub show_desktop_icons: bool,
     pub screenshot_format: String,
+    #[serde(default)]
+    pub system_dark_mode: bool,
     pub caffeinate_active: bool,
     pub dns_flush_command: String,
     pub volumes: Vec<MountedVolumeInfo>,
@@ -586,4 +588,5 @@ pub struct LaptopToolResult {
     pub show_hidden_files: Option<bool>,
     pub show_desktop_icons: Option<bool>,
     pub screenshot_format: Option<String>,
+    pub system_dark_mode: Option<bool>,
 }

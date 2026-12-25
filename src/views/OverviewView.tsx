@@ -101,36 +101,16 @@ export function OverviewView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-4 py-3.5 space-y-3">
-        {/* Compact single-row header — zero duplicate shortcut buttons */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="font-display text-xl font-semibold text-ink-primary">概览</h1>
-            <p className="mt-0.5 truncate text-xs text-ink-tertiary font-num">
-              {overview
-                ? `${overview.hostName.replace(/\.local$/i, '')} · ${overview.osName} ${overview.osVersion} · ${overview.processCount} 进程${
-                    overview.proxySummary
-                      ? ` · 代理 ${overview.proxySummary.replace(/\s*\([^)]*\)\s*$/, '')}`
-                      : ''
-                  }${livePaused ? ' · 已暂停' : ''}`
-                : '正在读取本机状态…'}
-            </p>
-          </div>
-          <Button size="sm" variant="accent" disabled={runningCheckup} onClick={onRunCheckup}>
-            <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {runningCheckup ? '正在检查…' : '系统检查'}
-          </Button>
-        </div>
-
-        {/* Row 1: 4-Column Uniform KPI Strip (works on 1160px default window!) */}
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="w-full px-3.5 py-2.5 space-y-2.5">
+        {/* Row 1: 4-Column Uniform KPI Strip */}
+        <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <div
             data-composite-row="true"
             role="button"
             tabIndex={0}
             onClick={() => onNavigate('processes')}
             onKeyDown={(e) => e.key === 'Enter' && onNavigate('processes')}
-            className="mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
+            className="mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-secondary">物理内存</span>
@@ -186,7 +166,7 @@ export function OverviewView({
             tabIndex={0}
             onClick={() => onNavigate('storage')}
             onKeyDown={(e) => e.key === 'Enter' && onNavigate('storage')}
-            className="group mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
+            className="group mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-secondary">磁盘可用</span>
@@ -219,7 +199,7 @@ export function OverviewView({
             tabIndex={0}
             onClick={() => onNavigate('battery')}
             onKeyDown={(e) => e.key === 'Enter' && onNavigate('battery')}
-            className="group mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
+            className="group mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-secondary">电池与功耗</span>
@@ -260,7 +240,7 @@ export function OverviewView({
             tabIndex={0}
             onClick={onRunCheckup}
             onKeyDown={(e) => e.key === 'Enter' && onRunCheckup()}
-            className="mg-card-interactive cursor-pointer px-3.5 py-3 flex flex-col justify-between gap-2 mg-focus"
+            className="mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-ink-secondary">本机安全</span>
@@ -286,8 +266,8 @@ export function OverviewView({
         </section>
 
         {/* Row 2: Equal-Height 7:5 Bento (Real-time Trend + Top 6 Memory Apps) */}
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-12 items-stretch">
-          <div className="mg-card p-3.5 lg:col-span-7 flex flex-col justify-between">
+        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
+          <div className="mg-card p-3 lg:col-span-7 flex flex-col justify-between">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-ink-primary">实时走势</h2>
@@ -357,7 +337,7 @@ export function OverviewView({
               </div>
             </div>
 
-            <div className="mt-3 space-y-2.5">
+            <div className="mt-2.5 space-y-2">
               {chartMode === 'memory' ? (
                 <>
                   <MercuryAreaChart
@@ -369,7 +349,7 @@ export function OverviewView({
                     formatValue={(v) => `${v.toFixed(1)}%`}
                     yMax={100}
                     slots={chartSlots}
-                    heightClass="h-40"
+                    heightClass="h-36"
                   />
                   {overview && (
                     <MemoryBreakdownBar
@@ -391,7 +371,7 @@ export function OverviewView({
                     secondaryLabel="上传"
                     formatValue={(v) => formatRate(v)}
                     slots={chartSlots}
-                    heightClass="h-40"
+                    heightClass="h-36"
                   />
                   <div className="flex items-center justify-between pt-2 border-t border-line-hairline text-2xs text-ink-tertiary font-num">
                     <span className="inline-flex items-center gap-1.5">
@@ -414,16 +394,16 @@ export function OverviewView({
             </div>
           </div>
 
-          <div className="mg-card p-3.5 lg:col-span-5 flex flex-col justify-between">
+          <div className="mg-card p-3 lg:col-span-5 flex flex-col justify-between">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-ink-primary">内存占用排行</h2>
               <Button size="sm" variant="ghost" onClick={() => onNavigate('processes')}>
                 查看全部
-                <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
               </Button>
             </div>
 
-            <div className="mt-1.5 flex-1 divide-y divide-line-hairline">
+            <div className="mt-1 flex-1 divide-y divide-line-hairline">
               {topSix.map((group, idx) => {
                 const parts = splitMetricParts(formatBytes(group.totalMemoryBytes))
                 const relPct = (group.totalMemoryBytes / topMaxMem) * 100
@@ -437,7 +417,7 @@ export function OverviewView({
                     onMouseEnter={() => setHoveredGroupId(group.groupId)}
                     onMouseLeave={() => setHoveredGroupId(null)}
                     onClick={() => onOpenApp(group.groupId)}
-                    className="relative flex h-9 cursor-pointer items-center justify-between gap-2.5 px-1.5 -mx-1.5 rounded-xs transition-colors hover:bg-hover"
+                    className="relative flex h-8 cursor-pointer items-center justify-between gap-2 px-1.5 -mx-1.5 rounded-xs transition-colors hover:bg-hover"
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <AppGlyph
@@ -496,25 +476,31 @@ export function OverviewView({
         </section>
 
         {/* Row 3: Equal-Height 7:5 Structured Bottom Ledger (Findings + System State) */}
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-12 items-stretch">
+        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
           <div className="mg-card lg:col-span-7 flex flex-col">
-            <div className="flex items-center justify-between border-b border-line-hairline px-3.5 py-2.5">
+            <div className="flex items-center justify-between border-b border-line-hairline px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">安全检查</h2>
-              <Badge tone={actionableCount > 0 ? 'warn' : 'safe'}>
-                {actionableCount > 0 ? `${actionableCount} 项需关注` : '状态正常'}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Badge tone={actionableCount > 0 ? 'warn' : 'safe'}>
+                  {actionableCount > 0 ? `${actionableCount} 项需关注` : '状态正常'}
+                </Badge>
+                <Button size="sm" variant="accent" disabled={runningCheckup} onClick={onRunCheckup}>
+                  <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
+                  {runningCheckup ? '检查中…' : '系统检查'}
+                </Button>
+              </div>
             </div>
 
             <div className="flex-1 divide-y divide-line-hairline">
               {findings.length === 0 ? (
-                <div className="px-3.5 py-6 text-center text-xs text-ink-tertiary">
+                <div className="px-3 py-5 text-center text-xs text-ink-tertiary">
                   正在执行本机体检…
                 </div>
               ) : (
                 findings.map((f) => (
                   <div
                     key={f.id}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs hover:bg-hover transition-colors"
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-hover transition-colors"
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
                       <span
@@ -553,13 +539,13 @@ export function OverviewView({
           </div>
 
           <div className="mg-card lg:col-span-5 flex flex-col">
-            <div className="flex items-center justify-between border-b border-line-hairline px-3.5 py-2.5">
+            <div className="flex items-center justify-between border-b border-line-hairline px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">本机状态</h2>
               <span className="text-2xs text-ink-tertiary">{livePaused ? '已暂停' : '实时'}</span>
             </div>
 
-            <div className="flex-1 divide-y divide-line-hairline px-3.5 text-xs font-num">
-              <div className="flex items-center justify-between py-2.5">
+            <div className="flex-1 divide-y divide-line-hairline px-3 text-xs font-num">
+              <div className="flex items-center justify-between py-2">
                 <span className="text-ink-secondary">系统防火墙</span>
                 <Badge
                   tone={
@@ -578,7 +564,7 @@ export function OverviewView({
                 </Badge>
               </div>
 
-              <div className="flex items-center justify-between py-2.5">
+              <div className="flex items-center justify-between py-2">
                 <span className="text-ink-secondary">磁盘加密 (FileVault)</span>
                 <Badge
                   tone={
@@ -603,7 +589,7 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={onOpenPorts}
                 onKeyDown={(e) => e.key === 'Enter' && onOpenPorts()}
-                className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">监听端口</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
@@ -623,7 +609,7 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => onNavigate('startup')}
                 onKeyDown={(e) => e.key === 'Enter' && onNavigate('startup')}
-                className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">开机启动项</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
@@ -645,7 +631,7 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => onNavigate('network')}
                 onKeyDown={(e) => e.key === 'Enter' && onNavigate('network')}
-                className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">实时联网</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
@@ -663,7 +649,7 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => onNavigate('battery')}
                 onKeyDown={(e) => e.key === 'Enter' && onNavigate('battery')}
-                className="flex cursor-pointer items-center justify-between py-2.5 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">防休眠状态</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary">

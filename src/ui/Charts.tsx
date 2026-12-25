@@ -1,4 +1,4 @@
-import { useId, useState, type MouseEvent } from 'react'
+import { useId, useMemo, useState, type MouseEvent } from 'react'
 
 /** Builds a smooth cubic Bezier SVG path through points (monotone-clamped, never overshoots). */
 function smoothLinePath(points: readonly (readonly [number, number])[]): string {
@@ -62,42 +62,83 @@ export function MercuryAreaChart({
   const padB = 4
   const plotH = vbH - padT - padB
 
-  const rawP = primaryValues.slice(-slots)
-  const rawS = secondaryValues ? secondaryValues.slice(-slots) : []
-  const rawTs = timestamps.slice(-slots)
+  const chart = useMemo(() => {
+    const rawP = primaryValues.slice(-slots)
+    const rawS = secondaryValues ? secondaryValues.slice(-slots) : []
+    const rawTs = timestamps.slice(-slots)
 
-  const padLen = Math.max(0, slots - rawP.length)
-  const seedP = rawP[0] ?? 0
-  const seedS = rawS[0] ?? 0
-  const seedTs = rawTs[0] ?? '--:--:--'
+    const padLen = Math.max(0, slots - rawP.length)
+    const seedP = rawP[0] ?? 0
+    const seedS = rawS[0] ?? 0
+    const seedTs = rawTs[0] ?? '--:--:--'
 
-  const pVals = [...Array<number>(padLen).fill(seedP), ...rawP]
-  const sVals = secondaryValues
-    ? [...Array<number>(Math.max(0, slots - rawS.length)).fill(seedS), ...rawS]
-    : null
-  const tsFull = [...Array<string>(padLen).fill(seedTs), ...rawTs]
+    const pVals = [...Array<number>(padLen).fill(seedP), ...rawP]
+    const sVals = secondaryValues
+      ? [...Array<number>(Math.max(0, slots - rawS.length)).fill(seedS), ...rawS]
+      : null
+    const tsFull = [...Array<string>(padLen).fill(seedTs), ...rawTs]
 
-  const allVals = sVals ? [...pVals, ...sVals] : pVals
-  const peak = yMax ?? niceCeiling(Math.max(...allVals, 1))
-  const stepX = vbW / Math.max(slots - 1, 1)
+    const allVals = sVals ? [...pVals, ...sVals] : pVals
+    const peak = yMax ?? niceCeiling(Math.max(...allVals, 1))
+    const stepX = vbW / Math.max(slots - 1, 1)
 
-  const toPoints = (vals: number[]) =>
-    vals.map((v, i) => {
-      const x = i * stepX
-      const y = padT + plotH * (1 - Math.min(1, Math.max(0, v / peak)))
-      return [x, y] as const
-    })
+    const toPoints = (vals: number[]) =>
+      vals.map((v, i) => {
+        const x = i * stepX
+        const y = padT + plotH * (1 - Math.min(1, Math.max(0, v / peak)))
+        return [x, y] as const
+      })
 
-  const pPts = toPoints(pVals)
-  const sPts = sVals ? toPoints(sVals) : null
+    const pPts = toPoints(pVals)
+    const sPts = sVals ? toPoints(sVals) : null
 
-  const pLine = smoothLinePath(pPts)
-  const pArea = `${pLine} L${vbW},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
+    const pLine = smoothLinePath(pPts)
+    const pArea = `${pLine} L${vbW},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
 
-  const sLine = sPts ? smoothLinePath(sPts) : ''
-  const sArea = sPts
-    ? `${sLine} L${vbW},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
-    : ''
+    const sLine = sPts ? smoothLinePath(sPts) : ''
+    const sArea = sPts
+      ? `${sLine} L${vbW},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
+      : ''
+
+    const uniqueCount = new Set(rawTs).size
+    const axisLabels = (() => {
+      if (uniqueCount === 0) return ['', '', '', '']
+      if (uniqueCount === 1) return ['', '', '', rawTs[rawTs.length - 1]?.slice(0, 8) ?? '']
+      if (rawTs.length < 8) {
+        return [
+          rawTs[0]?.slice(0, 8) ?? '',
+          '',
+          '',
+          rawTs[rawTs.length - 1]?.slice(0, 8) ?? ''
+        ]
+      }
+      const seen = new Set<string>()
+      return [0.06, 0.35, 0.65, 0.94].map((r) => {
+        const idx = Math.min(slots - 1, Math.round(r * (slots - 1)))
+        const label = tsFull[idx]?.slice(0, 8) ?? ''
+        if (!label || seen.has(label)) return ''
+        seen.add(label)
+        return label
+      })
+    })()
+
+    return {
+      rawPLength: rawP.length,
+      pVals,
+      sVals,
+      tsFull,
+      pPts,
+      sPts,
+      pLine,
+      pArea,
+      sLine,
+      sArea,
+      axisLabels
+    }
+  }, [primaryValues, secondaryValues, timestamps, yMax, slots, plotH])
+
+  const { rawPLength, pVals, sVals, tsFull, pPts, sPts, pLine, pArea, sLine, sArea, axisLabels } =
+    chart
 
   const onMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -114,27 +155,6 @@ export function MercuryAreaChart({
 
   const axisStops = [0.06, 0.35, 0.65, 0.94]
   const gridStops = [0.25, 0.5, 0.75]
-  const axisLabels = (() => {
-    const uniqueCount = new Set(rawTs).size
-    if (uniqueCount === 0) return ['', '', '', '']
-    if (uniqueCount === 1) return ['', '', '', rawTs[rawTs.length - 1]?.slice(0, 8) ?? '']
-    if (rawTs.length < 8) {
-      return [
-        rawTs[0]?.slice(0, 8) ?? '',
-        '',
-        '',
-        rawTs[rawTs.length - 1]?.slice(0, 8) ?? ''
-      ]
-    }
-    const seen = new Set<string>()
-    return axisStops.map((r) => {
-      const idx = Math.min(slots - 1, Math.round(r * (slots - 1)))
-      const label = tsFull[idx]?.slice(0, 8) ?? ''
-      if (!label || seen.has(label)) return ''
-      seen.add(label)
-      return label
-    })
-  })()
 
   return (
     <div className="select-none">
@@ -224,7 +244,7 @@ export function MercuryAreaChart({
           />
         )}
 
-        {rawP.length > 0 && (
+        {rawPLength > 0 && (
           <>
             {hoverIdx !== null && activeTopSPct !== null && (
               <span

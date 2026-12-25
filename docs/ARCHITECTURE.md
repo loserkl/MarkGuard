@@ -20,13 +20,13 @@ flowchart TD
 | 层级 | 目录/文件 | 职责与边界约束 |
 | :--- | :--- | :--- |
 | **L0** | `src-tauri/src/domain/` | 纯 Rust 数据结构、进程按应用归组算法、常见进程人话词典、系统关键进程/路径/标签硬编码保护表、端口与外连风险评级。**零 OS API / 零 IO / 零 UI 依赖**。 |
-| **L1** | `src-tauri/src/platform/` | 跨平台 `PlatformProbe` Trait，按 `cfg(target_os)` 分发至 `macos.rs`（`libproc` + `nettop` + `pmset` + `plist` + `lsof`）与 `windows.rs`（Win32/IPHelper/Registry/TaskScheduler）。 |
+| **L1** | `src-tauri/src/platform/` | 跨平台 `PlatformProbe` Trait，按 `cfg(target_os)` 分发至 `macos.rs`（`libproc` + `nettop` + `pmset` + `plist` + `lsof` + `diskutil` + `osascript`）与 `windows.rs`（Win32/IPHelper/Registry/TaskScheduler）。内置有界 `icon_cache`（128 项）与 `sig_cache`（512 项），全部系统工具调用采用固定白名单参数与规范化路径校验。 |
 | **L2** | `src-tauri/src/storage/` | 捆绑版 `rusqlite`（WAL 模式 + `foreign_keys=ON` + `busy_timeout=5000`），只增不改表结构：`startup_snapshots`、`sentinel_events`、`action_rollback_journal`、`network_daily_stats`、`app_prefs`。 |
 | **L2** | `src-tauri/src/quarantine/` | 安全隔离区 `~/.mavltguard/quarantine/<rollback_id>/`，跨设备原子移动 + SHA-256 校验 + 一键原路还原，严禁静默 `rm -rf`。 |
 | **L2** | `src-tauri/src/geoip/` | 离线 IP 分类引擎（回环、局域网、`198.18.0.0/15` Fake-IP 代理网段、常见主流云厂商/DNS CIDR 画像）。 |
-| **L3** | `src-tauri/src/services/` | 采样与速率差分计算、60s 低开销自启变动哨兵、一键安全体检评分、受 L0 安全护栏约束的操作执行器。 |
+| **L3** | `src-tauri/src/services/` | 采样与速率差分计算、短 TTL 合并缓存（`processes_cache` 2s / `ports_cache` 3s / `sleep_cache` 4s / `startup_cache` 30s）避免多视图与体检重复触发系统探针、60s 低开销自启变动哨兵、一键安全体检评分、受 L0 安全护栏约束的操作执行器（含 `toggle_system_dark_mode`、`sleep_display`、`eject_volume` 工具路由）。 |
 | **L4** | `src-tauri/src/commands.rs` & `tray.rs` | 极薄 IPC 路由与系统托盘控制，无业务逻辑。 |
-| **L4** | `src/` | React 19 + TS + Tailwind + Studio Design System v1（`tokens.css` + `ui/` 原子原语 + 5 个业务视图），主窗隐藏时自动暂停前端高频轮询。 |
+| **L4** | `src/` | React 19 + TS + Tailwind + Studio Design System v1（`tokens.css` + `ui/` 原子原语 + `components/Sidebar.tsx` 窄版折叠导航 + `components/CommandPalette.tsx` 全局检索 + 业务视图），前端图标采用有界 LRU（160 项）与按 key 精准订阅，非活跃存储重扫描结果 2 分钟自动释放，主窗隐藏时自动暂停前端高频轮询。 |
 
 ## 3. 安全不变量
 

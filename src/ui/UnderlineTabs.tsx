@@ -30,13 +30,13 @@ export function UnderlineTabs<T extends string>({
     <Tabs.Root value={value} onValueChange={(v) => onChange(v as T)}>
       <Tabs.List
         aria-label={ariaLabel}
-        className={`flex items-center gap-4 border-b border-line select-none ${className}`}
+        className={`flex items-center gap-3.5 border-b border-line select-none ${className}`}
       >
         {options.map((opt) => (
           <Tabs.Trigger
             key={opt.value}
             value={opt.value}
-            className="relative -mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent pb-2 pt-0.5 text-xs font-medium text-ink-tertiary transition-colors mg-focus hover:text-ink-primary data-[state=active]:border-ink-primary data-[state=active]:text-ink-primary data-[state=active]:font-semibold whitespace-nowrap tabular-nums"
+            className="relative -mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent pb-1.5 pt-0.5 text-xs font-medium text-ink-tertiary transition-colors mg-focus hover:text-ink-primary data-[state=active]:border-ink-primary data-[state=active]:text-ink-primary data-[state=active]:font-semibold whitespace-nowrap tabular-nums"
           >
             {opt.icon}
             <span>{opt.label}</span>

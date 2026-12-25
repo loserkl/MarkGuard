@@ -27,8 +27,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
 ) {
   const shape =
     surface === 'subtle'
-      ? 'h-8 w-8 rounded-sm border border-line bg-window text-ink-secondary hover:bg-hover hover:text-ink-primary'
-      : `h-7 w-7 rounded-sm ${TONE_CLASSES[tone]}`
+      ? 'h-7 w-7 rounded-sm border border-line bg-window text-ink-secondary hover:bg-hover hover:text-ink-primary'
+      : `h-6 w-6 rounded-sm ${TONE_CLASSES[tone]}`
 
   return (
     <Tooltip content={label}>

@@ -27,7 +27,7 @@ export function DropdownSelect<T extends string>({
     <Select.Root value={value} onValueChange={(v) => onChange(v as T)}>
       <Select.Trigger
         aria-label={ariaLabel}
-        className={`inline-flex h-8 min-w-28 items-center justify-between gap-2 border border-line bg-window px-3 text-xs font-medium text-ink-primary hover:bg-hover transition-colors mg-focus select-none whitespace-nowrap ${
+        className={`inline-flex h-7 min-w-24 items-center justify-between gap-2 border border-line bg-window px-2.5 text-xs font-medium text-ink-primary hover:bg-hover transition-colors mg-focus select-none whitespace-nowrap ${
           pill ? 'rounded-full' : 'rounded-sm'
         } ${className}`}
       >

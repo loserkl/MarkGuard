@@ -9,7 +9,6 @@ import {
   Cpu,
   Flame,
   Moon,
-  RefreshCw,
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatMinutesShort, formatPercent } from '../lib/format'
@@ -19,7 +18,6 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MicroBar, TwoToneBar } from '../ui/Charts'
 import { EmptyState } from '../ui/EmptyState'
-import { IconButton } from '../ui/IconButton'
 
 interface BatteryViewProps {
   snapshot: BatteryPowerSnapshot | null
@@ -37,8 +35,6 @@ interface BatteryViewProps {
 export function BatteryView({
   snapshot,
   topAppGroups,
-  loading,
-  onRefresh,
   onOpenApp,
   onSetKeepAwake
 }: BatteryViewProps) {
@@ -94,51 +90,30 @@ export function BatteryView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-4 py-3.5 space-y-3.5">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <h1 className="font-display text-xl font-semibold text-ink-primary">电池与电源</h1>
-            <p className="mt-0.5 text-xs text-ink-tertiary font-num">
-              {snapshot?.present
-                ? `${
-                    snapshot.isCharging
-                      ? `正在充电${snapshot.adapterWatts ? ` · ${snapshot.adapterWatts}W 电源适配器` : ''}`
-                      : snapshot.externalConnected
-                        ? `已接通电源${snapshot.adapterWatts ? ` (${snapshot.adapterWatts}W)` : ''} · 电量充足`
-                        : `正在使用电池 · 预计剩余 ${formatMinutesShort(snapshot.timeRemainingMins)}`
-                  }${
-                    snapshot.batteryDisplaySleepMins !== null
-                      ? ` · 息屏策略：电池 ${snapshot.batteryDisplaySleepMins} 分 / 电源 ${snapshot.acDisplaySleepMins ?? '—'} 分`
-                      : ''
-                  }${snapshot.lowPowerMode ? ' · 低电量模式已开' : ''}`
-                : '正在读取电源传感器…'}
-            </p>
-          </div>
-
-          <IconButton surface="subtle" label="刷新电池数据" onClick={onRefresh} disabled={loading}>
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-              strokeWidth={1.75}
-            />
-          </IconButton>
-        </div>
-
+      <div className="w-full px-3.5 py-2.5 space-y-2.5">
         {/* Row 1: 4-Column Full-Width Laptop Power Telemetry */}
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between">
+        <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-1.5">
               <span className="text-xs font-medium text-ink-secondary">当前电量</span>
-              <BatteryIcon className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
+              <div className="flex items-center gap-1.5">
+                {snapshot?.lowPowerMode && <Badge tone="warn">低电量模式</Badge>}
+                <BatteryIcon className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
+              </div>
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="font-display text-2xl font-semibold text-ink-primary">
+              <span className="font-display text-xl font-semibold text-ink-primary">
                 {snapshot?.present ? `${charge}%` : '—'}
               </span>
               <Badge tone={snapshot?.isCharging ? 'safe' : charge <= 20 ? 'danger' : 'neutral'}>
                 {snapshot?.isCharging
-                  ? '充电中'
+                  ? snapshot.adapterWatts
+                    ? `充电中 · ${snapshot.adapterWatts}W`
+                    : '充电中'
                   : snapshot?.externalConnected
-                    ? '外接电源'
+                    ? snapshot.adapterWatts
+                      ? `外接 · ${snapshot.adapterWatts}W`
+                      : '外接电源'
                     : '使用电池'}
               </Badge>
             </div>
@@ -152,54 +127,54 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">电池健康度</span>
               <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="font-display text-2xl font-semibold text-ink-primary">
+              <span className="font-display text-xl font-semibold text-ink-primary">
                 {snapshot?.present ? `${health.toFixed(1)}%` : '—'}
               </span>
             </div>
             <TwoToneBar primaryPercent={health} />
             <div className="text-2xs text-ink-tertiary font-num">
-              最大容量 {snapshot?.maxCapacityMah ?? 0} / 设计 {snapshot?.designCapacityMah ?? 0} mAh
+              最大 {snapshot?.maxCapacityMah ?? 0} / 设计 {snapshot?.designCapacityMah ?? 0} mAh
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">实时功耗</span>
               <Zap className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="font-display text-2xl font-semibold text-ink-primary">
+              <span className="font-display text-xl font-semibold text-ink-primary">
                 {snapshot?.present ? `${powerAbs.toFixed(1)}` : '—'}
               </span>
-              <span className="text-sm font-medium text-ink-tertiary">W</span>
+              <span className="text-xs font-medium text-ink-tertiary">W</span>
               <Badge tone={(snapshot?.powerWatts ?? 0) > 0.5 ? 'safe' : 'neutral'}>
                 {powerDirection}
               </Badge>
             </div>
-            <div className="pt-2 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
+            <div className="pt-1.5 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
               <span>电压 {((snapshot?.voltageMv ?? 0) / 1000).toFixed(2)} V</span>
               <span>电流 {snapshot?.amperageMa ?? 0} mA</span>
             </div>
           </div>
 
-          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-ink-secondary">循环次数与温控</span>
+              <span className="text-xs font-medium text-ink-secondary">循环与温控</span>
               <Flame className="h-4 w-4 text-ink-tertiary" strokeWidth={1.75} />
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="font-display text-2xl font-semibold text-ink-primary">
+              <span className="font-display text-xl font-semibold text-ink-primary">
                 {snapshot?.present ? snapshot.cycleCount : '—'}
               </span>
-              <span className="text-sm font-medium text-ink-tertiary">次循环</span>
+              <span className="text-xs font-medium text-ink-tertiary">次循环</span>
             </div>
-            <div className="pt-2 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
+            <div className="pt-1.5 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
               <span>温度 {snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'}</span>
               <span className="font-medium text-ink-secondary">
                 {snapshot?.thermalStatus ?? '正常'}
@@ -209,9 +184,9 @@ export function BatteryView({
         </section>
 
         {/* Row 2: Built-in Dual-Mode Keep-Awake + Top Energy Consumers */}
-        <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-          <div className="mg-card p-4 lg:col-span-5 flex flex-col justify-between space-y-3">
-            <div className="space-y-2.5">
+        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
+          <div className="mg-card p-3 lg:col-span-5 flex flex-col justify-between space-y-2.5">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Coffee className="h-4 w-4 text-accent" strokeWidth={1.75} />
@@ -225,8 +200,8 @@ export function BatteryView({
                     : '未开启'}
                 </Badge>
               </div>
-              <p className="text-xs leading-relaxed text-ink-secondary">
-                支持屏幕常亮或息屏防休眠，退出应用后自动恢复。
+              <p className="text-2xs text-ink-tertiary">
+                保持亮屏或息屏后台运行，退出应用自动恢复
               </p>
 
               <div
@@ -239,32 +214,32 @@ export function BatteryView({
                   role="tab"
                   aria-selected={awakeMode === 'display'}
                   onClick={() => setAwakeMode('display')}
-                  className={`rounded-xs py-1.5 font-medium transition-colors mg-focus ${
+                  className={`rounded-xs py-1 font-medium transition-colors mg-focus ${
                     awakeMode === 'display'
                       ? 'bg-segActive text-ink-primary shadow-sm'
                       : 'text-ink-tertiary hover:text-ink-primary'
                   }`}
                 >
-                  保持亮屏（防息屏）
+                  保持亮屏
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={awakeMode === 'system'}
                   onClick={() => setAwakeMode('system')}
-                  className={`rounded-xs py-1.5 font-medium transition-colors mg-focus ${
+                  className={`rounded-xs py-1 font-medium transition-colors mg-focus ${
                     awakeMode === 'system'
                       ? 'bg-segActive text-ink-primary shadow-sm'
                       : 'text-ink-tertiary hover:text-ink-primary'
                   }`}
                 >
-                  后台常驻（可息屏）
+                  后台常驻
                 </button>
               </div>
             </div>
 
             {snapshot?.caffeinateActive && (
-              <div className="rounded-sm border border-accent-bd bg-accent-soft px-3.5 py-2.5 text-xs text-ink-primary flex items-center justify-between font-num">
+              <div className="rounded-sm border border-accent-bd bg-accent-soft px-3 py-2 text-xs text-ink-primary flex items-center justify-between font-num">
                 <span>
                   {snapshot.caffeinateMode === 'system' ? '仅防休眠已开启' : '保持亮屏已开启'}
                   {snapshot.caffeinateRemainingSecs !== null
@@ -282,16 +257,16 @@ export function BatteryView({
               </div>
             )}
 
-            <div className="space-y-2">
-              <div className="text-2xs font-medium text-ink-tertiary">选择时长立即启用</div>
-              <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1.5">
+              <div className="text-2xs font-medium text-ink-tertiary">选择时长</div>
+              <div className="grid grid-cols-2 gap-1.5">
                 <Button
                   size="md"
                   variant="secondary"
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(true, 30)}
                 >
-                  保持 30 分钟
+                  30 分钟
                 </Button>
                 <Button
                   size="md"
@@ -299,7 +274,7 @@ export function BatteryView({
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(true, 60)}
                 >
-                  保持 1 小时
+                  1 小时
                 </Button>
                 <Button
                   size="md"
@@ -307,7 +282,7 @@ export function BatteryView({
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(true, 120)}
                 >
-                  保持 2 小时
+                  2 小时
                 </Button>
                 <Button
                   size="md"
@@ -315,7 +290,7 @@ export function BatteryView({
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(!snapshot?.caffeinateActive, null)}
                 >
-                  {snapshot?.caffeinateActive ? '立即关闭' : '持续保持'}
+                  {snapshot?.caffeinateActive ? '关闭' : '持续保持'}
                 </Button>
               </div>
             </div>
@@ -323,20 +298,20 @@ export function BatteryView({
 
           {/* Right: Live High-CPU / High-Energy Culprits */}
           <div className="mg-card flex flex-col overflow-hidden lg:col-span-7">
-            <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+            <div className="flex items-center justify-between border-b border-line px-3 py-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
-                <h2 className="text-sm font-semibold text-ink-primary">当前高耗电应用（按 CPU）</h2>
+                <h2 className="text-sm font-semibold text-ink-primary">高耗电应用</h2>
               </div>
-              <span className="text-2xs text-ink-tertiary">点击任意项可定位并管理进程</span>
+              <span className="text-2xs text-ink-tertiary">按 CPU 占比</span>
             </div>
 
             <div className="flex-1 divide-y divide-line-hairline">
               {topCpuApps.length === 0 ? (
                 <EmptyState
                   icon={<Cpu className="h-5 w-5" strokeWidth={1.75} />}
-                  title="当前没有高负载耗电应用"
-                  description="处理器负载平稳，功耗处于低位。"
+                  title="当前无高负载应用"
+                  description="处理器负载平稳"
                 />
               ) : (
                 topCpuApps.map((app) => (
@@ -344,7 +319,7 @@ export function BatteryView({
                     key={app.groupId}
                     data-composite-row="true"
                     onClick={() => onOpenApp(app.groupId)}
-                    className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2 hover:bg-hover transition-colors"
+                    className="flex cursor-pointer items-center justify-between gap-2.5 px-3 py-2 hover:bg-hover transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <AppGlyph
@@ -390,27 +365,27 @@ export function BatteryView({
 
         {/* Row 3: Live Sleep Assertions List */}
         <section className="mg-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+          <div className="flex items-center justify-between border-b border-line px-3 py-2">
             <div className="flex items-center gap-2">
               <Moon className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
-              <h2 className="text-sm font-semibold text-ink-primary">当前阻止休眠的进程</h2>
+              <h2 className="text-sm font-semibold text-ink-primary">阻止休眠的进程</h2>
               <Badge tone="neutral">{snapshot?.sleepAssertions.length ?? 0}</Badge>
             </div>
-            <span className="text-2xs text-ink-tertiary">排查合盖掉电与无法自动息屏</span>
+            <span className="text-2xs text-ink-tertiary">合盖掉电排查</span>
           </div>
 
           <div className="divide-y divide-line-hairline">
             {!snapshot || snapshot.sleepAssertions.length === 0 ? (
               <EmptyState
                 icon={<Moon className="h-5 w-5" strokeWidth={1.75} />}
-                title="当前没有进程阻止系统休眠"
-                description="电脑可按系统电源设置正常息屏与进入低功耗休眠。"
+                title="无进程阻止休眠"
+                description="电脑可正常息屏与休眠"
               />
             ) : (
               snapshot.sleepAssertions.map((s) => (
                 <div
                   key={`${s.pid}-${s.assertionType}-${s.reason}`}
-                  className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
+                  className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-hover transition-colors"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">

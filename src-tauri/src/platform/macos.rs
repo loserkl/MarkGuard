@@ -194,7 +194,7 @@ impl MacOsPlatform {
             .ok()?
             .success();
         if let Ok(mut cache) = self.sig_cache.lock() {
-            if cache.len() > 512 {
+            if cache.len() >= 512 {
                 cache.clear();
             }
             cache.insert(bin.to_string(), signed);
@@ -957,7 +957,7 @@ impl PlatformProbe for MacOsPlatform {
         let resolved = extract_macos_bundle_icon_data_url(&bundle_root);
 
         if let Ok(mut cache) = self.icon_cache.lock() {
-            if cache.len() > 256 {
+            if cache.len() >= 128 {
                 cache.clear();
             }
             cache.insert(key, resolved.clone());
@@ -1841,6 +1841,12 @@ impl PlatformProbe for MacOsPlatform {
         .map(|s| if s == "jpeg" { "jpg".to_string() } else { s })
         .unwrap_or_else(|| "png".to_string());
 
+        let system_dark_mode =
+            Self::run_cmd("/usr/bin/defaults", &["read", "-g", "AppleInterfaceStyle"])
+                .ok()
+                .map(|s| s.trim().eq_ignore_ascii_case("dark"))
+                .unwrap_or(false);
+
         let volumes = list_mounted_volumes(&self.get_disk_volume());
         let peripherals = Self::run_cmd(
             "/usr/sbin/ioreg",
@@ -1867,6 +1873,7 @@ impl PlatformProbe for MacOsPlatform {
             show_hidden_files,
             show_desktop_icons,
             screenshot_format,
+            system_dark_mode,
             caffeinate_active: false,
             dns_flush_command: "需管理员授权刷新系统解析缓存".to_string(),
             volumes,
@@ -1971,6 +1978,74 @@ impl PlatformProbe for MacOsPlatform {
             "已取消系统管理员授权，未刷新 DNS 缓存",
             "刷新 DNS 缓存失败",
         )
+    }
+
+    fn toggle_system_dark_mode(&self, dark: bool) -> GuardResult<bool> {
+        let script = if dark {
+            "tell application \"System Events\" to tell appearance preferences to set dark mode to true"
+        } else {
+            "tell application \"System Events\" to tell appearance preferences to set dark mode to false"
+        };
+        let status = Command::new("/usr/bin/osascript")
+            .args(["-e", script])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("调用系统外观接口失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed(
+                "切换系统外观失败，请在系统设置 > 隐私与安全性 > 自动化中允许控制 System Events"
+                    .to_string(),
+            ));
+        }
+        Ok(dark)
+    }
+
+    fn sleep_display(&self) -> GuardResult<()> {
+        let status = Command::new("/usr/bin/pmset")
+            .arg("displaysleepnow")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("触发息屏失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("未能触发系统息屏".to_string()));
+        }
+        Ok(())
+    }
+
+    fn eject_volume(&self, mount_point: &str) -> GuardResult<String> {
+        let trimmed = mount_point.trim();
+        if trimmed.is_empty() {
+            return Err(GuardError::InvalidInput("磁盘路径不能为空".to_string()));
+        }
+        let canonical = fs::canonicalize(trimmed)
+            .map_err(|_| GuardError::NotFound(format!("未找到挂载磁盘: {trimmed}")))?;
+        let volumes_root = Path::new("/Volumes");
+        if canonical == volumes_root
+            || !canonical.starts_with(volumes_root)
+            || canonical.parent() != Some(volumes_root)
+        {
+            return Err(GuardError::ProtectedResource(
+                "仅支持安全推出 /Volumes 下的外接磁盘".to_string(),
+            ));
+        }
+        let vol_name = canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("外接磁盘")
+            .to_string();
+        let canonical_str = canonical.to_string_lossy();
+        let output = Command::new("/usr/sbin/diskutil")
+            .args(["eject", canonical_str.as_ref()])
+            .output()
+            .map_err(|e| GuardError::ProbeFailed(format!("执行推出磁盘失败: {e}")))?;
+        if !output.status.success() {
+            return Err(GuardError::ProbeFailed(format!(
+                "未能推出「{vol_name}」，请先关闭占用该磁盘的应用或文件"
+            )));
+        }
+        Ok(vol_name)
     }
 
     fn block_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {

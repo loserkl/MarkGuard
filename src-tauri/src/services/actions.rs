@@ -24,7 +24,9 @@ pub fn stop_process(svc: &GuardServices, pid: u32, force: bool) -> GuardResult<(
             "PID {pid} 受保护，禁止终止"
         )));
     }
-    svc.platform.stop_process(pid, force)
+    svc.platform.stop_process(pid, force)?;
+    svc.invalidate_process_cache();
+    Ok(())
 }
 
 /// Disables a user-level startup item safely: unloads it and moves its descriptor into QuarantineVault

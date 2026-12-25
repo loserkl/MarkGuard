@@ -1,10 +1,32 @@
 import { useEffect, useState } from 'react'
 import { guardApi } from './api'
 
+const MAX_CACHE_ENTRIES = 160
 const iconCache = new Map<string, string | null>()
 const pendingPaths = new Set<string>()
-const listeners = new Set<() => void>()
+const keyListeners = new Map<string, Set<() => void>>()
 let flushTimer: number | null = null
+
+function cacheGet(key: string): string | null | undefined {
+  if (!iconCache.has(key)) return undefined
+  const value = iconCache.get(key)
+  // Refresh LRU recency
+  iconCache.delete(key)
+  iconCache.set(key, value ?? null)
+  return value ?? null
+}
+
+function cacheSet(key: string, value: string | null) {
+  if (iconCache.has(key)) {
+    iconCache.delete(key)
+  } else if (iconCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = iconCache.keys().next().value
+    if (oldest !== undefined) {
+      iconCache.delete(oldest)
+    }
+  }
+  iconCache.set(key, value)
+}
 
 function normalizeBundleKey(rawPath?: string | null): string | null {
   if (!rawPath) return null
@@ -20,9 +42,13 @@ function normalizeBundleKey(rawPath?: string | null): string | null {
   return null
 }
 
-function notifyAll() {
-  for (const fn of listeners) {
-    fn()
+function notifyKeys(keys: string[]) {
+  for (const key of keys) {
+    const set = keyListeners.get(key)
+    if (!set) continue
+    for (const fn of set) {
+      fn()
+    }
   }
 }
 
@@ -40,20 +66,23 @@ async function flushQueue() {
     }, 24)
   }
 
+  const updatedKeys: string[] = []
   try {
     const resolved = await guardApi.getAppIcons(batch)
     for (const p of batch) {
-      iconCache.set(p, resolved[p] ?? null)
+      cacheSet(p, resolved[p] ?? null)
+      updatedKeys.push(p)
     }
   } catch {
     // Running outside Tauri or transient error: cache null to avoid tight retries
     for (const p of batch) {
       if (!iconCache.has(p)) {
-        iconCache.set(p, null)
+        cacheSet(p, null)
+        updatedKeys.push(p)
       }
     }
   }
-  notifyAll()
+  notifyKeys(updatedKeys)
 }
 
 function enqueue(bundleKey: string) {
@@ -76,12 +105,22 @@ export function useAppIcon(iconPath?: string | null): string | null {
       enqueue(bundleKey)
     }
     const onUpdate = () => setTick((t) => t + 1)
-    listeners.add(onUpdate)
+    let set = keyListeners.get(bundleKey)
+    if (!set) {
+      set = new Set()
+      keyListeners.set(bundleKey, set)
+    }
+    set.add(onUpdate)
     return () => {
-      listeners.delete(onUpdate)
+      const listenersForKey = keyListeners.get(bundleKey)
+      if (!listenersForKey) return
+      listenersForKey.delete(onUpdate)
+      if (listenersForKey.size === 0) {
+        keyListeners.delete(bundleKey)
+      }
     }
   }, [bundleKey])
 
   if (!bundleKey) return null
-  return iconCache.get(bundleKey) ?? null
+  return cacheGet(bundleKey) ?? null
 }

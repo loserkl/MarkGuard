@@ -16,9 +16,10 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, IpScope, LaptopToolResult, NetworkAppSummary, NetworkConnection,
-    NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics,
-    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
+    InstalledAppSummary, IpScope, LaptopToolResult, ListeningPort, NetworkAppSummary,
+    NetworkConnection, NetworkRadarSnapshot, ProcessEntry, ProcessesAndPortsSnapshot, RiskLevel,
+    RollbackRecord, SelfDiagnostics, SentinelEvent, SleepAssertion, StartupItem,
+    StorageInsightSnapshot, SystemOverview,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -79,6 +80,9 @@ pub struct GuardServices {
     pub platform: Arc<Box<dyn PlatformProbe>>,
     net_tracker: Mutex<NetRateTracker>,
     keep_awake: Mutex<KeepAwakeState>,
+    processes_cache: Mutex<Option<(Instant, Vec<ProcessEntry>)>>,
+    ports_cache: Mutex<Option<(Instant, Vec<ListeningPort>)>>,
+    sleep_cache: Mutex<Option<(Instant, Vec<SleepAssertion>)>>,
     startup_cache: Mutex<Option<(Instant, Vec<StartupItem>)>>,
     alert_cooldowns: Mutex<HashMap<String, Instant>>,
     window_visible: AtomicBool,
@@ -103,6 +107,9 @@ impl GuardServices {
                 expires_at: None,
                 mode: "off".to_string(),
             }),
+            processes_cache: Mutex::new(None),
+            ports_cache: Mutex::new(None),
+            sleep_cache: Mutex::new(None),
             startup_cache: Mutex::new(None),
             alert_cooldowns: Mutex::new(HashMap::new()),
             window_visible: AtomicBool::new(true),
@@ -117,13 +124,70 @@ impl GuardServices {
         self.window_visible.load(Ordering::Relaxed)
     }
 
+    pub fn invalidate_process_cache(&self) {
+        if let Ok(mut c) = self.processes_cache.lock() {
+            *c = None;
+        }
+    }
+
+    pub fn invalidate_sleep_cache(&self) {
+        if let Ok(mut c) = self.sleep_cache.lock() {
+            *c = None;
+        }
+    }
+
     pub fn invalidate_startup_cache(&self) {
         if let Ok(mut c) = self.startup_cache.lock() {
             *c = None;
         }
     }
 
-    fn cached_startup_items(&self, max_age_secs: u64) -> Vec<StartupItem> {
+    pub(crate) fn cached_processes(&self, max_age_secs: u64) -> GuardResult<Vec<ProcessEntry>> {
+        if let Ok(c) = self.processes_cache.lock() {
+            if let Some((at, ref list)) = *c {
+                if at.elapsed() < Duration::from_secs(max_age_secs) {
+                    return Ok(list.clone());
+                }
+            }
+        }
+        let fresh = self.platform.list_processes()?;
+        if let Ok(mut c) = self.processes_cache.lock() {
+            *c = Some((Instant::now(), fresh.clone()));
+        }
+        Ok(fresh)
+    }
+
+    pub(crate) fn cached_listening_ports(&self, max_age_secs: u64) -> Vec<ListeningPort> {
+        if let Ok(c) = self.ports_cache.lock() {
+            if let Some((at, ref list)) = *c {
+                if at.elapsed() < Duration::from_secs(max_age_secs) {
+                    return list.clone();
+                }
+            }
+        }
+        let fresh = self.platform.list_listening_ports().unwrap_or_default();
+        if let Ok(mut c) = self.ports_cache.lock() {
+            *c = Some((Instant::now(), fresh.clone()));
+        }
+        fresh
+    }
+
+    pub(crate) fn cached_sleep_assertions(&self, max_age_secs: u64) -> Vec<SleepAssertion> {
+        if let Ok(c) = self.sleep_cache.lock() {
+            if let Some((at, ref list)) = *c {
+                if at.elapsed() < Duration::from_secs(max_age_secs) {
+                    return list.clone();
+                }
+            }
+        }
+        let fresh = self.platform.list_sleep_assertions().unwrap_or_default();
+        if let Ok(mut c) = self.sleep_cache.lock() {
+            *c = Some((Instant::now(), fresh.clone()));
+        }
+        fresh
+    }
+
+    pub(crate) fn cached_startup_items(&self, max_age_secs: u64) -> Vec<StartupItem> {
         if let Ok(c) = self.startup_cache.lock() {
             if let Some((at, ref list)) = *c {
                 if at.elapsed() < Duration::from_secs(max_age_secs) {
@@ -140,9 +204,9 @@ impl GuardServices {
 
     pub fn get_overview(&self) -> GuardResult<SystemOverview> {
         let hw = self.platform.host_hardware();
-        let processes = self.platform.list_processes()?;
-        let ports = self.platform.list_listening_ports().unwrap_or_default();
-        let sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
+        let processes = self.cached_processes(2)?;
+        let ports = self.cached_listening_ports(3);
+        let sleep_assertions = self.cached_sleep_assertions(4);
         // Low-power: reuse cached startup inventory for 30s on live ticks (no repeated codesign/launchctl)
         let startups = self.cached_startup_items(30);
 
@@ -212,9 +276,9 @@ impl GuardServices {
     }
 
     pub fn get_processes_and_ports(&self) -> GuardResult<ProcessesAndPortsSnapshot> {
-        let processes = self.platform.list_processes()?;
-        let ports = self.platform.list_listening_ports().unwrap_or_default();
-        let sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
+        let processes = self.cached_processes(2)?;
+        let ports = self.cached_listening_ports(3);
+        let sleep_assertions = self.cached_sleep_assertions(4);
         let sleep_pids: HashSet<u32> = sleep_assertions.iter().map(|s| s.pid).collect();
         let groups = group_processes_by_app(processes, &sleep_pids);
 
@@ -683,7 +747,7 @@ impl GuardServices {
         snap.caffeinate_active = active;
         snap.caffeinate_mode = mode;
         snap.caffeinate_remaining_secs = rem;
-        snap.sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
+        snap.sleep_assertions = self.cached_sleep_assertions(4);
         snap
     }
 
@@ -741,6 +805,7 @@ impl GuardServices {
                 }
             }
         }
+        self.invalidate_sleep_cache();
         Ok(self.get_battery_power())
     }
 
@@ -809,6 +874,7 @@ impl GuardServices {
                     show_hidden_files: Some(updated),
                     show_desktop_icons: None,
                     screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             "toggle_desktop_icons" => {
@@ -824,6 +890,7 @@ impl GuardServices {
                     show_hidden_files: None,
                     show_desktop_icons: Some(updated),
                     screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             "set_screenshot_format" => {
@@ -835,6 +902,51 @@ impl GuardServices {
                     show_hidden_files: None,
                     show_desktop_icons: None,
                     screenshot_format: Some(updated),
+                    system_dark_mode: None,
+                })
+            }
+            "toggle_system_dark_mode" => {
+                let next = flag.unwrap_or(false);
+                let updated = self.platform.toggle_system_dark_mode(next)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: if updated {
+                        "已切换为系统深色外观".to_string()
+                    } else {
+                        "已切换为系统浅色外观".to_string()
+                    },
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                    system_dark_mode: Some(updated),
+                })
+            }
+            "sleep_display" => {
+                self.platform.sleep_display()?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: "正在息屏锁机".to_string(),
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                    system_dark_mode: None,
+                })
+            }
+            "eject_volume" => {
+                let mount = value
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        GuardError::InvalidInput("未指定要推出的磁盘路径".to_string())
+                    })?;
+                let name = self.platform.eject_volume(mount)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: format!("已安全推出磁盘「{name}」"),
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             "restart_finder" => {
@@ -845,6 +957,7 @@ impl GuardServices {
                     show_hidden_files: None,
                     show_desktop_icons: None,
                     screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             "restart_dock" => {
@@ -855,6 +968,7 @@ impl GuardServices {
                     show_hidden_files: None,
                     show_desktop_icons: None,
                     screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             "restart_menubar" => {
@@ -865,6 +979,7 @@ impl GuardServices {
                     show_hidden_files: None,
                     show_desktop_icons: None,
                     screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             "clear_clipboard" => {
@@ -875,6 +990,7 @@ impl GuardServices {
                     show_hidden_files: None,
                     show_desktop_icons: None,
                     screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             "flush_dns" => {
@@ -885,6 +1001,7 @@ impl GuardServices {
                     show_hidden_files: None,
                     show_desktop_icons: None,
                     screenshot_format: None,
+                    system_dark_mode: None,
                 })
             }
             _ => Err(GuardError::InvalidInput(format!("未知工具操作: {action}"))),

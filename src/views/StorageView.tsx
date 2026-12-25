@@ -291,84 +291,75 @@ export function StorageView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-4 py-3.5 space-y-3.5">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <h1 className="font-display text-xl font-semibold text-ink-primary">空间清理</h1>
-            <p className="mt-0.5 text-xs text-ink-tertiary">
-              清理系统缓存、查看目录占比、定位开发依赖与大文件，清理前自动备份到隔离箱
-            </p>
-          </div>
-          <Button
-            size="md"
-            variant="secondary"
-            disabled={anyBusy}
-            onClick={() => {
-              if (tab === 'lens') onInspectDir(dirSnapshot?.currentPath)
-              else if (tab === 'dev') onScanDevArtifacts(customDevRoot || undefined)
-              else if (tab === 'large' && largeSubMode === 'duplicates') {
-                onScanDuplicates(largeScope, 5)
-              } else {
-                onRefresh()
-              }
-            }}
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${anyBusy ? 'animate-spin' : ''}`}
-              strokeWidth={1.75}
-            />
-            {anyBusy ? '扫描中…' : '重新扫描'}
-          </Button>
-        </div>
-
+      <div className="w-full px-3.5 py-2.5 space-y-2.5">
         {/* Full-Width APFS Disk Overview Card */}
-        <section className="mg-card p-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
+        <section className="mg-card p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2.5">
             <div>
-              <div className="text-xs font-medium text-ink-secondary">内置磁盘可用空间</div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="font-display text-2xl font-semibold text-ink-primary">
+              <div className="text-2xs font-medium text-ink-secondary">内置磁盘可用空间</div>
+              <div className="mt-0.5 flex items-baseline gap-2">
+                <span className="font-display text-xl font-semibold text-ink-primary">
                   {vol ? formatBytes(vol.availableBytes) : '—'}
                 </span>
-                <span className="text-xs text-ink-tertiary font-num">
-                  已用 {vol ? formatBytes(vol.usedBytes) : '—'} / 总计{' '}
+                <span className="text-2xs text-ink-tertiary font-num">
+                  已用 {vol ? formatBytes(vol.usedBytes) : '—'} / 共{' '}
                   {vol ? formatBytes(vol.totalBytes) : '—'}（{vol ? vol.usedPercent.toFixed(1) : 0}%）
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 text-xs font-num">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-num">
               <div>
-                <div className="text-2xs text-ink-tertiary">可清理缓存与旧包</div>
-                <div className="mt-0.5 text-sm font-semibold text-accent">
+                <div className="text-2xs text-ink-tertiary">可清理缓存</div>
+                <div className="mt-0.5 text-xs font-semibold text-accent">
                   {formatBytes(snapshot?.totalCleanableBytes ?? 0)}
                 </div>
               </div>
               {devArtifacts !== null && (
                 <div>
                   <div className="text-2xs text-ink-tertiary">开发依赖</div>
-                  <div className="mt-0.5 text-sm font-semibold text-violet">
+                  <div className="mt-0.5 text-xs font-semibold text-violet">
                     {formatBytes(devTotal)}
                   </div>
                 </div>
               )}
               <div>
-                <div className="text-2xs text-ink-tertiary">当前范围大文件</div>
-                <div className="mt-0.5 text-sm font-semibold text-ink-primary">
+                <div className="text-2xs text-ink-tertiary">当前大文件</div>
+                <div className="mt-0.5 text-xs font-semibold text-ink-primary">
                   {formatBytes(largeTotal)}
                 </div>
               </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={anyBusy}
+                onClick={() => {
+                  if (tab === 'lens') onInspectDir(dirSnapshot?.currentPath)
+                  else if (tab === 'dev') onScanDevArtifacts(customDevRoot || undefined)
+                  else if (tab === 'large' && largeSubMode === 'duplicates') {
+                    onScanDuplicates(largeScope, 5)
+                  } else {
+                    onRefresh()
+                  }
+                }}
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${anyBusy ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
+                {anyBusy ? '扫描中…' : '重新扫描'}
+              </Button>
             </div>
           </div>
 
-          <div className="mt-3">
+          <div className="mt-2.5">
             <TwoToneBar primaryPercent={vol?.usedPercent ?? 0} secondaryPercent={cleanableRatio} />
           </div>
         </section>
 
         {/* Main Card with 4 Flagship Tabs */}
         <section className="mg-card overflow-hidden">
-          <div className="px-4 pt-3">
+          <div className="px-3.5 pt-2">
             <UnderlineTabs
               ariaLabel="切换缓存清理、目录占比、开发依赖与大文件"
               value={tab}
@@ -740,7 +731,7 @@ export function StorageView({
                     value={customDevRoot}
                     onChange={(e) => setCustomDevRoot(e.target.value)}
                     placeholder="留空自动扫描常见代码目录，或输入指定目录路径…"
-                    className="h-8 w-72 rounded-sm border border-line bg-window px-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus font-mono-code"
+                    className="h-7 w-72 rounded-sm border border-line bg-window px-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus font-mono-code"
                   />
                   <Button
                     size="sm"

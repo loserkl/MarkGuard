@@ -8,8 +8,8 @@ use crate::services::GuardServices;
 
 /// Runs a local system checkup across listening ports, startup items, and OS security settings.
 pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
-    let ports = svc.platform.list_listening_ports().unwrap_or_default();
-    let startups = svc.platform.list_startup_items().unwrap_or_default();
+    let ports = svc.cached_listening_ports(3);
+    let startups = svc.cached_startup_items(30);
     let posture = svc.platform.os_security_posture();
     let unread_alerts = svc.db.unread_alert_count();
     let prefs = svc.db.load_preferences().unwrap_or_default();
