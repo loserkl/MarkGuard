@@ -2,9 +2,15 @@ import { useMemo, useState } from 'react'
 import {
   Archive,
   Bell,
+  Check,
   CheckCircle2,
+  ChevronRight,
+  Copy,
   Database,
+  Download,
   FolderOpen,
+  HardDrive,
+  Package,
   RotateCcw,
   Search,
   Settings,
@@ -12,11 +18,12 @@ import {
   Trash2
 } from 'lucide-react'
 import { formatBytes, formatTimeShort } from '../lib/format'
-import type { RollbackRecord, SelfDiagnostics, SentinelEvent } from '../lib/types'
+import type { NavView, RollbackRecord, SelfDiagnostics, SentinelEvent } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
+import { IconButton } from '../ui/IconButton'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type AuditTab = 'rollback' | 'sentinel'
@@ -36,7 +43,21 @@ interface AuditSettingsViewProps {
   onDismissAllEvents: () => Promise<void>
   onRevealPath: (path: string) => void
   onOpenSettings: () => void
+  onNavigate: (view: NavView) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
+}
+
+function actionTypeLabel(actionType: string): string {
+  switch (actionType) {
+    case 'disable_startup':
+      return '禁用启动项'
+    case 'quarantine_residue':
+      return '空间与残留清理'
+    case 'uninstall_app':
+      return '应用卸载'
+    default:
+      return '安全隔离'
+  }
 }
 
 export function AuditSettingsView({
@@ -52,6 +73,7 @@ export function AuditSettingsView({
   onDismissAllEvents,
   onRevealPath,
   onOpenSettings,
+  onNavigate,
   onNotify
 }: AuditSettingsViewProps) {
   const [tab, setTab] = useState<AuditTab>('rollback')
@@ -60,11 +82,23 @@ export function AuditSettingsView({
   const [query, setQuery] = useState('')
   const [eventQuery, setEventQuery] = useState('')
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
+  const [activeRecordId, setActiveRecordId] = useState<string | null>(null)
+  const [activeEventId, setActiveEventId] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [purgeTarget, setPurgeTarget] = useState<RollbackRecord | null>(null)
   const [confirmPurgeAll, setConfirmPurgeAll] = useState(false)
   const [confirmBatchPurge, setConfirmBatchPurge] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [busyAll, setBusyAll] = useState(false)
+
+  const copyValue = (key: string, text: string, notice: string) => {
+    void navigator.clipboard.writeText(text)
+    setCopiedKey(key)
+    onNotify('ok', notice)
+    window.setTimeout(() => {
+      setCopiedKey((cur) => (cur === key ? null : cur))
+    }, 1400)
+  }
 
   const handleRestore = async (id: string) => {
     setBusyId(id)
@@ -97,10 +131,16 @@ export function AuditSettingsView({
   }
 
   const activeQuarantineRecords = records.filter((r) => r.status === 'quarantined')
-  const restoredCount = records.filter((r) => r.status === 'restored').length
-  const purgedCount = records.filter((r) => r.status === 'purged').length
+  const restoredRecords = records.filter((r) => r.status === 'restored')
+  const purgedRecords = records.filter((r) => r.status === 'purged')
+
   const activeQuarantineCount = activeQuarantineRecords.length
+  const restoredCount = restoredRecords.length
+  const purgedCount = purgedRecords.length
+
   const activeQuarantineBytes = activeQuarantineRecords.reduce((sum, r) => sum + r.sizeBytes, 0)
+  const restoredBytes = restoredRecords.reduce((sum, r) => sum + r.sizeBytes, 0)
+  const purgedBytes = purgedRecords.reduce((sum, r) => sum + r.sizeBytes, 0)
   const unreadEventCount = events.filter((e) => !e.dismissed).length
 
   const q = query.trim().toLowerCase()
@@ -110,7 +150,8 @@ export function AuditSettingsView({
       if (!q) return true
       return (
         r.targetLabel.toLowerCase().includes(q) ||
-        r.originalPath.toLowerCase().includes(q)
+        r.originalPath.toLowerCase().includes(q) ||
+        actionTypeLabel(r.actionType).toLowerCase().includes(q)
       )
     })
   }, [records, statusFilter, q])
@@ -133,6 +174,16 @@ export function AuditSettingsView({
     })
   }, [events, eventFilter, eventQuery])
 
+  const activeRecord = useMemo(() => {
+    if (filteredRecords.length === 0) return null
+    return filteredRecords.find((r) => r.id === activeRecordId) ?? filteredRecords[0]
+  }, [filteredRecords, activeRecordId])
+
+  const activeEvent = useMemo(() => {
+    if (filteredEvents.length === 0) return null
+    return filteredEvents.find((e) => e.id === activeEventId) ?? filteredEvents[0]
+  }, [filteredEvents, activeEventId])
+
   const toggleSelectAllQuarantined = () => {
     const visibleQ = filteredRecords.filter((r) => r.status === 'quarantined')
     const allSelected = visibleQ.length > 0 && visibleQ.every((r) => selectedIds[r.id])
@@ -143,12 +194,196 @@ export function AuditSettingsView({
     })
   }
 
+  const exportFullLedger = () => {
+    const recLines = records.map(
+      (r) =>
+        `- [${r.status === 'quarantined' ? '暂存中' : r.status === 'restored' ? '已恢复' : '已删除'}] ${r.targetLabel} · ${actionTypeLabel(r.actionType)} · ${formatBytes(r.sizeBytes)} · ${formatTimeShort(r.createdAt)}\n  原路径：${r.originalPath}`
+    )
+    const evLines = events.map(
+      (e) =>
+        `- [${e.dismissed ? '已读' : '未读'}] ${formatTimeShort(e.createdAt)} · **${e.title}** — ${e.detail}`
+    )
+    const md = [
+      `# MavltGuard 隔离箱与审计账本`,
+      ``,
+      `## 汇总`,
+      `- 当前暂存：${activeQuarantineCount} 项（${formatBytes(activeQuarantineBytes)}）`,
+      `- 已恢复：${restoredCount} 项（${formatBytes(restoredBytes)}）`,
+      `- 历史已释放：${purgedCount} 项（${formatBytes(purgedBytes)}）`,
+      `- 变更提醒：${events.length} 条（${unreadEventCount} 条未读）`,
+      ``,
+      `## 隔离记录`,
+      ...(recLines.length > 0 ? recLines : ['- 暂无记录']),
+      ``,
+      `## 变更日志`,
+      ...(evLines.length > 0 ? evLines : ['- 暂无日志'])
+    ].join('\n')
+    void navigator.clipboard.writeText(md)
+    onNotify('ok', `已复制完整账本（${records.length} 条隔离记录，${events.length} 条变更日志）`)
+  }
+
+  const renderStatusBadge = (status: RollbackRecord['status']) => {
+    if (status === 'quarantined') return <Badge tone="warn">暂存中</Badge>
+    if (status === 'restored') return <Badge tone="safe">已恢复</Badge>
+    return <Badge tone="neutral">已删除</Badge>
+  }
+
+  const renderRecordIcon = (status: RollbackRecord['status']) => {
+    if (status === 'quarantined') {
+      return (
+        <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-warn">
+          <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </span>
+      )
+    }
+    if (status === 'restored') {
+      return (
+        <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ok">
+          <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </span>
+      )
+    }
+    return (
+      <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-tertiary">
+        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+      </span>
+    )
+  }
+
   return (
-    <div className="flex h-full overflow-hidden bg-window">
-      {/* Left Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-3.5 pt-1.5">
-          <div className="flex items-center justify-between gap-2.5 border-b border-line">
+    <div className="mg-scroll-pane h-full mg-stage-canvas">
+      <div className="w-full px-3.5 py-2.5 space-y-2.5">
+        {/* Band 1: Hero Summary Plate */}
+        <section className="mg-hero-plate p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline pb-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="mg-icon-chip inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-accent">
+                <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
+              </span>
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-semibold text-ink-primary truncate">
+                  隔离箱与审计账本
+                </h2>
+                <div className="text-2xs text-ink-tertiary truncate">
+                  本地 SQLite 账本 · 跨设备原子隔离与 SHA-256 校验
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {diagnostics && (
+                <Badge tone={diagnostics.dbIntegrityOk ? 'safe' : 'danger'} className="font-num">
+                  SQLite {diagnostics.dbIntegrityOk ? '正常' : '异常'} ·{' '}
+                  {formatBytes(diagnostics.dbSizeBytes)}
+                </Badge>
+              )}
+              {diagnostics?.quarantineDir && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => onRevealPath(diagnostics.quarantineDir)}
+                >
+                  <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
+                  打开目录
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={exportFullLedger}>
+                <Download className="h-3 w-3" strokeWidth={1.75} />
+                导出记录
+              </Button>
+              {activeQuarantineCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busyAll}
+                  onClick={() => setConfirmPurgeAll(true)}
+                >
+                  <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                  清空隔离箱
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={onOpenSettings}>
+                <Settings className="h-3 w-3" strokeWidth={1.75} />
+                设置
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-2 gap-2 lg:grid-cols-4 font-num">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'rollback' && statusFilter === 'quarantined'}
+              onClick={() => {
+                setTab('rollback')
+                setStatusFilter('quarantined')
+              }}
+              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+            >
+              <div className="text-2xs text-ink-tertiary">当前暂存</div>
+              <div className="mt-0.5 text-sm font-semibold text-warn">
+                {activeQuarantineCount} 项
+              </div>
+              <div className="text-2xs text-ink-tertiary">
+                占用 {formatBytes(activeQuarantineBytes)}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'rollback' && statusFilter === 'restored'}
+              onClick={() => {
+                setTab('rollback')
+                setStatusFilter('restored')
+              }}
+              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+            >
+              <div className="text-2xs text-ink-tertiary">已恢复原位</div>
+              <div className="mt-0.5 text-sm font-semibold text-ok">{restoredCount} 项</div>
+              <div className="text-2xs text-ink-tertiary">
+                共 {formatBytes(restoredBytes)}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'rollback' && statusFilter === 'purged'}
+              onClick={() => {
+                setTab('rollback')
+                setStatusFilter('purged')
+              }}
+              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+            >
+              <div className="text-2xs text-ink-tertiary">历史已释放</div>
+              <div className="mt-0.5 text-sm font-semibold text-ink-primary">
+                {purgedCount} 项
+              </div>
+              <div className="text-2xs text-ink-tertiary">
+                共释放 {formatBytes(purgedBytes)}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'sentinel'}
+              onClick={() => setTab('sentinel')}
+              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+            >
+              <div className="text-2xs text-ink-tertiary">变更提醒</div>
+              <div className="mt-0.5 text-sm font-semibold text-accent">
+                {unreadEventCount} 条未读
+              </div>
+              <div className="text-2xs text-ink-tertiary">共 {events.length} 条记录</div>
+            </button>
+          </div>
+        </section>
+
+        {/* Band 2: Structured Master-Detail Workspace Card */}
+        <section className="mg-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line px-3.5 pt-1.5">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="切换隔离箱与变更记录"
@@ -169,389 +404,723 @@ export function AuditSettingsView({
                 }
               ]}
             />
-            <div className="flex items-center gap-1.5 pb-1">
-              <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="font-num">
-                {activeQuarantineCount} 项暂存
-                {activeQuarantineBytes > 0 ? ` · ${formatBytes(activeQuarantineBytes)}` : ''}
-              </Badge>
-              {tab === 'rollback' && activeQuarantineCount > 0 && (
-                <Button
-                  size="sm"
-                  variant="danger"
-                  disabled={busyAll}
-                  onClick={() => setConfirmPurgeAll(true)}
-                >
-                  <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                  清空
-                </Button>
-              )}
-              {tab === 'sentinel' && events.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    const md = [
-                      `# MavltGuard 变更审计日志 (${events.length} 条)`,
-                      ``,
-                      ...events.map(
-                        (e) =>
-                          `- [${e.dismissed ? '已读' : '未读'}] ${formatTimeShort(e.createdAt)} · **${e.title}** — ${e.detail}`
-                      )
-                    ].join('\n')
-                    void navigator.clipboard.writeText(md)
-                    onNotify('ok', `已复制 ${events.length} 条审计日志`)
-                  }}
-                >
-                  导出日志
-                </Button>
-              )}
-              {tab === 'sentinel' && unreadEventCount > 0 && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void onDismissAllEvents()}
-                >
-                  全部标为已读 ({unreadEventCount})
-                </Button>
+
+            <div className="flex flex-wrap items-center gap-1.5 pb-1.5">
+              {tab === 'rollback' ? (
+                <>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
+                      strokeWidth={1.75}
+                    />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="筛选名称或原路径…"
+                      className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                    />
+                  </div>
+                  {(
+                    [
+                      ['all', '全部', records.length],
+                      ['quarantined', '暂存中', activeQuarantineCount],
+                      ['restored', '已恢复', restoredCount],
+                      ['purged', '已删除', purgedCount]
+                    ] as const
+                  ).map(([key, label, count]) => {
+                    const active = statusFilter === key
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setStatusFilter(key)}
+                        className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
+                          active
+                            ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                            : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                      </button>
+                    )
+                  })}
+                  {activeQuarantineCount > 0 && (
+                    <>
+                      <Button size="sm" variant="ghost" onClick={toggleSelectAllQuarantined}>
+                        全选暂存
+                      </Button>
+                      {selectedQuarantinedIds.length > 0 && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busyAll}
+                            onClick={async () => {
+                              setBusyAll(true)
+                              try {
+                                await onBatchRollback(selectedQuarantinedIds)
+                                setSelectedIds({})
+                              } finally {
+                                setBusyAll(false)
+                              }
+                            }}
+                          >
+                            批量恢复 ({selectedQuarantinedIds.length})
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={busyAll}
+                            onClick={() => setConfirmBatchPurge(true)}
+                          >
+                            批量删除 ({selectedQuarantinedIds.length})
+                          </Button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
+                      strokeWidth={1.75}
+                    />
+                    <input
+                      type="text"
+                      value={eventQuery}
+                      onChange={(e) => setEventQuery(e.target.value)}
+                      placeholder="搜索变更标题或详情…"
+                      className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                    />
+                  </div>
+                  {(
+                    [
+                      ['all', '全部', events.length],
+                      ['unread', '未读', unreadEventCount],
+                      ['read', '已读', events.length - unreadEventCount]
+                    ] as const
+                  ).map(([key, label, count]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={eventFilter === key}
+                      onClick={() => setEventFilter(key)}
+                      className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
+                        eventFilter === key
+                          ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                          : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                    </button>
+                  ))}
+                  {unreadEventCount > 0 && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void onDismissAllEvents()}
+                    >
+                      全部已读 ({unreadEventCount})
+                    </Button>
+                  )}
+                </>
               )}
             </div>
           </div>
 
-          {tab === 'rollback' && records.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 py-1.5 border-b border-line-hairline">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                  strokeWidth={1.75}
-                />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="筛选名称或原路径…"
-                  className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-                />
-              </div>
-              {(
-                [
-                  ['all', '全部', records.length],
-                  ['quarantined', '暂存中', activeQuarantineCount],
-                  ['restored', '已恢复', restoredCount],
-                  ['purged', '已删除', purgedCount]
-                ] as const
-              ).map(([key, label, count]) => {
-                const active = statusFilter === key
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setStatusFilter(key)}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
-                      active
-                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
-                    }`}
-                  >
-                    <span>{label}</span>
-                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
-                  </button>
-                )
-              })}
-              {activeQuarantineCount > 0 && (
-                <div className="ml-auto flex items-center gap-1.5">
-                  <Button size="sm" variant="ghost" onClick={toggleSelectAllQuarantined}>
-                    全选暂存
-                  </Button>
-                  {selectedQuarantinedIds.length > 0 && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={busyAll}
-                        onClick={async () => {
-                          setBusyAll(true)
-                          try {
-                            await onBatchRollback(selectedQuarantinedIds)
-                            setSelectedIds({})
-                          } finally {
-                            setBusyAll(false)
-                          }
-                        }}
-                      >
-                        批量恢复 ({selectedQuarantinedIds.length})
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        disabled={busyAll}
-                        onClick={() => setConfirmBatchPurge(true)}
-                      >
-                        批量删除 ({selectedQuarantinedIds.length})
-                      </Button>
-                    </>
+          <div className="grid grid-cols-1 lg:grid-cols-12">
+            {/* Left Structured Table */}
+            <div className="lg:col-span-8 flex flex-col min-h-72">
+              {tab === 'rollback' ? (
+                <>
+                  <div className="grid grid-cols-[minmax(0,1fr)_96px_88px_132px] items-center gap-2 border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
+                    <div>项目与原路径</div>
+                    <div className="hidden sm:block">类型</div>
+                    <div className="text-right">大小</div>
+                    <div className="text-right">状态与操作</div>
+                  </div>
+                  {filteredRecords.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center py-8">
+                      <EmptyState
+                        icon={<RotateCcw className="h-5 w-5" strokeWidth={1.75} />}
+                        title={records.length === 0 ? '隔离箱为空' : '没有匹配的隔离记录'}
+                        description={
+                          records.length === 0
+                            ? '禁用的启动项和清理的残留目录都会先暂存在这里，随时可以恢复原位。'
+                            : '尝试清空搜索词或切换筛选状态。'
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-line-hairline max-h-96 overflow-y-auto">
+                      {filteredRecords.map((rec) => {
+                        const isSelected = activeRecord?.id === rec.id
+                        return (
+                          <div
+                            key={rec.id}
+                            data-composite-row="true"
+                            onClick={() => setActiveRecordId(rec.id)}
+                            className={`grid grid-cols-[minmax(0,1fr)_96px_88px_132px] items-center gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                              isSelected ? 'mg-row-selected' : 'hover:bg-hover'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              {rec.status === 'quarantined' && (
+                                <input
+                                  type="checkbox"
+                                  checked={!!selectedIds[rec.id]}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() =>
+                                    setSelectedIds((prev) => ({
+                                      ...prev,
+                                      [rec.id]: !prev[rec.id]
+                                    }))
+                                  }
+                                  aria-label={`选择 ${rec.targetLabel}`}
+                                  className="h-3.5 w-3.5 shrink-0 accent-accent"
+                                />
+                              )}
+                              {renderRecordIcon(rec.status)}
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-ink-primary">
+                                  {rec.targetLabel}
+                                </div>
+                                <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                                  {rec.originalPath}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="hidden sm:flex items-center">
+                              <Badge tone="neutral">{actionTypeLabel(rec.actionType)}</Badge>
+                            </div>
+
+                            <div className="text-right font-num">
+                              <div className="text-xs font-semibold text-ink-primary">
+                                {formatBytes(rec.sizeBytes)}
+                              </div>
+                              <div className="text-2xs text-ink-tertiary">
+                                {formatTimeShort(rec.createdAt)}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1">
+                              {rec.status === 'quarantined' ? (
+                                <>
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    disabled={busyId === rec.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void handleRestore(rec.id)
+                                    }}
+                                  >
+                                    恢复
+                                  </Button>
+                                  <IconButton
+                                    tone="danger"
+                                    label="永久删除"
+                                    disabled={busyId === rec.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setPurgeTarget(rec)
+                                    }}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  </IconButton>
+                                </>
+                              ) : (
+                                renderStatusBadge(rec.status)
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
                   )}
-                </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-[minmax(0,1fr)_88px_92px] items-center gap-2 border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
+                    <div>事件与详情</div>
+                    <div className="text-right">时间</div>
+                    <div className="text-right">状态</div>
+                  </div>
+                  {filteredEvents.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center py-8">
+                      <EmptyState
+                        icon={<ShieldCheck className="h-5 w-5" strokeWidth={1.75} />}
+                        title={events.length === 0 ? '暂无启动项变更记录' : '没有匹配的变更记录'}
+                        description={
+                          events.length === 0
+                            ? '当有新的开机启动项被写入系统时，会在这里记录时间和路径。'
+                            : '尝试清空搜索词或切换已读筛选。'
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-line-hairline max-h-96 overflow-y-auto">
+                      {filteredEvents.map((ev) => {
+                        const isSelected = activeEvent?.id === ev.id
+                        return (
+                          <div
+                            key={ev.id}
+                            data-composite-row="true"
+                            onClick={() => setActiveEventId(ev.id)}
+                            className={`grid grid-cols-[minmax(0,1fr)_88px_92px] items-center gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                              isSelected ? 'mg-row-selected' : 'hover:bg-hover'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Badge tone={ev.dismissed ? 'neutral' : ev.severity}>
+                                  {ev.dismissed ? '已读' : '新增'}
+                                </Badge>
+                                <span className="truncate text-xs font-semibold text-ink-primary">
+                                  {ev.title}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 truncate text-2xs text-ink-tertiary">
+                                {ev.detail}
+                              </div>
+                            </div>
+
+                            <div className="text-right font-num text-2xs text-ink-tertiary">
+                              {formatTimeShort(ev.createdAt)}
+                            </div>
+
+                            <div className="flex items-center justify-end">
+                              {!ev.dismissed ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    void onDismissEvent(ev.id)
+                                  }}
+                                >
+                                  标记已读
+                                </Button>
+                              ) : (
+                                <span className="text-2xs text-ink-tertiary">已处理</span>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
-          )}
 
-          {tab === 'sentinel' && events.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 py-1.5 border-b border-line-hairline">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                  strokeWidth={1.75}
-                />
-                <input
-                  type="text"
-                  value={eventQuery}
-                  onChange={(e) => setEventQuery(e.target.value)}
-                  placeholder="搜索变更标题或详情…"
-                  className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-                />
-              </div>
-              {(
-                [
-                  ['all', '全部', events.length],
-                  ['unread', '未读', unreadEventCount],
-                  ['read', '已读', events.length - unreadEventCount]
-                ] as const
-              ).map(([key, label, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={eventFilter === key}
-                  onClick={() => setEventFilter(key)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
-                    eventFilter === key
-                      ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                      : 'border-line bg-window text-ink-secondary hover:bg-hover'
-                  }`}
-                >
-                  <span>{label}</span>
-                  <span className="font-num text-2xs text-ink-tertiary">{count}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="mg-scroll-pane flex-1 px-3.5 py-2">
-          {tab === 'rollback' ? (
-            filteredRecords.length === 0 ? (
-              <EmptyState
-                icon={<RotateCcw className="h-5 w-5" strokeWidth={1.75} />}
-                title={records.length === 0 ? '隔离箱为空' : '没有匹配的隔离记录'}
-                description={
-                  records.length === 0
-                    ? '禁用的启动项和清理的残留目录都会先暂存在这里，随时可以恢复原位。'
-                    : '尝试清空搜索词或切换筛选状态。'
-                }
-              />
-            ) : (
-              <div className="divide-y divide-line-hairline">
-                {filteredRecords.map((rec) => (
-                  <div
-                    key={rec.id}
-                    className="flex flex-wrap items-center justify-between gap-2.5 py-2 hover:bg-hover px-2 -mx-2 rounded-sm transition-colors"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      {rec.status === 'quarantined' && (
-                        <input
-                          type="checkbox"
-                          checked={!!selectedIds[rec.id]}
-                          onChange={() =>
-                            setSelectedIds((prev) => ({ ...prev, [rec.id]: !prev[rec.id] }))
-                          }
-                          aria-label={`选择 ${rec.targetLabel}`}
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold text-ink-primary">
-                          {rec.targetLabel}
-                        </span>
-                        <Badge
-                          tone={
-                            rec.status === 'quarantined'
-                              ? 'warn'
-                              : rec.status === 'restored'
-                                ? 'safe'
-                                : 'neutral'
-                          }
-                        >
-                          {rec.status === 'quarantined'
-                            ? '暂存中'
-                            : rec.status === 'restored'
-                              ? '已恢复'
-                              : '已删除'}
-                        </Badge>
-                        <span className="text-2xs text-ink-tertiary font-num">
-                          {formatBytes(rec.sizeBytes)} · {formatTimeShort(rec.createdAt)}
+            {/* Right Record / Event Inspector */}
+            <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-line bg-inspector p-3 flex flex-col justify-between gap-2.5">
+              {tab === 'rollback' ? (
+                activeRecord ? (
+                  <>
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {renderRecordIcon(activeRecord.status)}
+                          <div className="min-w-0">
+                            <h3 className="truncate text-xs font-semibold text-ink-primary">
+                              {activeRecord.targetLabel}
+                            </h3>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                              {renderStatusBadge(activeRecord.status)}
+                              <Badge tone="neutral">
+                                {actionTypeLabel(activeRecord.actionType)}
+                              </Badge>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-num text-xs font-semibold text-ink-primary">
+                          {formatBytes(activeRecord.sizeBytes)}
                         </span>
                       </div>
-                      <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
-                        {rec.originalPath}
+
+                      <div className="grid grid-cols-2 gap-1.5 text-2xs font-num">
+                        <div className="mg-subtile px-2.5 py-1.5">
+                          <div className="text-ink-tertiary">创建时间</div>
+                          <div className="mt-0.5 font-medium text-ink-primary">
+                            {formatTimeShort(activeRecord.createdAt)}
+                          </div>
+                        </div>
+                        <div className="mg-subtile px-2.5 py-1.5">
+                          <div className="text-ink-tertiary">更新时间</div>
+                          <div className="mt-0.5 font-medium text-ink-primary">
+                            {formatTimeShort(activeRecord.updatedAt)}
+                          </div>
+                        </div>
                       </div>
+
+                      <div className="mg-inset-card p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-2xs font-semibold text-ink-primary">原始路径</span>
+                          <div className="flex items-center gap-0.5">
+                            <IconButton
+                              label="复制原路径"
+                              onClick={() =>
+                                copyValue(
+                                  'orig',
+                                  activeRecord.originalPath,
+                                  '已复制原始路径'
+                                )
+                              }
+                            >
+                              {copiedKey === 'orig' ? (
+                                <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              )}
+                            </IconButton>
+                            <IconButton
+                              label="访达定位"
+                              onClick={() => onRevealPath(activeRecord.originalPath)}
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </IconButton>
+                          </div>
+                        </div>
+                        <div className="rounded-sm border border-line-hairline bg-subtle p-2 font-mono-code text-2xs text-ink-secondary break-all select-all">
+                          {activeRecord.originalPath}
+                        </div>
+                      </div>
+
+                      <div className="mg-inset-card p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-2xs font-semibold text-ink-primary">
+                            隔离快照与校验
+                          </span>
+                          {activeRecord.quarantinePath && (
+                            <IconButton
+                              label="复制隔离路径"
+                              onClick={() =>
+                                copyValue(
+                                  'qpath',
+                                  activeRecord.quarantinePath,
+                                  '已复制隔离快照路径'
+                                )
+                              }
+                            >
+                              {copiedKey === 'qpath' ? (
+                                <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              )}
+                            </IconButton>
+                          )}
+                        </div>
+                        <div className="rounded-sm border border-line-hairline bg-subtle p-2 font-mono-code text-2xs text-ink-tertiary break-all select-all">
+                          {activeRecord.quarantinePath || '快照文件已释放'}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-0.5 text-2xs">
+                          <span className="text-ink-tertiary shrink-0">SHA-256</span>
+                          {activeRecord.sha256 ? (
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={false}
+                              title="点击复制完整 SHA-256"
+                              onClick={() =>
+                                copyValue(
+                                  'sha',
+                                  activeRecord.sha256 ?? '',
+                                  '已复制 SHA-256 校验值'
+                                )
+                              }
+                              className="truncate font-mono-code text-ink-secondary hover:text-accent-ink transition-colors mg-focus"
+                            >
+                              {activeRecord.sha256.slice(0, 18)}…
+                            </button>
+                          ) : (
+                            <span className="text-ink-tertiary">未记录</span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
-                    {rec.status === 'quarantined' && (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={busyId === rec.id}
-                          onClick={() => handleRestore(rec.id)}
-                        >
-                          <RotateCcw className="h-3 w-3" strokeWidth={2} />
-                          恢复原位
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busyId === rec.id}
-                          onClick={() => setPurgeTarget(rec)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-danger" strokeWidth={1.75} />
-                        </Button>
+                    <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-line-hairline">
+                      {activeRecord.status === 'quarantined' ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={busyId === activeRecord.id}
+                            onClick={() => setPurgeTarget(activeRecord)}
+                          >
+                            <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                            永久删除
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={busyId === activeRecord.id}
+                            onClick={() => void handleRestore(activeRecord.id)}
+                          >
+                            <RotateCcw className="h-3 w-3" strokeWidth={2} />
+                            恢复原位
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              copyValue(
+                                'orig-foot',
+                                activeRecord.originalPath,
+                                '已复制原始路径'
+                              )
+                            }
+                          >
+                            <Copy className="h-3 w-3" strokeWidth={1.75} />
+                            复制原路径
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onRevealPath(activeRecord.originalPath)}
+                          >
+                            <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
+                            访达定位
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-1 items-center justify-center">
+                    <EmptyState
+                      icon={<Archive className="h-5 w-5" strokeWidth={1.75} />}
+                      title="暂无选中记录"
+                      description="点击左侧任意隔离记录查看完整路径与校验信息。"
+                    />
+                  </div>
+                )
+              ) : activeEvent ? (
+                <>
+                  <div className="space-y-2.5">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <Badge tone={activeEvent.dismissed ? 'neutral' : activeEvent.severity}>
+                          {activeEvent.dismissed ? '已读' : '新增'}
+                        </Badge>
+                        <span className="font-num text-2xs text-ink-tertiary">
+                          {formatTimeShort(activeEvent.createdAt)}
+                        </span>
+                      </div>
+                      <h3 className="text-xs font-semibold text-ink-primary leading-snug">
+                        {activeEvent.title}
+                      </h3>
+                    </div>
+
+                    <div className="mg-inset-card p-2.5 space-y-1.5">
+                      <div className="text-2xs font-semibold text-ink-primary">变更详情</div>
+                      <p className="text-xs leading-relaxed text-ink-secondary break-words">
+                        {activeEvent.detail}
+                      </p>
+                    </div>
+
+                    {activeEvent.targetId && (
+                      <div className="mg-inset-card p-2.5 space-y-1.5">
+                        <div className="text-2xs font-semibold text-ink-primary">关联标识</div>
+                        <div className="rounded-sm border border-line-hairline bg-subtle p-2 font-mono-code text-2xs text-ink-secondary break-all select-all">
+                          {activeEvent.targetId}
+                        </div>
                       </div>
                     )}
                   </div>
-                ))}
-              </div>
-            )
-          ) : filteredEvents.length === 0 ? (
-            <EmptyState
-              icon={<ShieldCheck className="h-5 w-5" strokeWidth={1.75} />}
-              title={events.length === 0 ? '暂无启动项变更记录' : '没有匹配的变更记录'}
-              description={
-                events.length === 0
-                  ? '当有新的开机启动项被写入系统时，会在这里记录时间和路径。'
-                  : '尝试清空搜索词或切换已读筛选。'
-              }
-            />
-          ) : (
-            <div className="divide-y divide-line-hairline">
-              {filteredEvents.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="flex items-center justify-between gap-2.5 py-2.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Badge tone={ev.dismissed ? 'neutral' : ev.severity}>
-                        {ev.dismissed ? '已读' : '新增'}
-                      </Badge>
-                      <span className="font-medium text-ink-primary">{ev.title}</span>
-                      <span className="text-2xs text-ink-tertiary tabular-nums">
-                        {formatTimeShort(ev.createdAt)}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-2xs text-ink-tertiary">{ev.detail}</p>
-                  </div>
-                  {!ev.dismissed && (
-                    <Button size="sm" variant="ghost" onClick={() => onDismissEvent(ev.id)}>
-                      标记已读
+
+                  <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-line-hairline">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        copyValue(
+                          'ev-detail',
+                          `${activeEvent.title}\n${formatTimeShort(activeEvent.createdAt)}\n${activeEvent.detail}`,
+                          '已复制变更详情'
+                        )
+                      }
+                    >
+                      <Copy className="h-3 w-3" strokeWidth={1.75} />
+                      复制详情
                     </Button>
-                  )}
+                    {!activeEvent.dismissed && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => void onDismissEvent(activeEvent.id)}
+                      >
+                        标记已读
+                      </Button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-1 items-center justify-center">
+                  <EmptyState
+                    icon={<Bell className="h-5 w-5" strokeWidth={1.75} />}
+                    title="暂无选中变更"
+                    description="点击左侧任意变更记录查看完整详情。"
+                  />
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+              )}
+            </aside>
+          </div>
+        </section>
 
-      {/* Right Quarantine Summary & Safety Drawer */}
-      <aside className="mg-scroll-pane w-72 shrink-0 border-l border-line bg-inspector p-3 space-y-2.5">
-        <div className="mg-inset-card p-3 space-y-2.5">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
-            <h2 className="text-sm font-semibold text-ink-primary">安全隔离说明</h2>
-          </div>
-          <p className="text-xs leading-relaxed text-ink-secondary">
-            禁用的启动项、卸载的应用和清理的缓存都会先暂存在这里，确认无误后再手动清空。
-          </p>
-          <div className="grid grid-cols-2 gap-2 text-xs font-num">
-            <div className="mg-subtile px-2.5 py-2">
-              <div className="text-2xs text-ink-tertiary">当前暂存</div>
-              <div className="mt-0.5 text-base font-semibold text-ink-primary">
-                {activeQuarantineCount} 项
-              </div>
-            </div>
-            <div className="mg-subtile px-2.5 py-2">
-              <div className="text-2xs text-ink-tertiary">占用空间</div>
-              <div className="mt-0.5 text-base font-semibold text-ink-primary">
-                {formatBytes(activeQuarantineBytes)}
-              </div>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 text-center font-num text-2xs">
-            <div className="mg-subtile py-1.5">
-              <div className="text-ink-tertiary">暂存</div>
-              <div className="font-semibold text-warn">{activeQuarantineCount}</div>
-            </div>
-            <div className="mg-subtile py-1.5">
-              <div className="text-ink-tertiary">已恢复</div>
-              <div className="font-semibold text-ok">{restoredCount}</div>
-            </div>
-            <div className="mg-subtile py-1.5">
-              <div className="text-ink-tertiary">已删除</div>
-              <div className="font-semibold text-ink-secondary">{purgedCount}</div>
-            </div>
-          </div>
-        </div>
-
-        {diagnostics && (
-          <div className="mg-inset-card p-3 space-y-2 text-xs font-num">
-            <div className="flex items-center gap-1.5 font-semibold text-ink-primary">
-              <Database className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-              本地账本状态
-            </div>
-            <div className="flex items-center justify-between text-2xs">
-              <span className="text-ink-tertiary">SQLite 完整性</span>
-              <span className="inline-flex items-center gap-1 font-medium text-ok">
-                <CheckCircle2 className="h-3 w-3" strokeWidth={2} />
-                {diagnostics.dbIntegrityOk ? '正常' : '异常'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-2xs">
-              <span className="text-ink-tertiary">数据库体积</span>
-              <span className="font-medium text-ink-primary">
-                {formatBytes(diagnostics.dbSizeBytes)}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <div className="mg-inset-card p-3 space-y-2.5">
-          <div className="text-xs font-semibold text-ink-primary">快捷操作</div>
-          {diagnostics?.quarantineDir && (
+        {/* Band 3: Balanced 3-Column Diagnostics & Quick Access Strip */}
+        <section className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+          {/* Card 1: Local DB & Integrity */}
+          <div className="mg-card p-3 flex flex-col justify-between gap-2.5">
             <div className="space-y-2">
-              <div className="rounded-sm border border-line bg-subtle p-2.5 font-mono-code text-2xs text-ink-tertiary break-all select-all">
-                {diagnostics.quarantineDir}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
+                  <Database className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                  本地数据库与完整性
+                </div>
+                {diagnostics && (
+                  <Badge tone={diagnostics.dbIntegrityOk ? 'safe' : 'danger'}>
+                    <CheckCircle2 className="h-3 w-3" strokeWidth={2} />
+                    {diagnostics.dbIntegrityOk ? '正常' : '异常'}
+                  </Badge>
+                )}
               </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="w-full"
-                onClick={() => onRevealPath(diagnostics.quarantineDir)}
-              >
-                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                在访达中打开隔离箱
-              </Button>
+              <div className="flex items-center justify-between text-2xs font-num">
+                <span className="text-ink-tertiary">SQLite WAL 体积</span>
+                <span className="font-semibold text-ink-primary">
+                  {diagnostics ? formatBytes(diagnostics.dbSizeBytes) : '—'}
+                </span>
+              </div>
+              <div className="rounded-sm border border-line-hairline bg-subtle p-2 font-mono-code text-2xs text-ink-tertiary break-all select-all">
+                {diagnostics?.dbPath ?? '~/.mavltguard/mavltguard.db'}
+              </div>
             </div>
-          )}
-          <Button size="sm" variant="ghost" className="w-full" onClick={onOpenSettings}>
-            <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
-            前往偏好设置
-          </Button>
-        </div>
-      </aside>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="w-full"
+              disabled={!diagnostics?.dbPath}
+              onClick={() => diagnostics?.dbPath && onRevealPath(diagnostics.dbPath)}
+            >
+              <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+              访达打开数据库
+            </Button>
+          </div>
+
+          {/* Card 2: Quarantine Guarantee */}
+          <div className="mg-card p-3 flex flex-col justify-between gap-2.5">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
+                  <ShieldCheck className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                  隔离区与恢复保障
+                </div>
+                <IconButton
+                  label="复制隔离箱目录"
+                  disabled={!diagnostics?.quarantineDir}
+                  onClick={() =>
+                    diagnostics?.quarantineDir &&
+                    copyValue('qdir', diagnostics.quarantineDir, '已复制隔离箱目录路径')
+                  }
+                >
+                  {copiedKey === 'qdir' ? (
+                    <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </IconButton>
+              </div>
+              <p className="text-2xs leading-relaxed text-ink-secondary">
+                移入隔离箱前自动校验并记录原路径，支持原位回滚。
+              </p>
+              <div className="rounded-sm border border-line-hairline bg-subtle p-2 font-mono-code text-2xs text-ink-tertiary break-all select-all">
+                {diagnostics?.quarantineDir ?? '~/.mavltguard/quarantine'}
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="w-full"
+              disabled={!diagnostics?.quarantineDir}
+              onClick={() => diagnostics?.quarantineDir && onRevealPath(diagnostics.quarantineDir)}
+            >
+              <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+              打开隔离箱
+            </Button>
+          </div>
+
+          {/* Card 3: Quick Navigation */}
+          <div className="mg-card p-3 flex flex-col gap-2">
+            <div className="text-xs font-semibold text-ink-primary">快捷前往</div>
+            <div className="space-y-1.5 flex-1 flex flex-col justify-between">
+              <div
+                data-composite-row="true"
+                role="button"
+                tabIndex={0}
+                onClick={() => onNavigate('storage')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') onNavigate('storage')
+                }}
+                className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+              >
+                <span className="flex items-center gap-2 text-xs font-medium text-ink-primary">
+                  <HardDrive className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                  空间清理
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
+              </div>
+
+              <div
+                data-composite-row="true"
+                role="button"
+                tabIndex={0}
+                onClick={() => onNavigate('startup')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') onNavigate('startup')
+                }}
+                className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+              >
+                <span className="flex items-center gap-2 text-xs font-medium text-ink-primary">
+                  <Package className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                  应用与启动项
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
+              </div>
+
+              <div
+                data-composite-row="true"
+                role="button"
+                tabIndex={0}
+                onClick={onOpenSettings}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') onOpenSettings()
+                }}
+                className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+              >
+                <span className="flex items-center gap-2 text-xs font-medium text-ink-primary">
+                  <Settings className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={1.75} />
+                  偏好设置
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
 
       <ConfirmDialog
         open={!!purgeTarget}

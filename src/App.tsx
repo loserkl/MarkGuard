@@ -1309,6 +1309,7 @@ export function App() {
                 onDismissAllEvents={handleDismissAllEvents}
                 onRevealPath={handleRevealPath}
                 onOpenSettings={openSettingsModal}
+                onNavigate={navigateTo}
                 onNotify={notify}
               />
             )}
