@@ -353,7 +353,7 @@ export function NetworkView({
       </div>
 
       {/* Pure-White Right Detail Drawer */}
-      <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-window">
+      <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-inspector">
         {activeApp ? (
           <>
             <div className="px-4 pt-4 pb-1.5">
@@ -457,7 +457,7 @@ export function NetworkView({
               )}
             </div>
 
-            <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
+            <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
               <Button
                 size="md"
                 variant="ghost"

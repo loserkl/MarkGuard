@@ -31,6 +31,9 @@ export default {
         },
         subtle: 'var(--bg-subtle)',
         selected: 'var(--bg-selected)',
+        navActive: 'var(--bg-nav-active)',
+        segTrack: 'var(--bg-seg-track)',
+        segActive: 'var(--bg-seg-active)',
         hover: 'var(--bg-hover)',
         input: 'var(--bg-input)',
         popover: 'var(--bg-popover)',
@@ -51,6 +54,7 @@ export default {
         accent: {
           DEFAULT: 'var(--accent)',
           hover: 'var(--accent-hover)',
+          ink: 'var(--accent-ink)',
           soft: 'var(--accent-soft)',
           mid: 'var(--accent-mid)',
           bd: 'var(--accent-bd)'

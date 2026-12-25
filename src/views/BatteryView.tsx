@@ -239,7 +239,7 @@ export function BatteryView({
               <div
                 role="tablist"
                 aria-label="防休眠模式"
-                className="grid grid-cols-2 rounded-sm border border-line bg-sidebar p-0.5 text-xs"
+                className="grid grid-cols-2 rounded-sm border border-line bg-segTrack p-0.5 text-xs"
               >
                 <button
                   type="button"
@@ -248,7 +248,7 @@ export function BatteryView({
                   onClick={() => setAwakeMode('display')}
                   className={`rounded-xs py-1.5 font-medium transition-colors mg-focus ${
                     awakeMode === 'display'
-                      ? 'bg-window text-ink-primary shadow-sm'
+                      ? 'bg-segActive text-ink-primary shadow-sm'
                       : 'text-ink-tertiary hover:text-ink-primary'
                   }`}
                 >
@@ -261,7 +261,7 @@ export function BatteryView({
                   onClick={() => setAwakeMode('system')}
                   className={`rounded-xs py-1.5 font-medium transition-colors mg-focus ${
                     awakeMode === 'system'
-                      ? 'bg-window text-ink-primary shadow-sm'
+                      ? 'bg-segActive text-ink-primary shadow-sm'
                       : 'text-ink-tertiary hover:text-ink-primary'
                   }`}
                 >

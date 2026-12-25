@@ -560,7 +560,7 @@ export function StartupView({
       </div>
 
       {/* Pure-White Right Detail Drawer */}
-      <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-window">
+      <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-inspector">
         {tab === 'apps' ? (
           activeInstalledApp ? (
             (() => {
@@ -703,7 +703,7 @@ export function StartupView({
                     })}
                   </div>
 
-                  <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
+                  <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
                     <Button
                       size="md"
                       variant="ghost"
@@ -980,7 +980,7 @@ export function StartupView({
                 )}
               </div>
 
-              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
+              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
                 <Button
                   size="md"
                   variant="ghost"
@@ -1079,7 +1079,7 @@ export function StartupView({
                   })}
                 </div>
 
-                <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
+                <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
                   <Button
                     size="md"
                     variant="primary"

@@ -607,7 +607,7 @@ export function ProcessesView({
 
       {/* Pure-White Right Detail Drawer */}
       {tab !== 'sleep' && (
-        <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-window">
+        <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-inspector">
           {tab === 'apps' ? (
             activeGroup ? (
               <>
@@ -815,7 +815,7 @@ export function ProcessesView({
                   )}
                 </div>
 
-                <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
+                <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
                   {activeGroup.isProtected ? (
                     <span className="text-2xs text-ink-tertiary flex items-center gap-1.5">
                       <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -935,7 +935,7 @@ export function ProcessesView({
                 </div>
               </div>
 
-              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
+              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-inspector px-4">
                 {activePort.isProtected ? (
                   <span className="text-2xs text-ink-tertiary">系统内置服务端口，禁止关闭</span>
                 ) : (

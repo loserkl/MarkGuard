@@ -11,10 +11,10 @@ interface BadgeProps {
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   safe: 'bg-ok-soft text-ok border border-ok-bd',
-  info: 'bg-accent-soft text-accent border border-accent-bd',
+  info: 'bg-accent-soft text-accent-ink border border-accent-bd',
   warn: 'bg-warn-soft text-warn border border-warn-bd',
   danger: 'bg-danger-soft text-danger border border-danger-bd',
-  accent: 'bg-accent-soft text-accent border border-accent-bd',
+  accent: 'bg-accent-soft text-accent-ink border border-accent-bd',
   violet: 'bg-violet-soft text-violet border border-line',
   neutral: 'bg-subtle text-ink-secondary border border-line-hairline'
 }

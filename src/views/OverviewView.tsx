@@ -202,7 +202,7 @@ export function OverviewView({
                   <div
                     role="tablist"
                     aria-label="切换图表时间窗口"
-                    className="hidden sm:inline-flex items-center rounded-sm border border-line bg-sidebar p-0.5 text-2xs font-num"
+                    className="hidden sm:inline-flex items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs font-num"
                   >
                     {([30, 60] as const).map((n) => (
                       <button
@@ -213,7 +213,7 @@ export function OverviewView({
                         onClick={() => setChartSlots(n)}
                         className={`rounded-xs px-2 py-1 font-medium transition-colors mg-focus ${
                           chartSlots === n
-                            ? 'bg-window text-ink-primary shadow-sm'
+                            ? 'bg-segActive text-ink-primary shadow-sm'
                             : 'text-ink-tertiary hover:text-ink-primary'
                         }`}
                       >
@@ -225,7 +225,7 @@ export function OverviewView({
                   <div
                     role="tablist"
                     aria-label="切换图表维度"
-                    className="inline-flex items-center rounded-sm border border-line bg-sidebar p-0.5 text-2xs"
+                    className="inline-flex items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
                   >
                     <button
                       type="button"
@@ -234,7 +234,7 @@ export function OverviewView({
                       onClick={() => setChartMode('memory')}
                       className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
                         chartMode === 'memory'
-                          ? 'bg-window text-ink-primary shadow-sm'
+                          ? 'bg-segActive text-ink-primary shadow-sm'
                           : 'text-ink-tertiary hover:text-ink-primary'
                       }`}
                     >
@@ -247,7 +247,7 @@ export function OverviewView({
                       onClick={() => setChartMode('network')}
                       className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
                         chartMode === 'network'
-                          ? 'bg-window text-ink-primary shadow-sm'
+                          ? 'bg-segActive text-ink-primary shadow-sm'
                           : 'text-ink-tertiary hover:text-ink-primary'
                       }`}
                     >

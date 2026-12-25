@@ -809,7 +809,7 @@ export function App() {
             onClick={() => setView(item.id)}
             className={`flex h-8 w-full items-center justify-between rounded-sm px-2.5 text-xs transition-colors mg-focus ${
               active
-                ? 'bg-selected text-ink-primary font-semibold'
+                ? 'bg-navActive text-ink-primary font-semibold'
                 : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
             }`}
           >
@@ -853,7 +853,7 @@ export function App() {
                 src={appIconImg}
                 alt="MavltGuard"
                 draggable={false}
-                className="h-6 w-6 shrink-0 rounded-xs select-none"
+                className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line select-none"
               />
               <span className="font-display truncate text-sm font-semibold text-ink-primary">
                 MavltGuard
@@ -908,7 +908,7 @@ export function App() {
               <div
                 role="tablist"
                 aria-label="外观主题"
-                className="grid grid-cols-3 rounded-sm border border-line bg-subtle p-0.5 text-2xs"
+                className="grid grid-cols-3 rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
               >
                 {(
                   [
@@ -925,7 +925,7 @@ export function App() {
                     onClick={() => void handleSavePrefs({ ...prefs, theme: mode })}
                     className={`rounded-xs py-1 font-medium transition-colors mg-focus ${
                       prefs.theme === mode
-                        ? 'bg-card text-ink-primary shadow-sm'
+                        ? 'bg-segActive text-ink-primary shadow-sm'
                         : 'text-ink-tertiary hover:text-ink-primary'
                     }`}
                   >

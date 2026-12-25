@@ -239,7 +239,7 @@ export function AuditSettingsView({
       </div>
 
       {/* Right Preferences & About Drawer */}
-      <aside className="mg-scroll-pane w-96 shrink-0 border-l border-line bg-window divide-y divide-line-hairline">
+      <aside className="mg-scroll-pane w-96 shrink-0 border-l border-line bg-inspector divide-y divide-line-hairline">
         <div className="px-4 py-4 space-y-3">
           <div className="flex items-center gap-2">
             <Sliders className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
