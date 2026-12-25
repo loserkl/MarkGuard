@@ -52,7 +52,9 @@ interface ProcessesViewProps {
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onStopAppGroup: (appName: string, pids: number[], force: boolean) => Promise<void>
   onOpenLocalPort: (port: number) => Promise<void>
+  onOpenAppBundle: (appPath: string) => void
   onRevealPath: (path: string) => void
+  onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 export function ProcessesView({
@@ -63,7 +65,9 @@ export function ProcessesView({
   onStopProcess,
   onStopAppGroup,
   onOpenLocalPort,
-  onRevealPath
+  onOpenAppBundle,
+  onRevealPath,
+  onNotify
 }: ProcessesViewProps) {
   const [tab, setTab] = useState<SubTab>('apps')
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all')
@@ -806,6 +810,45 @@ export function ProcessesView({
                         </p>
                       </div>
 
+                      {(() => {
+                        const groupPorts = (snapshot?.ports ?? []).filter((p) =>
+                          activeGroup.pids.includes(p.pid)
+                        )
+                        if (groupPorts.length === 0) return null
+                        return (
+                          <div className="mg-inset-card p-3 space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <h3 className="text-xs font-semibold text-ink-primary">
+                                正在监听的端口
+                              </h3>
+                              <Badge tone="neutral">{groupPorts.length}</Badge>
+                            </div>
+                            <div className="divide-y divide-line-hairline">
+                              {groupPorts.slice(0, 6).map((p) => (
+                                <div
+                                  key={`${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`}
+                                  className="flex items-center justify-between gap-2 py-1.5 text-2xs"
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="font-mono-code font-semibold text-ink-primary tabular-nums">
+                                      :{p.port}
+                                    </span>
+                                    <Badge tone={p.risk}>{p.exposure}</Badge>
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => void onOpenLocalPort(p.port)}
+                                  >
+                                    浏览器打开
+                                  </Button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })()}
+
                       {(activeGroup.bundlePath || activeGroup.processes[0]?.exePath) && (
                         <div className="mg-inset-card p-3 space-y-1.5">
                           <div className="flex items-center justify-between">
@@ -869,6 +912,23 @@ export function ProcessesView({
                     </div>
                   ) : (
                     <div className="mg-inset-card divide-y divide-line-hairline px-3">
+                      <div className="flex items-center justify-between py-2 text-2xs">
+                        <span className="font-medium text-ink-tertiary">
+                          共 {activeGroup.processes.length} 个子进程
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            const pidText = activeGroup.pids.join(', ')
+                            void navigator.clipboard.writeText(pidText)
+                            onNotify('ok', `已复制全部 PID（${activeGroup.pids.length} 个）`)
+                          }}
+                        >
+                          <Copy className="h-3 w-3" strokeWidth={1.75} />
+                          复制全部 PID
+                        </Button>
+                      </div>
                       {activeGroup.processes.map((proc) => {
                         const share =
                           activeGroup.totalMemoryBytes > 0
@@ -943,6 +1003,15 @@ export function ProcessesView({
                       >
                         访达显示
                       </Button>
+                      {activeGroup.bundlePath && activeGroup.bundlePath.endsWith('.app') && (
+                        <Button
+                          size="md"
+                          variant="secondary"
+                          onClick={() => onOpenAppBundle(activeGroup.bundlePath ?? '')}
+                        >
+                          启动应用
+                        </Button>
+                      )}
                       <Button
                         size="md"
                         variant="danger"
@@ -1010,6 +1079,23 @@ export function ProcessesView({
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-semibold text-ink-primary">监听信息</h3>
                     <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          const matched = (snapshot?.groups ?? []).find((g) =>
+                            g.pids.includes(activePort.pid)
+                          )
+                          if (matched) {
+                            setTab('apps')
+                            setSelectedGroupId(matched.groupId)
+                          } else {
+                            onNotify('info', '未找到对应应用分组')
+                          }
+                        }}
+                      >
+                        定位应用
+                      </Button>
                       <Button
                         size="sm"
                         variant="ghost"

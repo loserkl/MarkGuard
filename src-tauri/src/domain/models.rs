@@ -335,6 +335,8 @@ pub struct AppPreferences {
     pub health_alerts_enabled: bool,
     #[serde(default = "default_low_disk_gb")]
     pub low_disk_alert_gb: u32,
+    #[serde(default = "default_true")]
+    pub show_floating_ball: bool,
 }
 
 impl Default for AppPreferences {
@@ -349,8 +351,28 @@ impl Default for AppPreferences {
             power_mode: "eco".to_string(),
             health_alerts_enabled: true,
             low_disk_alert_gb: 15,
+            show_floating_ball: true,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FloatBallVitals {
+    pub cpu_percent: f32,
+    pub memory_percent: f32,
+    pub memory_used_bytes: u64,
+    pub memory_total_bytes: u64,
+    pub memory_pressure_level: String,
+    pub upload_bps: u64,
+    pub download_bps: u64,
+    pub battery_percent: Option<u8>,
+    pub battery_charging: bool,
+    pub disk_available_bytes: u64,
+    pub caffeinate_active: bool,
+    pub system_muted: Option<bool>,
+    pub unread_alert_count: usize,
+    pub theme: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,6 +433,10 @@ pub struct BatteryPowerSnapshot {
     pub battery_display_sleep_mins: Option<u32>,
     pub ac_display_sleep_mins: Option<u32>,
     pub low_power_mode: Option<bool>,
+    #[serde(default)]
+    pub power_nap: Option<bool>,
+    #[serde(default)]
+    pub system_sleep_mins: Option<u32>,
     pub sleep_assertions: Vec<SleepAssertion>,
 }
 
@@ -459,12 +485,48 @@ pub struct LargeFileItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TrashSummary {
+    pub size_bytes: u64,
+    pub item_count: usize,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StorageInsightSnapshot {
     pub volume: DiskVolumeInfo,
     pub categories: Vec<StorageCleanCategory>,
     pub large_files: Vec<LargeFileItem>,
     pub total_cleanable_bytes: u64,
+    #[serde(default)]
+    pub trash_summary: Option<TrashSummary>,
     pub captured_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkInterfaceInfo {
+    pub name: String,
+    pub ipv4: Option<String>,
+    pub ipv6: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostsFileEntry {
+    pub ip: String,
+    pub hostnames: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkEnvSnapshot {
+    pub dns_servers: Vec<String>,
+    pub interfaces: Vec<NetworkInterfaceInfo>,
+    pub hosts_entries: Vec<HostsFileEntry>,
+    pub hosts_path: String,
+    pub proxy_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -588,6 +650,12 @@ pub struct HardwareProfile {
     pub disable_screenshot_shadow: bool,
     #[serde(default)]
     pub wifi_enabled: Option<bool>,
+    #[serde(default)]
+    pub show_finder_pathbar: bool,
+    #[serde(default)]
+    pub dock_autohide: bool,
+    #[serde(default)]
+    pub system_muted: Option<bool>,
     pub caffeinate_active: bool,
     pub dns_flush_command: String,
     pub volumes: Vec<MountedVolumeInfo>,
@@ -606,4 +674,7 @@ pub struct LaptopToolResult {
     pub show_file_extensions: Option<bool>,
     pub disable_screenshot_shadow: Option<bool>,
     pub wifi_enabled: Option<bool>,
+    pub show_finder_pathbar: Option<bool>,
+    pub dock_autohide: Option<bool>,
+    pub system_muted: Option<bool>,
 }

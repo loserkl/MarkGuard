@@ -28,6 +28,7 @@ import type {
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { TwoToneBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
@@ -62,6 +63,7 @@ interface StartupViewProps {
   onQuarantineResidues: (appName: string, paths: string[]) => Promise<boolean>
   onToggleTrustedLabel: (label: string) => Promise<void>
   onStopAppGroup: (appName: string, pids: number[], force: boolean) => Promise<void>
+  onOpenAppBundle: (appPath: string) => void
   onOpenSystemPane: (pane: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -86,6 +88,7 @@ export function StartupView({
   onQuarantineResidues,
   onToggleTrustedLabel,
   onStopAppGroup,
+  onOpenAppBundle,
   onOpenSystemPane,
   onRevealPath,
   onNotify
@@ -440,6 +443,30 @@ export function StartupView({
                     {label}
                   </button>
                 ))}
+                {installedApps.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto"
+                    onClick={() => {
+                      const rows = installedApps.map(
+                        (a) =>
+                          `| ${a.name} | ${a.version ?? '—'} | ${formatBytes(a.appSizeBytes)} | ${formatBytes(a.dataSizeBytes)} | ${formatBytes(a.totalSizeBytes)} |`
+                      )
+                      const md = [
+                        `# 已安装应用清单 (${installedApps.length} 款)`,
+                        ``,
+                        `| 应用 | 版本 | 本体 | 数据 | 合计 |`,
+                        `| --- | --- | ---: | ---: | ---: |`,
+                        ...rows
+                      ].join('\n')
+                      void navigator.clipboard.writeText(md)
+                      onNotify('ok', `已复制 ${installedApps.length} 款应用清单`)
+                    }}
+                  >
+                    导出清单
+                  </Button>
+                )}
               </>
             )}
 
@@ -829,6 +856,29 @@ export function StartupView({
                       </div>
                     )}
 
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-2xs font-num">
+                        <span className="text-ink-tertiary">
+                          本体 {formatBytes(activeInstalledApp.appSizeBytes)}
+                        </span>
+                        <span className="text-ink-secondary">
+                          关联数据 {formatBytes(activeInstalledApp.dataSizeBytes)}
+                        </span>
+                      </div>
+                      <TwoToneBar
+                        primaryPercent={
+                          activeInstalledApp.totalSizeBytes > 0
+                            ? (activeInstalledApp.appSizeBytes / activeInstalledApp.totalSizeBytes) * 100
+                            : 0
+                        }
+                        secondaryPercent={
+                          activeInstalledApp.totalSizeBytes > 0
+                            ? (activeInstalledApp.dataSizeBytes / activeInstalledApp.totalSizeBytes) * 100
+                            : 0
+                        }
+                      />
+                    </div>
+
                     <div className="flex items-center gap-2 pt-1">
                       <Button
                         size="sm"
@@ -926,6 +976,13 @@ export function StartupView({
                       onClick={() => onRevealPath(activeInstalledApp.appPath)}
                     >
                       访达显示
+                    </Button>
+                    <Button
+                      size="md"
+                      variant="secondary"
+                      onClick={() => onOpenAppBundle(activeInstalledApp.appPath)}
+                    >
+                      启动应用
                     </Button>
                     <Button
                       size="md"

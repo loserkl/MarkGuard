@@ -9,6 +9,7 @@ import {
   HardDrive,
   Monitor,
   MonitorOff,
+  Orbit,
   ShieldCheck,
   Sparkles,
   Zap
@@ -37,6 +38,8 @@ interface OverviewViewProps {
   livePaused: boolean
   caffeinateActive: boolean
   pureDesktopActive: boolean
+  systemDarkMode: boolean
+  floatingBallActive: boolean
   onRunCheckup: () => void
   onNavigate: (view: NavView) => void
   onOpenApp: (groupId: string) => void
@@ -44,7 +47,9 @@ interface OverviewViewProps {
   onOpenOrphanStartups: () => void
   onOpenSystemPane: (pane: string) => void
   onToggleKeepAwake: () => Promise<void>
+  onToggleFloatingBall: () => void
   onExecuteQuickAction: (actionId: string) => void
+  onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 function splitMetricParts(formatted: string): { whole: string; dec: string; unit: string } {
@@ -67,6 +72,8 @@ export function OverviewView({
   livePaused,
   caffeinateActive,
   pureDesktopActive,
+  systemDarkMode,
+  floatingBallActive,
   onRunCheckup,
   onNavigate,
   onOpenApp,
@@ -74,7 +81,9 @@ export function OverviewView({
   onOpenOrphanStartups,
   onOpenSystemPane,
   onToggleKeepAwake,
-  onExecuteQuickAction
+  onToggleFloatingBall,
+  onExecuteQuickAction,
+  onNotify
 }: OverviewViewProps) {
   const [chartMode, setChartMode] = useState<'memory' | 'network'>('memory')
   const [chartSlots, setChartSlots] = useState<30 | 60>(30)
@@ -358,6 +367,22 @@ export function OverviewView({
             >
               <Globe className="h-3 w-3" strokeWidth={1.75} />
               刷新 DNS
+            </Button>
+            <Button
+              size="sm"
+              variant={floatingBallActive ? 'accent' : 'secondary'}
+              onClick={onToggleFloatingBall}
+            >
+              <Orbit className="h-3 w-3" strokeWidth={1.75} />
+              {floatingBallActive ? '悬浮球已开' : '小浮球'}
+            </Button>
+            <Button
+              size="sm"
+              variant={systemDarkMode ? 'accent' : 'secondary'}
+              onClick={() => onExecuteQuickAction('toggle_system_dark_mode')}
+            >
+              <Monitor className="h-3 w-3" strokeWidth={1.75} />
+              {systemDarkMode ? '系统深色' : '系统浅色'}
             </Button>
             <Button
               size="sm"
@@ -650,6 +675,36 @@ export function OverviewView({
                 <Badge tone={actionableCount > 0 ? 'warn' : 'safe'}>
                   {actionableCount > 0 ? `${actionableCount} 项需关注` : '状态正常'}
                 </Badge>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const topLines = topSix.slice(0, 5).map(
+                      (g, i) =>
+                        `${i + 1}. ${g.displayName} — ${formatBytes(g.totalMemoryBytes)} · CPU ${formatPercent(g.totalCpuPercent)}`
+                    )
+                    const findLines = (checkup?.findings ?? []).map(
+                      (f) => `- [${f.risk}] ${f.title}：${f.detail}`
+                    )
+                    const report = [
+                      `# MavltGuard 本机健康报告`,
+                      `- 主机：${overview?.hostName ?? '—'} (${overview?.osName ?? ''} ${overview?.osVersion ?? ''})`,
+                      `- CPU：${overview ? formatPercent(overview.cpuPercent) : '—'} · 物理内存：${overview ? `${formatBytes(overview.memoryUsedBytes)} / ${formatBytes(overview.memoryTotalBytes)}` : '—'}`,
+                      `- 磁盘可用：${overview ? formatBytes(overview.diskAvailableBytes) : '—'} · 电池：${overview?.batteryPercent !== null && overview?.batteryPercent !== undefined ? `${overview.batteryPercent}%` : '外接供电'}`,
+                      `- 安全评分：${score} / 100（暴露端口 ${overview?.exposedPortCount ?? 0}，失效启动项 ${overview?.orphanStartupCount ?? 0}）`,
+                      ``,
+                      `## 资源占用 Top 5`,
+                      ...(topLines.length > 0 ? topLines : ['- 暂无数据']),
+                      ``,
+                      `## 检查发现`,
+                      ...(findLines.length > 0 ? findLines : ['- 当前未发现异常项'])
+                    ].join('\n')
+                    void navigator.clipboard.writeText(report)
+                    onNotify('ok', '已复制 Markdown 健康报告')
+                  }}
+                >
+                  导出报告
+                </Button>
                 <Button size="sm" variant="accent" disabled={runningCheckup} onClick={onRunCheckup}>
                   <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
                   {runningCheckup ? '检查中…' : '系统检查'}

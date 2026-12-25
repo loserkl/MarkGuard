@@ -1,5 +1,6 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, Monitor, Moon, Pause, Play, RefreshCw, Search, Sun } from 'lucide-react'
+import { listen } from '@tauri-apps/api/event'
+import { Bell, Monitor, Moon, Orbit, Pause, Play, RefreshCw, Search, Sun } from 'lucide-react'
 import { CommandPalette } from './components/CommandPalette'
 import { ALL_NAV, Sidebar } from './components/Sidebar'
 import { extractErrorMessage, guardApi } from './lib/api'
@@ -16,6 +17,7 @@ import type {
   HardwareProfile,
   InstalledAppSummary,
   NavView,
+  NetworkEnvSnapshot,
   NetworkRadarSnapshot,
   ProcessesAndPortsSnapshot,
   RollbackRecord,
@@ -50,7 +52,8 @@ const DEFAULT_PREFS: AppPreferences = {
   showMenubarMetrics: true,
   powerMode: 'eco',
   healthAlertsEnabled: true,
-  lowDiskAlertGb: 15
+  lowDiskAlertGb: 15,
+  showFloatingBall: true
 }
 
 function nowClockLabel(): string {
@@ -105,6 +108,8 @@ export function App() {
   const [startupItems, setStartupItems] = useState<StartupItem[]>([])
   const [residueGroups, setResidueGroups] = useState<AppResidueGroup[]>([])
   const [networkSnap, setNetworkSnap] = useState<NetworkRadarSnapshot | null>(null)
+  const [networkEnv, setNetworkEnv] = useState<NetworkEnvSnapshot | null>(null)
+  const [loadingNetworkEnv, setLoadingNetworkEnv] = useState(false)
   const [firewallApps, setFirewallApps] = useState<FirewallBlockedApp[]>([])
   const [events, setEvents] = useState<SentinelEvent[]>([])
   const [rollbackRecords, setRollbackRecords] = useState<RollbackRecord[]>([])
@@ -247,6 +252,29 @@ export function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [toggleRail, loadSettingsMeta, navigateTo])
+
+  useEffect(() => {
+    let unlistenNav: (() => void) | undefined
+    let unlistenPrefs: (() => void) | undefined
+    void listen<NavView>('mavltguard:navigate', (ev) => {
+      if (ev.payload && ALL_NAV.some((n) => n.id === ev.payload)) {
+        navigateTo(ev.payload)
+      }
+    }).then((fn) => {
+      unlistenNav = fn
+    })
+    void listen<AppPreferences>('mavltguard:prefs-updated', (ev) => {
+      if (ev.payload) {
+        setPrefs(ev.payload)
+      }
+    }).then((fn) => {
+      unlistenPrefs = fn
+    })
+    return () => {
+      if (unlistenNav) unlistenNav()
+      if (unlistenPrefs) unlistenPrefs()
+    }
+  }, [navigateTo])
 
   const loadOverview = useCallback(
     async (includeNet = false) => {
@@ -437,6 +465,18 @@ export function App() {
     }
   }, [])
 
+  const loadNetworkEnv = useCallback(async () => {
+    setLoadingNetworkEnv(true)
+    try {
+      const env = await guardApi.getNetworkEnvironment()
+      setNetworkEnv(env)
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingNetworkEnv(false)
+    }
+  }, [])
+
   const loadNetwork = useCallback(
     async (silent = false) => {
       if (!silent) setLoadingNetwork(true)
@@ -520,6 +560,7 @@ export function App() {
       if (startupItems.length === 0) void loadStartup()
     } else if (view === 'network') {
       if (!networkSnap) void loadNetwork(false)
+      if (!networkEnv) void loadNetworkEnv()
       void loadFirewallApps()
     } else if (view === 'audit') void loadAudit()
   }, [
@@ -531,6 +572,7 @@ export function App() {
     installedApps.length,
     startupItems.length,
     networkSnap,
+    networkEnv,
     loadProcesses,
     loadBattery,
     loadStorage,
@@ -538,6 +580,7 @@ export function App() {
     loadInstalledApps,
     loadStartup,
     loadNetwork,
+    loadNetworkEnv,
     loadFirewallApps,
     loadAudit
   ])
@@ -667,7 +710,10 @@ export function App() {
           systemDarkMode: res.systemDarkMode ?? prev.systemDarkMode,
           showFileExtensions: res.showFileExtensions ?? prev.showFileExtensions,
           disableScreenshotShadow: res.disableScreenshotShadow ?? prev.disableScreenshotShadow,
-          wifiEnabled: res.wifiEnabled ?? prev.wifiEnabled
+          wifiEnabled: res.wifiEnabled ?? prev.wifiEnabled,
+          showFinderPathbar: res.showFinderPathbar ?? prev.showFinderPathbar,
+          dockAutohide: res.dockAutohide ?? prev.dockAutohide,
+          systemMuted: res.systemMuted ?? prev.systemMuted
         }
       })
       if (action === 'eject_volume') {
@@ -692,10 +738,16 @@ export function App() {
       await handleRunCheckup()
       return
     }
+    if (actionId === 'toggle_floating_ball') {
+      await handleToggleFloatingBall()
+      return
+    }
     if (
       actionId === 'toggle_desktop_icons' ||
       actionId === 'toggle_hidden_files' ||
-      actionId === 'toggle_system_dark_mode'
+      actionId === 'toggle_system_dark_mode' ||
+      actionId === 'toggle_finder_pathbar' ||
+      actionId === 'toggle_mute'
     ) {
       let current = hardwareProfile
       if (!current) {
@@ -710,12 +762,35 @@ export function App() {
         await handleRunLaptopTool('toggle_desktop_icons', !current.showDesktopIcons)
       } else if (actionId === 'toggle_hidden_files') {
         await handleRunLaptopTool('toggle_hidden_files', !current.showHiddenFiles)
-      } else {
+      } else if (actionId === 'toggle_system_dark_mode') {
         await handleRunLaptopTool('toggle_system_dark_mode', !current.systemDarkMode)
+      } else if (actionId === 'toggle_finder_pathbar') {
+        await handleRunLaptopTool('toggle_finder_pathbar', !current.showFinderPathbar)
+      } else {
+        await handleRunLaptopTool('toggle_mute', !(current.systemMuted ?? false))
       }
       return
     }
     await handleRunLaptopTool(actionId)
+  }
+
+  const handleToggleFloatingBall = async () => {
+    try {
+      const next = await guardApi.toggleFloatingBall(!prefs.showFloatingBall)
+      setPrefs((prev) => ({ ...prev, showFloatingBall: next }))
+      notify('ok', next ? '已显示桌面悬浮球' : '已隐藏桌面悬浮球')
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleOpenAppBundle = async (appPath: string) => {
+    try {
+      await guardApi.openAppBundle(appPath)
+      notify('ok', '正在启动应用')
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
   }
 
   const handleChangeLargeFilter = (nextScope: string, nextMinMb: number) => {
@@ -845,6 +920,38 @@ export function App() {
     }
   }
 
+  const handleBatchRollback = async (recordIds: string[]) => {
+    let okCount = 0
+    for (const id of recordIds) {
+      try {
+        await guardApi.rollbackAction(id)
+        okCount += 1
+      } catch {
+        // Continue remaining items
+      }
+    }
+    await loadAudit()
+    await loadOverview()
+    if (okCount > 0) notify('ok', `已批量恢复 ${okCount} 项至原位`)
+    else notify('danger', '批量恢复失败，请重试')
+  }
+
+  const handleBatchPurgeRecords = async (recordIds: string[]) => {
+    let okCount = 0
+    for (const id of recordIds) {
+      try {
+        await guardApi.purgeQuarantineRecord(id)
+        okCount += 1
+      } catch {
+        // Continue remaining items
+      }
+    }
+    await loadAudit()
+    await loadOverview()
+    if (okCount > 0) notify('info', `已批量永久删除 ${okCount} 项隔离记录`)
+    else notify('danger', '批量删除失败，请重试')
+  }
+
   const handlePurgeAllQuarantined = async () => {
     try {
       const [count, bytes] = await guardApi.purgeAllQuarantined()
@@ -927,6 +1034,7 @@ export function App() {
       void loadStartup()
     } else if (view === 'network') {
       void loadNetwork(false)
+      void loadNetworkEnv()
       void loadFirewallApps()
     } else {
       void loadAudit()
@@ -1063,6 +1171,17 @@ export function App() {
 
               <IconButton
                 surface="subtle"
+                label={prefs.showFloatingBall ? '隐藏桌面悬浮球' : '显示桌面悬浮球'}
+                onClick={() => void handleToggleFloatingBall()}
+              >
+                <Orbit
+                  className={`h-3.5 w-3.5 ${prefs.showFloatingBall ? 'text-accent' : ''}`}
+                  strokeWidth={1.75}
+                />
+              </IconButton>
+
+              <IconButton
+                surface="subtle"
                 label={`外观主题（当前：${prefs.theme === 'light' ? '浅色' : prefs.theme === 'dark' ? '深色' : '跟随系统'}）`}
                 onClick={cycleTheme}
               >
@@ -1077,7 +1196,7 @@ export function App() {
             </div>
           </header>
 
-          <main className="min-h-0 flex-1 overflow-hidden bg-window">
+          <main key={view} className="mg-view-enter min-h-0 flex-1 overflow-hidden bg-window">
             {view === 'overview' && (
               <OverviewView
                 overview={overview}
@@ -1091,6 +1210,8 @@ export function App() {
                   batterySnap?.caffeinateActive ?? hardwareProfile?.caffeinateActive ?? false
                 }
                 pureDesktopActive={hardwareProfile?.showDesktopIcons === false}
+                systemDarkMode={hardwareProfile?.systemDarkMode ?? false}
+                floatingBallActive={prefs.showFloatingBall}
                 onRunCheckup={handleRunCheckup}
                 onNavigate={navigateTo}
                 onOpenApp={jumpToApp}
@@ -1098,7 +1219,9 @@ export function App() {
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
                 onOpenSystemPane={handleOpenSystemPane}
                 onToggleKeepAwake={handleToggleOverviewKeepAwake}
+                onToggleFloatingBall={() => void handleToggleFloatingBall()}
                 onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
+                onNotify={notify}
               />
             )}
             {view === 'processes' && (
@@ -1117,7 +1240,9 @@ export function App() {
                 onStopProcess={handleStopProcess}
                 onStopAppGroup={handleStopAppGroup}
                 onOpenLocalPort={handleOpenLocalPort}
+                onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
                 onRevealPath={handleRevealPath}
+                onNotify={notify}
               />
             )}
             {view === 'battery' && (
@@ -1132,6 +1257,7 @@ export function App() {
                 onSetLowPowerMode={handleSetLowPowerMode}
                 onStopProcess={handleStopProcess}
                 onOpenSystemPane={handleOpenSystemPane}
+                onNotify={notify}
               />
             )}
             {view === 'storage' && (
@@ -1190,6 +1316,7 @@ export function App() {
                 onQuarantineResidues={handleQuarantineResidues}
                 onToggleTrustedLabel={handleToggleTrustedLabel}
                 onStopAppGroup={handleStopAppGroup}
+                onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
                 onOpenSystemPane={handleOpenSystemPane}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
@@ -1198,6 +1325,8 @@ export function App() {
             {view === 'network' && (
               <NetworkView
                 snapshot={networkSnap}
+                networkEnv={networkEnv}
+                loadingEnv={loadingNetworkEnv}
                 firewallApps={firewallApps}
                 firewallEnabled={checkup?.firewallEnabled ?? null}
                 telemetry={telemetry}
@@ -1206,8 +1335,11 @@ export function App() {
                 onToggleLivePaused={() => setLivePaused((v) => !v)}
                 onRefresh={() => {
                   void loadNetwork(false)
+                  void loadNetworkEnv()
                   void loadFirewallApps()
                 }}
+                onFlushDns={() => void handleRunLaptopTool('flush_dns')}
+                onRevealPath={handleRevealPath}
                 onStopProcess={handleStopProcess}
                 onBlockFirewall={handleBlockFirewall}
                 onUnblockFirewall={handleUnblockFirewall}
@@ -1221,12 +1353,15 @@ export function App() {
                 events={events}
                 diagnostics={diagnostics}
                 onRollback={handleRollback}
+                onBatchRollback={handleBatchRollback}
                 onPurgeRecord={handlePurgeRecord}
+                onBatchPurge={handleBatchPurgeRecords}
                 onPurgeAll={handlePurgeAllQuarantined}
                 onDismissEvent={handleDismissEvent}
                 onDismissAllEvents={handleDismissAllEvents}
                 onRevealPath={handleRevealPath}
                 onOpenSettings={openSettingsModal}
+                onNotify={notify}
               />
             )}
           </main>

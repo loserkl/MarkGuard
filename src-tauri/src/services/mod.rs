@@ -16,10 +16,10 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
-    HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult, ListeningPort,
-    NetworkAppSummary, NetworkConnection, NetworkRadarSnapshot, ProcessEntry,
-    ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent,
-    SleepAssertion, StartupItem, StorageInsightSnapshot, SystemOverview,
+    FloatBallVitals, HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult,
+    ListeningPort, NetworkAppSummary, NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot,
+    ProcessEntry, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics,
+    SentinelEvent, SleepAssertion, StartupItem, StorageInsightSnapshot, SystemOverview,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -54,6 +54,7 @@ struct KeepAwakeState {
 #[derive(Debug, Clone)]
 pub struct TrayVitals {
     pub show_menubar_metrics: bool,
+    pub show_floating_ball: bool,
     pub cpu_percent: f32,
     pub memory_used_bytes: u64,
     pub memory_pressure_level: String,
@@ -86,6 +87,7 @@ pub struct GuardServices {
     startup_cache: Mutex<Option<(Instant, Vec<StartupItem>)>>,
     alert_cooldowns: Mutex<HashMap<String, Instant>>,
     window_visible: AtomicBool,
+    float_ball_visible: AtomicBool,
 }
 
 impl GuardServices {
@@ -113,6 +115,7 @@ impl GuardServices {
             startup_cache: Mutex::new(None),
             alert_cooldowns: Mutex::new(HashMap::new()),
             window_visible: AtomicBool::new(true),
+            float_ball_visible: AtomicBool::new(false),
         })
     }
 
@@ -122,6 +125,14 @@ impl GuardServices {
 
     pub fn is_window_visible(&self) -> bool {
         self.window_visible.load(Ordering::Relaxed)
+    }
+
+    pub fn set_float_ball_visible(&self, visible: bool) {
+        self.float_ball_visible.store(visible, Ordering::Relaxed);
+    }
+
+    pub fn is_float_ball_visible(&self) -> bool {
+        self.float_ball_visible.load(Ordering::Relaxed)
     }
 
     pub fn invalidate_process_cache(&self) {
@@ -642,6 +653,7 @@ impl GuardServices {
             },
             health_alerts_enabled: prefs.health_alerts_enabled,
             low_disk_alert_gb: prefs.low_disk_alert_gb.clamp(5, 200),
+            show_floating_ball: prefs.show_floating_ball,
         };
         self.db.save_preferences(&clamped)
     }
@@ -729,6 +741,7 @@ impl GuardServices {
         let (caffeinate_active, _, _) = self.keep_awake_status();
         TrayVitals {
             show_menubar_metrics: prefs.show_menubar_metrics,
+            show_floating_ball: self.is_float_ball_visible(),
             cpu_percent: hw.cpu_percent,
             memory_used_bytes: hw.memory_used_bytes,
             memory_pressure_level: mem.pressure_level,
@@ -739,6 +752,53 @@ impl GuardServices {
             caffeinate_active,
             show_desktop_icons,
         }
+    }
+
+    /// Lightweight floating ball telemetry (zero heavy subprocesses).
+    pub fn get_float_vitals(&self) -> FloatBallVitals {
+        let prefs = self.db.load_preferences().unwrap_or_default();
+        let hw = self.platform.host_hardware();
+        let mem = self.platform.get_memory_pressure();
+        let batt = self.platform.get_battery_power_cached(20);
+        let disk = self.platform.get_disk_volume();
+        let (caffeinate_active, _, _) = self.keep_awake_status();
+        let (upload_bps, download_bps) = self
+            .net_tracker
+            .lock()
+            .map(|t| (t.last_total_up_bps, t.last_total_down_bps))
+            .unwrap_or((0, 0));
+        let memory_percent = if hw.memory_total_bytes > 0 {
+            (hw.memory_used_bytes as f64 / hw.memory_total_bytes as f64 * 100.0) as f32
+        } else {
+            0.0
+        };
+        let unread_alert_count = self.db.unread_alert_count();
+        let system_muted = self.platform.is_system_muted();
+
+        FloatBallVitals {
+            cpu_percent: hw.cpu_percent,
+            memory_percent,
+            memory_used_bytes: hw.memory_used_bytes,
+            memory_total_bytes: hw.memory_total_bytes,
+            memory_pressure_level: mem.pressure_level,
+            upload_bps,
+            download_bps,
+            battery_percent: batt.present.then_some(batt.charge_percent),
+            battery_charging: batt.is_charging,
+            disk_available_bytes: disk.available_bytes,
+            caffeinate_active,
+            system_muted,
+            unread_alert_count,
+            theme: prefs.theme,
+        }
+    }
+
+    pub fn get_network_environment(&self) -> NetworkEnvSnapshot {
+        self.platform.get_network_environment()
+    }
+
+    pub fn open_app_bundle(&self, app_path: &str) -> GuardResult<()> {
+        self.platform.open_app_bundle(app_path)
     }
 
     pub fn get_battery_power(&self) -> BatteryPowerSnapshot {
@@ -860,164 +920,144 @@ impl GuardServices {
         flag: Option<bool>,
         value: Option<&str>,
     ) -> GuardResult<LaptopToolResult> {
+        let base = |msg: String| LaptopToolResult {
+            ok: true,
+            message: msg,
+            show_hidden_files: None,
+            show_desktop_icons: None,
+            screenshot_format: None,
+            system_dark_mode: None,
+            show_file_extensions: None,
+            disable_screenshot_shadow: None,
+            wifi_enabled: None,
+            show_finder_pathbar: None,
+            dock_autohide: None,
+            system_muted: None,
+        };
+
         match action {
             "toggle_hidden_files" => {
-                let next = flag.unwrap_or(false);
-                let updated = self.platform.toggle_hidden_files(next)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: if updated {
-                        "已开启显示隐藏文件，访达已刷新".to_string()
-                    } else {
-                        "已恢复隐藏系统文件，访达已刷新".to_string()
-                    },
-                    show_hidden_files: Some(updated),
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                let updated = self.platform.toggle_hidden_files(flag.unwrap_or(false))?;
+                let mut res = base(if updated {
+                    "已开启显示隐藏文件，访达已刷新".to_string()
+                } else {
+                    "已恢复隐藏系统文件，访达已刷新".to_string()
+                });
+                res.show_hidden_files = Some(updated);
+                Ok(res)
             }
             "toggle_desktop_icons" => {
-                let next = flag.unwrap_or(true);
-                let updated = self.platform.toggle_desktop_icons(next)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: if updated {
-                        "已恢复显示桌面图标".to_string()
-                    } else {
-                        "已隐藏桌面图标，适合开会投屏或录屏".to_string()
-                    },
-                    show_hidden_files: None,
-                    show_desktop_icons: Some(updated),
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                let updated = self.platform.toggle_desktop_icons(flag.unwrap_or(true))?;
+                let mut res = base(if updated {
+                    "已恢复显示桌面图标".to_string()
+                } else {
+                    "已隐藏桌面图标，适合开会投屏或录屏".to_string()
+                });
+                res.show_desktop_icons = Some(updated);
+                Ok(res)
             }
             "set_screenshot_format" => {
                 let fmt = value.unwrap_or("png");
                 let updated = self.platform.set_screenshot_format(fmt)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: format!("系统截图格式已切换为 {}", updated.to_ascii_uppercase()),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: Some(updated),
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                let mut res = base(format!(
+                    "系统截图格式已切换为 {}",
+                    updated.to_ascii_uppercase()
+                ));
+                res.screenshot_format = Some(updated);
+                Ok(res)
             }
             "toggle_system_dark_mode" => {
-                let next = flag.unwrap_or(false);
-                let updated = self.platform.toggle_system_dark_mode(next)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: if updated {
-                        "已切换为系统深色外观".to_string()
-                    } else {
-                        "已切换为系统浅色外观".to_string()
-                    },
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: Some(updated),
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                let updated = self
+                    .platform
+                    .toggle_system_dark_mode(flag.unwrap_or(false))?;
+                let mut res = base(if updated {
+                    "已切换为系统深色外观".to_string()
+                } else {
+                    "已切换为系统浅色外观".to_string()
+                });
+                res.system_dark_mode = Some(updated);
+                Ok(res)
             }
             "toggle_file_extensions" => {
-                let next = flag.unwrap_or(false);
-                let updated = self.platform.toggle_file_extensions(next)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: if updated {
-                        "已显示所有文件扩展名，访达已刷新".to_string()
-                    } else {
-                        "已隐藏默认文件扩展名，访达已刷新".to_string()
-                    },
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: Some(updated),
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                let updated = self
+                    .platform
+                    .toggle_file_extensions(flag.unwrap_or(false))?;
+                let mut res = base(if updated {
+                    "已显示所有文件扩展名，访达已刷新".to_string()
+                } else {
+                    "已隐藏默认文件扩展名，访达已刷新".to_string()
+                });
+                res.show_file_extensions = Some(updated);
+                Ok(res)
             }
             "toggle_screenshot_shadow" => {
-                let next = flag.unwrap_or(false);
-                let updated = self.platform.toggle_screenshot_shadow(next)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: if updated {
-                        "已去除窗口截图阴影".to_string()
-                    } else {
-                        "已恢复窗口截图阴影".to_string()
-                    },
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: Some(updated),
-                    wifi_enabled: None,
-                })
+                let updated = self
+                    .platform
+                    .toggle_screenshot_shadow(flag.unwrap_or(false))?;
+                let mut res = base(if updated {
+                    "已去除窗口截图阴影".to_string()
+                } else {
+                    "已恢复窗口截图阴影".to_string()
+                });
+                res.disable_screenshot_shadow = Some(updated);
+                Ok(res)
             }
             "toggle_wifi" => {
-                let next = flag.unwrap_or(true);
-                let updated = self.platform.toggle_wifi(next)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: if updated {
-                        "已开启 Wi-Fi".to_string()
-                    } else {
-                        "已关闭 Wi-Fi".to_string()
-                    },
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: Some(updated),
-                })
+                let updated = self.platform.toggle_wifi(flag.unwrap_or(true))?;
+                let mut res = base(if updated {
+                    "已开启 Wi-Fi".to_string()
+                } else {
+                    "已关闭 Wi-Fi".to_string()
+                });
+                res.wifi_enabled = Some(updated);
+                Ok(res)
+            }
+            "toggle_finder_pathbar" => {
+                let updated = self.platform.toggle_finder_pathbar(flag.unwrap_or(true))?;
+                let mut res = base(if updated {
+                    "已显示访达路径栏，访达已刷新".to_string()
+                } else {
+                    "已隐藏访达路径栏，访达已刷新".to_string()
+                });
+                res.show_finder_pathbar = Some(updated);
+                Ok(res)
+            }
+            "toggle_dock_autohide" => {
+                let updated = self.platform.toggle_dock_autohide(flag.unwrap_or(true))?;
+                let mut res = base(if updated {
+                    "已开启程序坞自动隐藏".to_string()
+                } else {
+                    "已关闭程序坞自动隐藏".to_string()
+                });
+                res.dock_autohide = Some(updated);
+                Ok(res)
+            }
+            "toggle_mute" => {
+                let updated = self.platform.toggle_mute(flag.unwrap_or(true))?;
+                let mut res = base(if updated {
+                    "已静音系统输出".to_string()
+                } else {
+                    "已取消系统静音".to_string()
+                });
+                res.system_muted = Some(updated);
+                Ok(res)
+            }
+            "strip_clipboard_formatting" => {
+                let chars = self.platform.strip_clipboard_formatting()?;
+                Ok(base(if chars == 0 {
+                    "当前剪贴板无文本内容".to_string()
+                } else {
+                    format!("已清除剪贴板富文本格式（保留 {chars} 字纯文本）")
+                }))
             }
             "open_system_pane" => {
                 let pane = value.unwrap_or("");
                 self.platform.open_system_pane(pane)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: "已打开系统设置".to_string(),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base("已打开系统设置".to_string()))
             }
             "sleep_display" => {
                 self.platform.sleep_display()?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: "正在息屏锁机".to_string(),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base("正在息屏锁机".to_string()))
             }
             "eject_volume" => {
                 let mount = value
@@ -1027,87 +1067,27 @@ impl GuardServices {
                         GuardError::InvalidInput("未指定要推出的磁盘路径".to_string())
                     })?;
                 let name = self.platform.eject_volume(mount)?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: format!("已安全推出磁盘「{name}」"),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base(format!("已安全推出磁盘「{name}」")))
             }
             "restart_finder" => {
                 self.platform.restart_desktop_shell("finder")?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: "已重启访达 (Finder)".to_string(),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base("已重启访达 (Finder)".to_string()))
             }
             "restart_dock" => {
                 self.platform.restart_desktop_shell("dock")?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: "已重启程序坞 (Dock)".to_string(),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base("已重启程序坞 (Dock)".to_string()))
             }
             "restart_menubar" => {
                 self.platform.restart_desktop_shell("menubar")?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: "已重启系统菜单栏 (SystemUIServer)".to_string(),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base("已重启系统菜单栏 (SystemUIServer)".to_string()))
             }
             "clear_clipboard" => {
                 self.platform.clear_clipboard()?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: "已清空系统剪贴板".to_string(),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base("已清空系统剪贴板".to_string()))
             }
             "flush_dns" => {
                 self.platform.flush_dns_cache()?;
-                Ok(LaptopToolResult {
-                    ok: true,
-                    message: "已刷新本机 DNS 解析缓存".to_string(),
-                    show_hidden_files: None,
-                    show_desktop_icons: None,
-                    screenshot_format: None,
-                    system_dark_mode: None,
-                    show_file_extensions: None,
-                    disable_screenshot_shadow: None,
-                    wifi_enabled: None,
-                })
+                Ok(base("已刷新本机 DNS 解析缓存".to_string()))
             }
             _ => Err(GuardError::InvalidInput(format!("未知工具操作: {action}"))),
         }

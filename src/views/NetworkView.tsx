@@ -2,16 +2,23 @@ import { useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  FolderOpen,
   Globe,
   Info,
   Layers,
   Radio,
   Search,
+  Server,
   Shield
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
 import { formatBytes, formatRate } from '../lib/format'
-import type { FirewallBlockedApp, NetworkRadarSnapshot, TelemetrySample } from '../lib/types'
+import type {
+  FirewallBlockedApp,
+  NetworkEnvSnapshot,
+  NetworkRadarSnapshot,
+  TelemetrySample
+} from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -22,12 +29,14 @@ import { EmptyState } from '../ui/EmptyState'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type NetFilter = 'all' | 'public' | 'proxy' | 'firewall'
+type NetFilter = 'all' | 'public' | 'proxy' | 'firewall' | 'env'
 type NetSort = 'traffic' | 'rate' | 'conns' | 'name'
 type DrawerTab = 'clusters' | 'about'
 
 interface NetworkViewProps {
   snapshot: NetworkRadarSnapshot | null
+  networkEnv: NetworkEnvSnapshot | null
+  loadingEnv: boolean
   firewallApps: FirewallBlockedApp[]
   firewallEnabled: boolean | null
   telemetry: TelemetrySample[]
@@ -35,6 +44,8 @@ interface NetworkViewProps {
   livePaused: boolean
   onToggleLivePaused: () => void
   onRefresh: () => void
+  onFlushDns: () => void
+  onRevealPath: (path: string) => void
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onBlockFirewall: (appName: string, exePath: string) => Promise<boolean>
   onUnblockFirewall: (appName: string, exePath: string) => Promise<boolean>
@@ -44,9 +55,13 @@ interface NetworkViewProps {
 
 export function NetworkView({
   snapshot,
+  networkEnv,
+  loadingEnv,
   firewallApps,
   firewallEnabled,
   telemetry,
+  onFlushDns,
+  onRevealPath,
   onStopProcess,
   onBlockFirewall,
   onUnblockFirewall,
@@ -220,6 +235,12 @@ export function NetworkView({
                   label: '防火墙拦截',
                   count: blockedFirewallApps.length,
                   icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'env',
+                  label: '本机配置',
+                  count: networkEnv?.dnsServers.length ?? 0,
+                  icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />
                 }
               ]}
             />
@@ -250,7 +271,7 @@ export function NetworkView({
                   className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                 />
               </div>
-              {filter !== 'firewall' && (
+              {filter !== 'firewall' && filter !== 'env' && (
                 <DropdownSelect
                   ariaLabel="联网排序方式"
                   value={sortBy}
@@ -267,7 +288,7 @@ export function NetworkView({
                 />
               )}
             </div>
-            {filter !== 'firewall' && (
+            {filter !== 'firewall' && filter !== 'env' && (
               <div className="flex items-center gap-3 text-2xs text-ink-tertiary">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-accent" />
@@ -281,7 +302,7 @@ export function NetworkView({
             )}
           </div>
 
-          {filter !== 'firewall' && snapshot && (
+          {filter !== 'firewall' && filter !== 'env' && snapshot && (
             <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
               <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
                 <span className="text-ink-tertiary">实时上传</span>
@@ -321,8 +342,135 @@ export function NetworkView({
           )}
         </div>
 
-        {/* Firewall Rules List OR Live Chart + Active Apps */}
-        {filter === 'firewall' ? (
+        {/* Firewall Rules List, Local Network Env, OR Live Chart + Active Apps */}
+        {filter === 'env' ? (
+          <div className="mg-scroll-pane flex-1 border-t border-line p-3.5 space-y-3">
+            <section className="mg-card p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-ink-primary">活跃 DNS 服务器</h2>
+                <Button size="sm" variant="secondary" onClick={onFlushDns}>
+                  刷新 DNS 缓存
+                </Button>
+              </div>
+              {loadingEnv && !networkEnv ? (
+                <div className="text-xs text-ink-tertiary">正在读取 DNS 配置…</div>
+              ) : (networkEnv?.dnsServers.length ?? 0) === 0 ? (
+                <div className="text-xs text-ink-tertiary">未检测到活跃 DNS 服务器</div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {(networkEnv?.dnsServers ?? []).map((ip) => (
+                    <button
+                      key={ip}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(ip)
+                        onNotify('ok', `已复制 DNS：${ip}`)
+                      }}
+                      className="mg-subtile cursor-pointer px-3 py-1.5 font-mono-code text-xs font-medium text-ink-primary hover:border-line-strong hover:bg-hover transition-colors mg-focus"
+                    >
+                      {ip}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {networkEnv?.proxySummary && (
+                <div className="pt-1 text-2xs text-ink-tertiary font-mono-code">
+                  当前系统代理：{networkEnv.proxySummary}
+                </div>
+              )}
+            </section>
+
+            <section className="mg-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+                <h2 className="text-sm font-semibold text-ink-primary">网络接口</h2>
+                <span className="text-2xs text-ink-tertiary font-num">
+                  {networkEnv?.interfaces.length ?? 0} 个接口
+                </span>
+              </div>
+              <div className="divide-y divide-line-hairline">
+                {(networkEnv?.interfaces ?? []).map((iface) => (
+                  <div
+                    key={iface.name}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono-code font-semibold text-ink-primary">
+                        {iface.name}
+                      </span>
+                      <Badge tone={iface.status === 'active' ? 'safe' : 'neutral'}>
+                        {iface.status === 'active' ? '活跃' : '未连接'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-2 min-w-0 font-mono-code text-2xs">
+                      {iface.ipv4 && (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          onClick={() => {
+                            void navigator.clipboard.writeText(iface.ipv4 ?? '')
+                            onNotify('ok', `已复制 IPv4：${iface.ipv4}`)
+                          }}
+                          className="cursor-pointer rounded-xs bg-subtle px-2 py-0.5 text-ink-primary hover:bg-selected transition-colors mg-focus"
+                        >
+                          {iface.ipv4}
+                        </button>
+                      )}
+                      {iface.ipv6 && (
+                        <span className="hidden sm:inline truncate max-w-44 text-ink-tertiary">
+                          {iface.ipv6}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="mg-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+                <h2 className="text-sm font-semibold text-ink-primary">自定义 Hosts 映射</h2>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onRevealPath(networkEnv?.hostsPath || '/etc/hosts')}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  访达打开
+                </Button>
+              </div>
+              {(networkEnv?.hostsEntries.length ?? 0) === 0 ? (
+                <div className="p-3 text-xs text-ink-tertiary">当前无自定义 Hosts 记录</div>
+              ) : (
+                <div className="divide-y divide-line-hairline">
+                  {(networkEnv?.hostsEntries ?? []).map((entry, idx) => (
+                    <button
+                      key={`${entry.ip}-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      onClick={() => {
+                        const line = `${entry.ip} ${entry.hostnames.join(' ')}`
+                        void navigator.clipboard.writeText(line)
+                        onNotify('ok', `已复制：${line}`)
+                      }}
+                      className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                    >
+                      <span className="font-mono-code font-medium text-ink-primary">
+                        {entry.ip}
+                      </span>
+                      <span className="truncate font-mono-code text-2xs text-ink-secondary">
+                        {entry.hostnames.join(', ')}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        ) : filter === 'firewall' ? (
           <div className="mg-scroll-pane flex-1 border-t border-line">
             {filteredFirewallApps.length === 0 ? (
               <EmptyState
@@ -473,7 +621,41 @@ export function NetworkView({
 
       {/* Pure-White Right Detail Drawer */}
       <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
-        {filter === 'firewall' ? (
+        {filter === 'env' ? (
+          <div className="p-3 space-y-2.5">
+            <div className="mg-inset-card p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <Server className="h-4 w-4 text-accent" strokeWidth={1.75} />
+                <h2 className="text-sm font-semibold text-ink-primary">环境摘要</h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2 font-num text-xs">
+                <div className="mg-subtile px-2.5 py-2">
+                  <div className="text-2xs text-ink-tertiary">DNS 服务器</div>
+                  <div className="text-base font-semibold text-ink-primary">
+                    {networkEnv?.dnsServers.length ?? 0}
+                  </div>
+                </div>
+                <div className="mg-subtile px-2.5 py-2">
+                  <div className="text-2xs text-ink-tertiary">自定义 Hosts</div>
+                  <div className="text-base font-semibold text-ink-primary">
+                    {networkEnv?.hostsEntries.length ?? 0}
+                  </div>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="w-full"
+                onClick={() => onOpenSystemPane('network')}
+              >
+                打开系统网络设置
+              </Button>
+            </div>
+            <div className="mg-inset-card p-3 text-2xs leading-relaxed text-ink-secondary">
+              点击任意 DNS、接口 IP 或 Hosts 条目即可直接复制到剪贴板，方便调试本机与局域网服务。
+            </div>
+          </div>
+        ) : filter === 'firewall' ? (
           <div className="p-3 space-y-2.5">
             <div className="mg-inset-card p-3 space-y-2.5">
               <div className="flex items-center gap-2">
@@ -570,6 +752,21 @@ export function NetworkView({
             <div className="mg-scroll-pane flex-1 p-3">
               {drawerTab === 'clusters' ? (
                 <div className="space-y-2.5">
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const text = activeApp.connections
+                          .map((c) => `${c.protocol} ${c.remoteAddr} (${c.providerLabel})`)
+                          .join('\n')
+                        void navigator.clipboard.writeText(text)
+                        onNotify('ok', `已复制 ${activeApp.connections.length} 条连接记录`)
+                      }}
+                    >
+                      复制全部连接
+                    </Button>
+                  </div>
                   {providerClusters.map((cluster) => (
                     <div key={cluster.provider} className="mg-inset-card p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between text-xs">

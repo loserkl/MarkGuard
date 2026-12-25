@@ -98,6 +98,7 @@ export function StorageView({
   const [cacheQuery, setCacheQuery] = useState('')
   const [devFilter, setDevFilter] = useState<'all' | 'idle' | 'node' | 'rust'>('all')
   const [largeSort, setLargeSort] = useState<'size' | 'date'>('size')
+  const [largeTypeFilter, setLargeTypeFilter] = useState<'all' | 'installer' | 'archive' | 'media' | 'other'>('all')
   const [confirmBatch, setConfirmBatch] = useState<{
     title: string
     label: string
@@ -313,13 +314,22 @@ export function StorageView({
   }, [devArtifacts, devFilter])
 
   const sortedLargeFiles = useMemo(() => {
-    const list = snapshot?.largeFiles ?? []
+    const classifyLargeKind = (name: string): 'installer' | 'archive' | 'media' | 'other' => {
+      const lower = name.toLowerCase()
+      if (/\.(dmg|pkg|app|iso|exe|msi)$/.test(lower)) return 'installer'
+      if (/\.(zip|tar|gz|tgz|7z|rar|bz2|xz)$/.test(lower)) return 'archive'
+      if (/\.(mp4|mov|mkv|avi|webm|mp3|wav|flac|png|jpg|jpeg|psd|heic|raw)$/.test(lower)) return 'media'
+      return 'other'
+    }
+    const list = (snapshot?.largeFiles ?? []).filter((f) =>
+      largeTypeFilter === 'all' ? true : classifyLargeKind(f.name) === largeTypeFilter
+    )
     return [...list].sort((a, b) =>
       largeSort === 'date'
         ? b.modifiedAt.localeCompare(a.modifiedAt)
         : b.sizeBytes - a.sizeBytes
     )
-  }, [snapshot, largeSort])
+  }, [snapshot, largeSort, largeTypeFilter])
 
   const selectAllCaches = () => {
     if (!snapshot) return
@@ -413,6 +423,23 @@ export function StorageView({
                   {formatBytes(largeTotal)}
                 </div>
               </button>
+              {snapshot?.trashSummary && (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  title="在访达中打开废纸篓"
+                  onClick={() => onRevealPath(snapshot.trashSummary?.path ?? '')}
+                  className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
+                >
+                  <div className="text-2xs text-ink-tertiary">
+                    废纸篓 ({snapshot.trashSummary.itemCount})
+                  </div>
+                  <div className="text-xs font-semibold text-warn">
+                    {formatBytes(snapshot.trashSummary.sizeBytes)}
+                  </div>
+                </button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -699,11 +726,37 @@ export function StorageView({
                   >
                     应用程序
                   </Button>
-                  {dirSnapshot && (
-                    <span className="hidden md:inline truncate font-mono-code text-2xs text-ink-tertiary">
-                      {dirSnapshot.currentPath}
-                    </span>
-                  )}
+                  {dirSnapshot && (() => {
+                    const segs = dirSnapshot.currentPath.split('/').filter(Boolean)
+                    return (
+                      <div className="hidden md:flex items-center gap-1 min-w-0 font-mono-code text-2xs text-ink-tertiary">
+                        {segs.map((seg, idx) => {
+                          const target = `/${segs.slice(0, idx + 1).join('/')}`
+                          const isLast = idx === segs.length - 1
+                          return (
+                            <span key={target} className="inline-flex items-center gap-1">
+                              <span>/</span>
+                              {isLast ? (
+                                <span className="font-medium text-ink-primary truncate max-w-40">
+                                  {seg}
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={false}
+                                  onClick={() => onInspectDir(target)}
+                                  className="cursor-pointer hover:text-accent-ink transition-colors mg-focus"
+                                >
+                                  {seg}
+                                </button>
+                              )}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    )
+                  })()}
                 </div>
                 <div className="text-xs text-ink-secondary font-num">
                   当前目录已统计{' '}
@@ -1062,6 +1115,30 @@ export function StorageView({
                         ]}
                         onChange={setLargeSort}
                       />
+                      {(
+                        [
+                          ['all', '全部'],
+                          ['installer', '安装包'],
+                          ['archive', '压缩包'],
+                          ['media', '媒体'],
+                          ['other', '其他']
+                        ] as const
+                      ).map(([k, label]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          role="tab"
+                          aria-selected={largeTypeFilter === k}
+                          onClick={() => setLargeTypeFilter(k)}
+                          className={`inline-flex h-7 items-center rounded-sm border px-2 text-2xs transition-colors mg-focus ${
+                            largeTypeFilter === k
+                              ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                              : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
                       {sortedLargeFiles.length > 0 && (
                         <Button size="sm" variant="ghost" onClick={toggleAllLarge}>
                           全选

@@ -15,10 +15,14 @@ export interface QuickActionDef {
 }
 
 const QUICK_ACTIONS: QuickActionDef[] = [
+  { id: 'toggle_floating_ball', label: '切换桌面悬浮球', hint: '显示或隐藏置顶浮球', keywords: 'float ball orb 悬浮球 小浮球' },
   { id: 'run_checkup', label: '系统体检', hint: '扫描端口与启动项', keywords: 'checkup audit 体检 安全 检查' },
   { id: 'sleep_display', label: '立即息屏锁机', hint: '离开座位快速息屏', keywords: 'sleep lock 息屏 锁屏' },
+  { id: 'toggle_mute', label: '切换系统静音', hint: '静音或恢复输出', keywords: 'mute sound 静音 声音' },
   { id: 'clear_clipboard', label: '清空系统剪贴板', hint: '清除密码与隐私', keywords: 'clipboard 剪贴板 清空' },
+  { id: 'strip_clipboard_formatting', label: '剪贴板去除格式', hint: '保留纯文本内容', keywords: 'plain text clipboard 去格式 纯文本' },
   { id: 'toggle_desktop_icons', label: '切换纯净桌面', hint: '显示或隐藏桌面图标', keywords: 'desktop 桌面 隐藏 纯净' },
+  { id: 'toggle_finder_pathbar', label: '切换访达路径栏', hint: '显示底部完整路径', keywords: 'finder path 访达 路径栏' },
   { id: 'toggle_hidden_files', label: '切换隐藏文件', hint: '访达显示配置文件', keywords: 'hidden 隐藏 文件' },
   { id: 'toggle_system_dark_mode', label: '切换系统深色外观', hint: '系统浅色 / 深色', keywords: 'dark light 深色 浅色 外观' },
   { id: 'flush_dns', label: '刷新 DNS 缓存', hint: '重置解析缓存', keywords: 'dns 缓存 刷新 网络' },

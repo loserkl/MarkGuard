@@ -337,3 +337,73 @@
   background-color: var(--scroll-hover);
   border-width: 2px;
 }
+
+/* Floating Ball Transparent Window & Micro-HUD Surfaces */
+html.mg-float-window,
+html.mg-float-window body,
+html.mg-float-window #root {
+  background: transparent !important;
+  overflow: hidden !important;
+}
+
+.mg-float-orb {
+  background: var(--hero-plate-bg);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--surface-sheen), var(--shadow-popover);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
+}
+
+.mg-float-orb:hover {
+  transform: scale(1.04);
+  box-shadow: var(--surface-sheen), var(--shadow-modal);
+}
+
+.mg-float-orb:active {
+  transform: scale(0.97);
+}
+
+.mg-float-panel {
+  background-color: var(--bg-popover);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--surface-sheen), var(--shadow-modal);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+@keyframes mgViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mg-view-enter {
+  animation: mgViewEnter 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mg-float-ring-accent {
+  stroke: var(--accent);
+}
+
+.mg-float-ring-warn {
+  stroke: var(--warn);
+}
+
+.mg-float-ring-danger {
+  stroke: var(--danger);
+}
+
+.mg-float-ring-track {
+  stroke: var(--line-default);
+}
+
+.mg-float-panel-enter {
+  animation: mgToastIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}

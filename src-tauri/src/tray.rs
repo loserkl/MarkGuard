@@ -2,11 +2,19 @@ use std::sync::Arc;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
 use crate::services::{GuardServices, TrayVitals};
 
 const TRAY_ID: &str = "mavltguard-tray";
+pub const FLOAT_BALL_LABEL: &str = "float-ball";
+pub const FLOAT_COLLAPSED_W: f64 = 88.0;
+pub const FLOAT_COLLAPSED_H: f64 = 88.0;
+pub const FLOAT_EXPANDED_W: f64 = 276.0;
+pub const FLOAT_EXPANDED_H: f64 = 320.0;
 
 /// Configures the native menu bar tray with live laptop vitals and quick maintenance actions.
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -19,6 +27,19 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             let id = event.id().as_ref();
             match id {
                 "show" => reveal_main_window(app),
+                "toggle_float_ball" => {
+                    if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
+                        let next = !svc.is_float_ball_visible();
+                        set_float_ball_visible(app, next);
+                        if let Ok(mut prefs) = svc.get_preferences() {
+                            prefs.show_floating_ball = next;
+                            let _ = svc.save_preferences(prefs.clone());
+                            let _ = app.emit("mavltguard:prefs-updated", &prefs);
+                        }
+                        let vitals = svc.get_tray_vitals();
+                        update_tray_vitals(app, &vitals);
+                    }
+                }
                 "quit" => app.exit(0),
                 "toggle_awake" => {
                     if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
@@ -167,6 +188,13 @@ fn build_tray_menu<R: Runtime>(
         let sep1 = PredefinedMenuItem::separator(app)?;
         let show_item =
             MenuItem::with_id(app, "show", "打开 MavltGuard 主窗口", true, None::<&str>)?;
+        let float_label = if v.show_floating_ball {
+            "隐藏桌面悬浮球"
+        } else {
+            "显示桌面悬浮球"
+        };
+        let float_item =
+            MenuItem::with_id(app, "toggle_float_ball", float_label, true, None::<&str>)?;
         let awake_label = if v.caffeinate_active {
             "关闭保持亮屏防休眠"
         } else {
@@ -200,6 +228,7 @@ fn build_tray_menu<R: Runtime>(
                 &status2,
                 &sep1,
                 &show_item,
+                &float_item,
                 &awake_item,
                 &desktop_item,
                 &clip_item,
@@ -226,6 +255,126 @@ pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = win.show();
         let _ = win.set_focus();
     }
+}
+
+pub fn reveal_main_window_to<R: Runtime>(app: &AppHandle<R>, target_view: Option<&str>) {
+    reveal_main_window(app);
+    if let Some(view) = target_view {
+        let _ = app.emit_to("main", "mavltguard:navigate", view);
+    }
+}
+
+pub fn ensure_float_ball_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
+    if let Some(existing) = app.get_webview_window(FLOAT_BALL_LABEL) {
+        return Ok(existing);
+    }
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        FLOAT_BALL_LABEL,
+        WebviewUrl::App("index.html?window=float-ball".into()),
+    )
+    .title("MavltGuard 悬浮球")
+    .inner_size(FLOAT_COLLAPSED_W, FLOAT_COLLAPSED_H)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .resizable(false)
+    .skip_taskbar(true)
+    .visible(false)
+    .visible_on_all_workspaces(true)
+    .build()?;
+
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let mon_x = mon_pos.x as f64 / scale;
+        let mon_y = mon_pos.y as f64 / scale;
+        let mon_w = mon_size.width as f64 / scale;
+        let mon_h = mon_size.height as f64 / scale;
+        let init_x = (mon_x + mon_w - FLOAT_COLLAPSED_W - 28.0).max(mon_x + 24.0);
+        let init_y = (mon_y + mon_h - FLOAT_COLLAPSED_H - 96.0).max(mon_y + 24.0);
+        let _ = win.set_position(LogicalPosition::new(init_x, init_y));
+    }
+
+    Ok(win)
+}
+
+pub fn set_float_ball_visible<R: Runtime>(app: &AppHandle<R>, visible: bool) -> bool {
+    if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
+        svc.set_float_ball_visible(visible);
+    }
+    if visible {
+        if let Ok(win) = ensure_float_ball_window(app) {
+            let _ = win.set_size(LogicalSize::new(FLOAT_COLLAPSED_W, FLOAT_COLLAPSED_H));
+            let _ = win.show();
+        }
+    } else if let Some(win) = app.get_webview_window(FLOAT_BALL_LABEL) {
+        let _ = win.hide();
+    }
+    visible
+}
+
+pub fn set_float_ball_expanded<R: Runtime>(
+    app: &AppHandle<R>,
+    expanded: bool,
+) -> tauri::Result<()> {
+    let Some(win) = app.get_webview_window(FLOAT_BALL_LABEL) else {
+        return Ok(());
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let cur_pos = win.outer_position().ok();
+    let cur_size = win.outer_size().ok();
+    let (target_w, target_h) = if expanded {
+        (FLOAT_EXPANDED_W, FLOAT_EXPANDED_H)
+    } else {
+        (FLOAT_COLLAPSED_W, FLOAT_COLLAPSED_H)
+    };
+
+    if let (Some(pos), Some(sz)) = (cur_pos, cur_size) {
+        let cur_x = pos.x as f64 / scale;
+        let cur_y = pos.y as f64 / scale;
+        let cur_w = sz.width as f64 / scale;
+        let cur_h = sz.height as f64 / scale;
+
+        let mut next_x = cur_x;
+        let mut next_y = cur_y;
+
+        if let Ok(Some(monitor)) = win.current_monitor() {
+            let mscale = monitor.scale_factor();
+            let mp = monitor.position();
+            let ms = monitor.size();
+            let mx = mp.x as f64 / mscale;
+            let my = mp.y as f64 / mscale;
+            let mw = ms.width as f64 / mscale;
+            let mh = ms.height as f64 / mscale;
+
+            let center_x = cur_x + cur_w / 2.0;
+            let center_y = cur_y + cur_h / 2.0;
+
+            if center_x >= mx + mw / 2.0 {
+                next_x = cur_x + cur_w - target_w;
+            }
+            if center_y >= my + mh / 2.0 {
+                next_y = cur_y + cur_h - target_h;
+            }
+
+            let min_x = mx + 12.0;
+            let min_y = my + 32.0;
+            let max_x = (mx + mw - target_w - 12.0).max(min_x);
+            let max_y = (my + mh - target_h - 12.0).max(min_y);
+            next_x = next_x.clamp(min_x, max_x);
+            next_y = next_y.clamp(min_y, max_y);
+        }
+
+        win.set_size(LogicalSize::new(target_w, target_h))?;
+        let _ = win.set_position(LogicalPosition::new(next_x, next_y));
+    } else {
+        win.set_size(LogicalSize::new(target_w, target_h))?;
+    }
+    Ok(())
 }
 
 /// Human-centered ergonomics: never hide an occluded window; focus it first.

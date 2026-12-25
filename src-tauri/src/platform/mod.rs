@@ -4,8 +4,8 @@ use crate::domain::error::GuardResult;
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
     DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, ListeningPort, ProcessEntry, SleepAssertion, StartupItem,
-    StorageInsightSnapshot,
+    InstalledAppSummary, ListeningPort, NetworkEnvSnapshot, ProcessEntry, SleepAssertion,
+    StartupItem, StorageInsightSnapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -118,6 +118,8 @@ pub trait PlatformProbe: Send + Sync {
             battery_display_sleep_mins: None,
             ac_display_sleep_mins: None,
             low_power_mode: None,
+            power_nap: None,
+            system_sleep_mins: None,
             sleep_assertions: Vec::new(),
         }
     }
@@ -164,6 +166,7 @@ pub trait PlatformProbe: Send + Sync {
             categories: Vec::new(),
             large_files: Vec::new(),
             total_cleanable_bytes: 0,
+            trash_summary: None,
             captured_at: String::new(),
         })
     }
@@ -217,6 +220,9 @@ pub trait PlatformProbe: Send + Sync {
             show_file_extensions: false,
             disable_screenshot_shadow: false,
             wifi_enabled: None,
+            show_finder_pathbar: false,
+            dock_autohide: false,
+            system_muted: None,
             caffeinate_active: false,
             dns_flush_command: "ipconfig /flushdns".to_string(),
             volumes: Vec::new(),
@@ -290,6 +296,35 @@ pub trait PlatformProbe: Send + Sync {
     }
     fn set_launch_at_login(&self, enabled: bool) -> GuardResult<bool> {
         Ok(enabled)
+    }
+    fn get_network_environment(&self) -> NetworkEnvSnapshot {
+        NetworkEnvSnapshot {
+            dns_servers: Vec::new(),
+            interfaces: Vec::new(),
+            hosts_entries: Vec::new(),
+            hosts_path: "/etc/hosts".to_string(),
+            proxy_summary: None,
+        }
+    }
+    fn open_app_bundle(&self, _app_path: &str) -> GuardResult<()> {
+        Err(crate::domain::error::GuardError::ProbeFailed(
+            "当前平台暂不支持快捷启动应用".to_string(),
+        ))
+    }
+    fn toggle_finder_pathbar(&self, show: bool) -> GuardResult<bool> {
+        Ok(show)
+    }
+    fn toggle_dock_autohide(&self, autohide: bool) -> GuardResult<bool> {
+        Ok(autohide)
+    }
+    fn toggle_mute(&self, muted: bool) -> GuardResult<bool> {
+        Ok(muted)
+    }
+    fn is_system_muted(&self) -> Option<bool> {
+        None
+    }
+    fn strip_clipboard_formatting(&self) -> GuardResult<usize> {
+        Ok(0)
     }
 }
 

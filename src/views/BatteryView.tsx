@@ -42,6 +42,7 @@ interface BatteryViewProps {
   onSetLowPowerMode: (enabled: boolean) => Promise<void>
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onOpenSystemPane: (pane: string) => void
+  onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 export function BatteryView({
@@ -52,11 +53,13 @@ export function BatteryView({
   onSetKeepAwake,
   onSetLowPowerMode,
   onStopProcess,
-  onOpenSystemPane
+  onOpenSystemPane,
+  onNotify
 }: BatteryViewProps) {
   const [busyAwake, setBusyAwake] = useState(false)
   const [busyLpm, setBusyLpm] = useState(false)
   const [awakeMode, setAwakeMode] = useState<'display' | 'system'>('display')
+  const [customMins, setCustomMins] = useState('90')
   const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
 
@@ -171,12 +174,40 @@ export function BatteryView({
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">电池健康度</span>
-              <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!snapshot?.present}
+                  onClick={() => {
+                    if (!snapshot) return
+                    const wearMah = Math.max(0, snapshot.designCapacityMah - snapshot.maxCapacityMah)
+                    const text = [
+                      `# MavltGuard 电池健康报告`,
+                      `- 当前电量：${snapshot.chargePercent}%（${snapshot.isCharging ? '充电中' : snapshot.externalConnected ? '外接供电' : '电池放电'}）`,
+                      `- 健康度：${snapshot.healthPercent.toFixed(1)}%（最大 ${snapshot.maxCapacityMah} / 设计 ${snapshot.designCapacityMah} mAh，已损耗 ${wearMah} mAh）`,
+                      `- 循环次数：${snapshot.cycleCount} / 1000`,
+                      `- 实时功耗：${Math.abs(snapshot.powerWatts).toFixed(1)} W · 温度 ${snapshot.temperatureC.toFixed(1)}°C`,
+                      `- 息屏策略：电池 ${snapshot.batteryDisplaySleepMins ?? '—'}m / 电源 ${snapshot.acDisplaySleepMins ?? '—'}m · Power Nap：${snapshot.powerNap === true ? '开启' : snapshot.powerNap === false ? '关闭' : '—'}`
+                    ].join('\n')
+                    void navigator.clipboard.writeText(text)
+                    onNotify('ok', '已复制电池健康报告')
+                  }}
+                >
+                  复制报告
+                </Button>
+                <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
+              </div>
             </div>
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-xl font-semibold text-ink-primary">
                 {snapshot?.present ? `${health.toFixed(1)}%` : '—'}
               </span>
+              {snapshot?.present && snapshot.designCapacityMah > snapshot.maxCapacityMah && (
+                <span className="text-2xs text-ink-tertiary font-num">
+                  损耗 {snapshot.designCapacityMah - snapshot.maxCapacityMah} mAh
+                </span>
+              )}
             </div>
             <TwoToneBar primaryPercent={health} />
             <div className="text-2xs text-ink-tertiary font-num">
@@ -213,15 +244,16 @@ export function BatteryView({
               <span className="font-display text-xl font-semibold text-ink-primary">
                 {snapshot?.present ? snapshot.cycleCount : '—'}
               </span>
-              <span className="text-xs font-medium text-ink-tertiary">次循环</span>
+              <span className="text-xs font-medium text-ink-tertiary">/ 1000 次</span>
             </div>
-            <div className="pt-1.5 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
+            <MicroBar
+              percent={Math.min(100, ((snapshot?.cycleCount ?? 0) / 1000) * 100)}
+              tone={(snapshot?.cycleCount ?? 0) >= 800 ? 'danger' : (snapshot?.cycleCount ?? 0) >= 500 ? 'ink' : 'emerald'}
+            />
+            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
               <span>温度 {snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'}</span>
               <span className="font-medium text-ink-secondary">
-                {snapshot?.batteryDisplaySleepMins !== null &&
-                snapshot?.batteryDisplaySleepMins !== undefined
-                  ? `息屏 ${snapshot.batteryDisplaySleepMins}/${snapshot.acDisplaySleepMins ?? '—'}m`
-                  : snapshot?.thermalStatus ?? '正常'}
+                {snapshot?.thermalStatus ?? '正常'}
               </span>
             </div>
           </div>
@@ -354,6 +386,30 @@ export function BatteryView({
                   {snapshot?.caffeinateActive ? '关闭' : '持续'}
                 </Button>
               </div>
+              <div className="flex items-center gap-1.5 pt-0.5">
+                <input
+                  type="number"
+                  min={5}
+                  max={720}
+                  value={customMins}
+                  onChange={(e) => setCustomMins(e.target.value)}
+                  aria-label="自定义防休眠分钟数"
+                  className="h-7 w-20 rounded-sm border border-line bg-window px-2 text-xs font-num text-ink-primary mg-focus"
+                />
+                <span className="text-2xs text-ink-tertiary">分钟</span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAwake}
+                  onClick={() => {
+                    const parsed = Math.min(720, Math.max(5, Number(customMins) || 60))
+                    setCustomMins(String(parsed))
+                    void handleKeepAwake(true, parsed)
+                  }}
+                >
+                  定时开启
+                </Button>
+              </div>
             </div>
 
             {snapshot?.lowPowerMode !== null && snapshot?.lowPowerMode !== undefined && (
@@ -414,12 +470,15 @@ export function BatteryView({
                   </div>
                 </div>
                 <div className="mg-subtile px-2.5 py-1.5">
-                  <div className="text-2xs text-ink-tertiary">息屏策略</div>
+                  <div className="text-2xs text-ink-tertiary">息屏 / 休眠</div>
                   <div className="text-xs font-semibold text-ink-primary">
                     {snapshot?.batteryDisplaySleepMins !== null &&
                     snapshot?.batteryDisplaySleepMins !== undefined
-                      ? `${snapshot.batteryDisplaySleepMins}/${snapshot.acDisplaySleepMins ?? '—'}m`
+                      ? `${snapshot.batteryDisplaySleepMins}m / ${snapshot.systemSleepMins ?? '—'}m`
                       : '默认'}
+                    {snapshot?.powerNap !== null && snapshot?.powerNap !== undefined
+                      ? ` · Nap ${snapshot.powerNap ? '开' : '关'}`
+                      : ''}
                   </div>
                 </div>
               </div>

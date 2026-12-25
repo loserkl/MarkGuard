@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,9 +18,10 @@ use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageEntry,
     DirectoryUsageSnapshot, DiskVolumeInfo, DuplicateFileGroup, DuplicateFileMember,
     DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, LargeFileItem, ListeningPort, MountedVolumeInfo, PeripheralBatteryInfo,
-    ProcessEntry, ResidueEntry, ResidueKind, RiskLevel, SleepAssertion, StartupItem, StartupScope,
-    StorageCleanCategory, StorageCleanItem, StorageInsightSnapshot,
+    HostsFileEntry, InstalledAppSummary, LargeFileItem, ListeningPort, MountedVolumeInfo,
+    NetworkEnvSnapshot, NetworkInterfaceInfo, PeripheralBatteryInfo, ProcessEntry, ResidueEntry,
+    ResidueKind, RiskLevel, SleepAssertion, StartupItem, StartupScope, StorageCleanCategory,
+    StorageCleanItem, StorageInsightSnapshot, TrashSummary,
 };
 use crate::domain::safety::{
     assess_port_risk, is_protected_path, is_protected_process, is_protected_startup_label,
@@ -100,6 +101,7 @@ pub struct MacOsPlatform {
     icon_cache: Mutex<HashMap<String, Option<String>>>,
     battery_cache: Mutex<Option<(Instant, BatteryPowerSnapshot)>>,
     network_local_cache: Mutex<Option<(Instant, LocalNetworkSummary)>>,
+    muted_cache: Mutex<Option<(Instant, bool)>>,
     desktop_icons_visible: AtomicBool,
     desktop_icons_inited: AtomicBool,
 }
@@ -126,6 +128,7 @@ impl MacOsPlatform {
             icon_cache: Mutex::new(HashMap::new()),
             battery_cache: Mutex::new(None),
             network_local_cache: Mutex::new(None),
+            muted_cache: Mutex::new(None),
             desktop_icons_visible: AtomicBool::new(true),
             desktop_icons_inited: AtomicBool::new(false),
         }
@@ -971,10 +974,12 @@ impl PlatformProbe for MacOsPlatform {
         let therm_out = Self::run_cmd("/usr/bin/pmset", &["-g", "therm"]).unwrap_or_default();
         let policy_out = Self::run_cmd("/usr/bin/pmset", &["-g", "custom"]).unwrap_or_default();
         let mut snap = parse_macos_battery(&ioreg_out, &therm_out);
-        let (bat_disp, ac_disp, low_power) = parse_pmset_power_policy(&policy_out);
-        snap.battery_display_sleep_mins = bat_disp;
-        snap.ac_display_sleep_mins = ac_disp;
-        snap.low_power_mode = low_power;
+        let policy = parse_pmset_power_policy(&policy_out);
+        snap.battery_display_sleep_mins = policy.battery_display_sleep_mins;
+        snap.ac_display_sleep_mins = policy.ac_display_sleep_mins;
+        snap.low_power_mode = policy.low_power_mode;
+        snap.power_nap = policy.power_nap;
+        snap.system_sleep_mins = policy.system_sleep_mins;
         if let Ok(mut cache) = self.battery_cache.lock() {
             *cache = Some((Instant::now(), snap.clone()));
         }
@@ -1098,6 +1103,7 @@ impl PlatformProbe for MacOsPlatform {
                 categories: Vec::new(),
                 large_files: Vec::new(),
                 total_cleanable_bytes: 0,
+                trash_summary: None,
                 captured_at: chrono::Utc::now().to_rfc3339(),
             });
         };
@@ -1385,11 +1391,14 @@ impl PlatformProbe for MacOsPlatform {
         large_files.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
         large_files.truncate(40);
 
+        let trash_summary = collect_trash_summary(&home.join(".Trash"));
+
         Ok(StorageInsightSnapshot {
             volume,
             categories,
             large_files,
             total_cleanable_bytes,
+            trash_summary,
             captured_at: chrono::Utc::now().to_rfc3339(),
         })
     }
@@ -1884,6 +1893,28 @@ impl PlatformProbe for MacOsPlatform {
                 .and_then(|out| parse_wifi_power_enabled(&out))
         });
 
+        let show_finder_pathbar = Self::run_cmd(
+            "/usr/bin/defaults",
+            &["read", "com.apple.finder", "ShowPathbar"],
+        )
+        .ok()
+        .map(|s| {
+            let t = s.trim().to_ascii_lowercase();
+            t == "1" || t == "true" || t == "yes"
+        })
+        .unwrap_or(false);
+
+        let dock_autohide =
+            Self::run_cmd("/usr/bin/defaults", &["read", "com.apple.dock", "autohide"])
+                .ok()
+                .map(|s| {
+                    let t = s.trim().to_ascii_lowercase();
+                    t == "1" || t == "true" || t == "yes"
+                })
+                .unwrap_or(false);
+
+        let system_muted = self.is_system_muted();
+
         let volumes = list_mounted_volumes(&self.get_disk_volume());
         let peripherals = Self::run_cmd(
             "/usr/sbin/ioreg",
@@ -1914,6 +1945,9 @@ impl PlatformProbe for MacOsPlatform {
             show_file_extensions,
             disable_screenshot_shadow,
             wifi_enabled,
+            show_finder_pathbar,
+            dock_autohide,
+            system_muted,
             caffeinate_active: false,
             dns_flush_command: "需管理员授权刷新系统解析缓存".to_string(),
             volumes,
@@ -2347,6 +2381,159 @@ impl PlatformProbe for MacOsPlatform {
         fs::write(&plist_path, plist_xml)?;
         Ok(true)
     }
+
+    fn get_network_environment(&self) -> NetworkEnvSnapshot {
+        let dns_out = Self::run_cmd("/usr/sbin/scutil", &["--dns"]).unwrap_or_default();
+        let dns_servers = parse_scutil_dns(&dns_out);
+        let ifconfig_out = Self::run_cmd("/sbin/ifconfig", &[]).unwrap_or_default();
+        let interfaces = parse_ifconfig_interfaces(&ifconfig_out);
+        let hosts_path = "/etc/hosts".to_string();
+        let hosts_raw = fs::read_to_string(&hosts_path).unwrap_or_default();
+        let hosts_entries = parse_hosts_entries(&hosts_raw);
+        let proxy_summary = self.get_local_network_summary().proxy_summary;
+
+        NetworkEnvSnapshot {
+            dns_servers,
+            interfaces,
+            hosts_entries,
+            hosts_path,
+            proxy_summary,
+        }
+    }
+
+    fn open_app_bundle(&self, app_path: &str) -> GuardResult<()> {
+        let raw = Path::new(app_path.trim());
+        let canonical = raw
+            .canonicalize()
+            .map_err(|_| GuardError::NotFound("未找到对应的应用包".to_string()))?;
+        if canonical.extension().and_then(|e| e.to_str()) != Some("app") {
+            return Err(GuardError::InvalidInput(
+                "仅支持启动 .app 应用程序包".to_string(),
+            ));
+        }
+        let user_apps = dirs::home_dir()
+            .map(|h| h.join("Applications"))
+            .and_then(|p| p.canonicalize().ok());
+        let allowed = canonical.starts_with("/Applications")
+            || canonical.starts_with("/System/Applications")
+            || user_apps
+                .as_ref()
+                .map(|ua| canonical.starts_with(ua))
+                .unwrap_or(false);
+        if !allowed {
+            return Err(GuardError::UnsafePath(
+                "安全限制：仅允许启动系统或用户应用目录下的程序".to_string(),
+            ));
+        }
+        let status = Command::new("/usr/bin/open")
+            .args(["-a", &canonical.to_string_lossy()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("启动应用失败: {e}")))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(GuardError::ProbeFailed("未能启动目标应用".to_string()))
+        }
+    }
+
+    fn toggle_finder_pathbar(&self, show: bool) -> GuardResult<bool> {
+        let val = if show { "true" } else { "false" };
+        let status = Command::new("/usr/bin/defaults")
+            .args(["write", "com.apple.finder", "ShowPathbar", "-bool", val])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换访达路径栏失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed(
+                "写入访达路径栏配置失败".to_string(),
+            ));
+        }
+        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        Ok(show)
+    }
+
+    fn toggle_dock_autohide(&self, autohide: bool) -> GuardResult<bool> {
+        let val = if autohide { "true" } else { "false" };
+        let status = Command::new("/usr/bin/defaults")
+            .args(["write", "com.apple.dock", "autohide", "-bool", val])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换程序坞自动隐藏失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("写入程序坞配置失败".to_string()));
+        }
+        let _ = Command::new("/usr/bin/killall").arg("Dock").status();
+        Ok(autohide)
+    }
+
+    fn is_system_muted(&self) -> Option<bool> {
+        if let Ok(cache) = self.muted_cache.lock() {
+            if let Some((at, val)) = *cache {
+                if at.elapsed() < Duration::from_secs(15) {
+                    return Some(val);
+                }
+            }
+        }
+        let out = Self::run_cmd(
+            "/usr/bin/osascript",
+            &["-e", "output muted of (get volume settings)"],
+        )
+        .ok()?;
+        let muted = match out.trim().to_ascii_lowercase().as_str() {
+            "true" => true,
+            "false" => false,
+            _ => return None,
+        };
+        if let Ok(mut cache) = self.muted_cache.lock() {
+            *cache = Some((Instant::now(), muted));
+        }
+        Some(muted)
+    }
+
+    fn toggle_mute(&self, muted: bool) -> GuardResult<bool> {
+        let script = if muted {
+            "set volume with output muted"
+        } else {
+            "set volume without output muted"
+        };
+        let status = Command::new("/usr/bin/osascript")
+            .args(["-e", script])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换系统静音失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("未能修改系统静音状态".to_string()));
+        }
+        if let Ok(mut cache) = self.muted_cache.lock() {
+            *cache = Some((Instant::now(), muted));
+        }
+        Ok(muted)
+    }
+
+    fn strip_clipboard_formatting(&self) -> GuardResult<usize> {
+        let out = Command::new("/usr/bin/pbpaste")
+            .output()
+            .map_err(|e| GuardError::ProbeFailed(format!("读取剪贴板失败: {e}")))?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if text.is_empty() {
+            return Ok(0);
+        }
+        let char_count = text.chars().count();
+        let mut child = Command::new("/usr/bin/pbcopy")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| GuardError::ProbeFailed(format!("写入纯文本剪贴板失败: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| GuardError::ProbeFailed(format!("写入剪贴板内容失败: {e}")))?;
+        }
+        let _ = child.wait();
+        Ok(char_count)
+    }
 }
 
 fn parse_macos_battery(ioreg_output: &str, therm_output: &str) -> BatteryPowerSnapshot {
@@ -2499,6 +2686,8 @@ fn parse_macos_battery(ioreg_output: &str, therm_output: &str) -> BatteryPowerSn
         battery_display_sleep_mins: None,
         ac_display_sleep_mins: None,
         low_power_mode: None,
+        power_nap: None,
+        system_sleep_mins: None,
         sleep_assertions: Vec::new(),
     }
 }
@@ -2579,11 +2768,18 @@ fn parse_macos_proxy(raw: &str) -> Option<String> {
     }
 }
 
-fn parse_pmset_power_policy(raw: &str) -> (Option<u32>, Option<u32>, Option<bool>) {
+#[derive(Default)]
+struct PmsetPowerPolicy {
+    battery_display_sleep_mins: Option<u32>,
+    ac_display_sleep_mins: Option<u32>,
+    low_power_mode: Option<bool>,
+    power_nap: Option<bool>,
+    system_sleep_mins: Option<u32>,
+}
+
+fn parse_pmset_power_policy(raw: &str) -> PmsetPowerPolicy {
     let mut section = "";
-    let mut bat_disp = None;
-    let mut ac_disp = None;
-    let mut low_power = None;
+    let mut out = PmsetPowerPolicy::default();
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -2606,19 +2802,27 @@ fn parse_pmset_power_policy(raw: &str) -> (Option<u32>, Option<u32>, Option<bool
             "displaysleep" => {
                 if let Ok(mins) = val.parse::<u32>() {
                     if section == "battery" {
-                        bat_disp = Some(mins);
+                        out.battery_display_sleep_mins = Some(mins);
                     } else if section == "ac" {
-                        ac_disp = Some(mins);
+                        out.ac_display_sleep_mins = Some(mins);
                     }
                 }
             }
-            "lowpowermode" if section == "battery" || low_power.is_none() => {
-                low_power = Some(val == "1");
+            "lowpowermode" if section == "battery" || out.low_power_mode.is_none() => {
+                out.low_power_mode = Some(val == "1");
+            }
+            "powernap" if section == "battery" || out.power_nap.is_none() => {
+                out.power_nap = Some(val == "1");
+            }
+            "sleep" if section == "battery" || out.system_sleep_mins.is_none() => {
+                if let Ok(mins) = val.parse::<u32>() {
+                    out.system_sleep_mins = Some(mins);
+                }
             }
             _ => {}
         }
     }
-    (bat_disp, ac_disp, low_power)
+    out
 }
 
 fn read_app_plist_meta(app_bundle: &Path) -> (Option<String>, Option<String>, Option<String>) {
@@ -3611,10 +3815,231 @@ fn parse_macos_firewall_apps(output: &str) -> Vec<FirewallBlockedApp> {
     apps
 }
 
+fn collect_trash_summary(trash_dir: &Path) -> Option<TrashSummary> {
+    if !trash_dir.is_dir() {
+        return None;
+    }
+    let mut size_bytes: u64 = 0;
+    let mut item_count: usize = 0;
+    let mut file_budget: usize = 1200;
+
+    fn walk_shallow(dir: &Path, depth: u8, bytes: &mut u64, budget: &mut usize) {
+        if depth > 3 || *budget == 0 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if *budget == 0 {
+                break;
+            }
+            *budget -= 1;
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_file() {
+                *bytes = bytes.saturating_add(meta.len());
+            } else if meta.is_dir() && !meta.file_type().is_symlink() {
+                walk_shallow(&entry.path(), depth + 1, bytes, budget);
+            }
+        }
+    }
+
+    let entries = fs::read_dir(trash_dir).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name == ".DS_Store" {
+            continue;
+        }
+        item_count += 1;
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_file() {
+            size_bytes = size_bytes.saturating_add(meta.len());
+        } else if meta.is_dir() && !meta.file_type().is_symlink() {
+            walk_shallow(&entry.path(), 1, &mut size_bytes, &mut file_budget);
+        }
+    }
+
+    Some(TrashSummary {
+        size_bytes,
+        item_count,
+        path: trash_dir.to_string_lossy().into_owned(),
+    })
+}
+
+fn parse_scutil_dns(raw: &str) -> Vec<String> {
+    let mut servers = Vec::new();
+    let mut seen = HashSet::new();
+    let mut in_resolver = false;
+    let mut is_mdns = false;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("resolver #") {
+            in_resolver = true;
+            is_mdns = false;
+            continue;
+        }
+        if !in_resolver {
+            continue;
+        }
+        if trimmed.starts_with("options") && trimmed.contains("mdns") {
+            is_mdns = true;
+            continue;
+        }
+        if is_mdns {
+            continue;
+        }
+        if trimmed.starts_with("nameserver[") {
+            if let Some((_, rhs)) = trimmed.split_once(':') {
+                let ip = rhs.trim();
+                if !ip.is_empty() && seen.insert(ip.to_string()) {
+                    servers.push(ip.to_string());
+                }
+            }
+        }
+    }
+    servers
+}
+
+fn parse_ifconfig_interfaces(raw: &str) -> Vec<NetworkInterfaceInfo> {
+    let mut out = Vec::new();
+    let mut current: Option<NetworkInterfaceInfo> = None;
+
+    let flush = |cur: &mut Option<NetworkInterfaceInfo>, dest: &mut Vec<NetworkInterfaceInfo>| {
+        if let Some(info) = cur.take() {
+            let interested = info.name.starts_with("en")
+                || info.name.starts_with("utun")
+                || info.name.starts_with("bridge")
+                || info.name == "lo0";
+            if interested && (info.ipv4.is_some() || info.ipv6.is_some() || info.status == "active")
+            {
+                dest.push(info);
+            }
+        }
+    };
+
+    for line in raw.lines() {
+        if !line.starts_with('\t') && !line.starts_with(' ') {
+            if let Some((name, _)) = line.split_once(':') {
+                let clean = name.trim();
+                if !clean.is_empty() {
+                    flush(&mut current, &mut out);
+                    current = Some(NetworkInterfaceInfo {
+                        name: clean.to_string(),
+                        ipv4: None,
+                        ipv6: None,
+                        status: "inactive".to_string(),
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(ref mut info) = current else {
+            continue;
+        };
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("inet ") {
+            if let Some(ip) = rest.split_whitespace().next() {
+                info.ipv4 = Some(ip.to_string());
+                if info.name.starts_with("utun") || info.name == "lo0" {
+                    info.status = "active".to_string();
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("inet6 ") {
+            if let Some(raw_ip) = rest.split_whitespace().next() {
+                let ip = raw_ip.split('%').next().unwrap_or(raw_ip);
+                let is_link_local = ip.starts_with("fe80:");
+                if info.ipv6.is_none()
+                    || (!is_link_local
+                        && info.ipv6.as_deref().is_some_and(|v| v.starts_with("fe80:")))
+                {
+                    info.ipv6 = Some(ip.to_string());
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("status:") {
+            let st = rest.trim().to_ascii_lowercase();
+            if st == "active" {
+                info.status = "active".to_string();
+            }
+        }
+    }
+    flush(&mut current, &mut out);
+    out
+}
+
+fn parse_hosts_entries(raw: &str) -> Vec<HostsFileEntry> {
+    let mut entries = Vec::new();
+    for line in raw.lines() {
+        let stripped = line.split('#').next().unwrap_or("").trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let mut parts = stripped.split_whitespace();
+        let Some(ip) = parts.next() else {
+            continue;
+        };
+        let hostnames: Vec<String> = parts.map(ToString::to_string).collect();
+        if hostnames.is_empty() {
+            continue;
+        }
+        let trivial = (ip == "127.0.0.1" && hostnames == ["localhost"])
+            || (ip == "::1" && hostnames == ["localhost"])
+            || (ip == "255.255.255.255" && hostnames == ["broadcasthost"]);
+        if trivial {
+            continue;
+        }
+        entries.push(HostsFileEntry {
+            ip: ip.to_string(),
+            hostnames,
+        });
+    }
+    entries
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_scutil_dns_and_skips_mdns() {
+        let sample = r#"DNS configuration
+resolver #1
+  nameserver[0] : 192.0.2.1
+  nameserver[1] : 198.51.100.2
+  flags    : Request A records
+resolver #2
+  domain   : local
+  options  : mdns
+  nameserver[0] : 203.0.113.9
+resolver #3
+  nameserver[0] : 192.0.2.1
+"#;
+        assert_eq!(parse_scutil_dns(sample), vec!["192.0.2.1", "198.51.100.2"]);
+    }
+
+    #[test]
+    fn parses_ifconfig_active_interfaces() {
+        let sample = "lo0: flags=8049<UP,LOOPBACK> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\nen0: flags=8863<UP,BROADCAST> mtu 1500\n\tinet6 fe80::1%en0 prefixlen 64\n\tinet 192.0.2.42 netmask 0xffffff00 broadcast 192.0.2.255\n\tstatus: active\nen4: flags=8863<UP> mtu 1500\n\tstatus: inactive\n";
+        let ifaces = parse_ifconfig_interfaces(sample);
+        assert_eq!(ifaces.len(), 2);
+        assert_eq!(ifaces[1].name, "en0");
+        assert_eq!(ifaces[1].ipv4.as_deref(), Some("192.0.2.42"));
+        assert_eq!(ifaces[1].status, "active");
+    }
+
+    #[test]
+    fn parses_custom_hosts_entries_only() {
+        let sample = "# comment\n127.0.0.1\tlocalhost\n::1 localhost\n255.255.255.255 broadcasthost\n198.51.100.10 dev.local api.local # team\n";
+        let entries = parse_hosts_entries(sample);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].ip, "198.51.100.10");
+        assert_eq!(entries[0].hostnames, vec!["dev.local", "api.local"]);
+    }
 
     #[test]
     fn parses_real_macos_nettop_output() {
@@ -3729,12 +4154,14 @@ Listed by owning process:
         );
         assert_eq!(proxy.as_deref(), Some("127.0.0.1:7897 (HTTP/SOCKS)"));
 
-        let (bat_disp, ac_disp, lpm) = parse_pmset_power_policy(
-            "Battery Power:\n lowpowermode 1\n displaysleep 5\nAC Power:\n displaysleep 15\n",
+        let policy = parse_pmset_power_policy(
+            "Battery Power:\n lowpowermode 1\n powernap 0\n sleep 10\n displaysleep 5\nAC Power:\n displaysleep 15\n",
         );
-        assert_eq!(bat_disp, Some(5));
-        assert_eq!(ac_disp, Some(15));
-        assert_eq!(lpm, Some(true));
+        assert_eq!(policy.battery_display_sleep_mins, Some(5));
+        assert_eq!(policy.ac_display_sleep_mins, Some(15));
+        assert_eq!(policy.low_power_mode, Some(true));
+        assert_eq!(policy.power_nap, Some(false));
+        assert_eq!(policy.system_sleep_mins, Some(10));
     }
 
     #[test]

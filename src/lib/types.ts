@@ -253,6 +253,24 @@ export interface AppPreferences {
   powerMode: 'eco' | 'balanced'
   healthAlertsEnabled: boolean
   lowDiskAlertGb: number
+  showFloatingBall: boolean
+}
+
+export interface FloatBallVitals {
+  cpuPercent: number
+  memoryPercent: number
+  memoryUsedBytes: number
+  memoryTotalBytes: number
+  memoryPressureLevel: string
+  uploadBps: number
+  downloadBps: number
+  batteryPercent: number | null
+  batteryCharging: boolean
+  diskAvailableBytes: number
+  caffeinateActive: boolean
+  systemMuted: boolean | null
+  unreadAlertCount: number
+  theme: 'light' | 'dark' | 'auto'
 }
 
 export interface FirewallBlockedApp {
@@ -305,6 +323,8 @@ export interface BatteryPowerSnapshot {
   batteryDisplaySleepMins: number | null
   acDisplaySleepMins: number | null
   lowPowerMode: boolean | null
+  powerNap: boolean | null
+  systemSleepMins: number | null
   sleepAssertions: SleepAssertion[]
 }
 
@@ -343,12 +363,39 @@ export interface LargeFileItem {
   folderLabel: string
 }
 
+export interface TrashSummary {
+  sizeBytes: number
+  itemCount: number
+  path: string
+}
+
 export interface StorageInsightSnapshot {
   volume: DiskVolumeInfo
   categories: StorageCleanCategory[]
   largeFiles: LargeFileItem[]
   totalCleanableBytes: number
+  trashSummary: TrashSummary | null
   capturedAt: string
+}
+
+export interface NetworkInterfaceInfo {
+  name: string
+  ipv4: string | null
+  ipv6: string | null
+  status: string
+}
+
+export interface HostsFileEntry {
+  ip: string
+  hostnames: string[]
+}
+
+export interface NetworkEnvSnapshot {
+  dnsServers: string[]
+  interfaces: NetworkInterfaceInfo[]
+  hostsEntries: HostsFileEntry[]
+  hostsPath: string
+  proxySummary: string | null
 }
 
 export interface DirectoryUsageEntry {
@@ -448,6 +495,9 @@ export interface HardwareProfile {
   showFileExtensions: boolean
   disableScreenshotShadow: boolean
   wifiEnabled: boolean | null
+  showFinderPathbar: boolean
+  dockAutohide: boolean
+  systemMuted: boolean | null
   caffeinateActive: boolean
   dnsFlushCommand: string
   volumes: MountedVolumeInfo[]
@@ -464,4 +514,7 @@ export interface LaptopToolResult {
   showFileExtensions: boolean | null
   disableScreenshotShadow: boolean | null
   wifiEnabled: boolean | null
+  showFinderPathbar: boolean | null
+  dockAutohide: boolean | null
+  systemMuted: boolean | null
 }

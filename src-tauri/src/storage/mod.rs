@@ -412,6 +412,7 @@ mod tests {
             power_mode: "eco".into(),
             health_alerts_enabled: true,
             low_disk_alert_gb: 15,
+            show_floating_ball: true,
         };
         db.save_preferences(&prefs).unwrap();
         let loaded = db.load_preferences().unwrap();
