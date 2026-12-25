@@ -2,14 +2,18 @@ import { invoke } from '@tauri-apps/api/core'
 import type {
   AppPreferences,
   AppResidueGroup,
+  BatteryPowerSnapshot,
   CheckupReport,
   FirewallRuleSuggestion,
+  HardwareProfile,
+  LaptopToolResult,
   NetworkRadarSnapshot,
   ProcessesAndPortsSnapshot,
   RollbackRecord,
   SelfDiagnostics,
   SentinelEvent,
   StartupItem,
+  StorageInsightSnapshot,
   SystemOverview
 } from './types'
 
@@ -49,5 +53,12 @@ export const guardApi = {
   savePrefs: (prefs: AppPreferences) => invoke<void>('save_prefs', { prefs }),
   getSelfDiagnostics: () => invoke<SelfDiagnostics>('get_self_diagnostics'),
   revealInFileManager: (path: string) => invoke<void>('reveal_in_file_manager', { path }),
-  getAppIcons: (paths: string[]) => invoke<Record<string, string>>('get_app_icons', { paths })
+  getAppIcons: (paths: string[]) => invoke<Record<string, string>>('get_app_icons', { paths }),
+  getBatteryPower: () => invoke<BatteryPowerSnapshot>('get_battery_power'),
+  setKeepAwake: (enabled: boolean, durationMinutes: number | null) =>
+    invoke<BatteryPowerSnapshot>('set_keep_awake', { enabled, durationMinutes }),
+  scanStorageInsights: () => invoke<StorageInsightSnapshot>('scan_storage_insights'),
+  getHardwareProfile: () => invoke<HardwareProfile>('get_hardware_profile'),
+  runLaptopTool: (action: string, flag?: boolean) =>
+    invoke<LaptopToolResult>('run_laptop_tool', { action, flag: flag ?? null })
 }

@@ -3,7 +3,9 @@ import * as Dialog from '@radix-ui/react-dialog'
 import {
   Activity,
   Archive,
+  BatteryMedium,
   Bell,
+  Database,
   Globe,
   HardDrive,
   Home,
@@ -17,7 +19,8 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Sun
+  Sun,
+  Wrench
 } from 'lucide-react'
 import appIconImg from './assets/app-icon.png'
 import { extractErrorMessage, guardApi } from './lib/api'
@@ -25,7 +28,9 @@ import { formatBytes, formatPercent } from './lib/format'
 import type {
   AppPreferences,
   AppResidueGroup,
+  BatteryPowerSnapshot,
   CheckupReport,
+  HardwareProfile,
   NavView,
   NetworkRadarSnapshot,
   ProcessesAndPortsSnapshot,
@@ -33,6 +38,7 @@ import type {
   SelfDiagnostics,
   SentinelEvent,
   StartupItem,
+  StorageInsightSnapshot,
   SystemOverview,
   TelemetrySample
 } from './lib/types'
@@ -43,23 +49,32 @@ import { IconButton } from './ui/IconButton'
 import { ToastStack, type ToastMessage } from './ui/Toast'
 import { TooltipProvider } from './ui/Tooltip'
 import { AuditSettingsView } from './views/AuditSettingsView'
+import { BatteryView } from './views/BatteryView'
 import { NetworkView } from './views/NetworkView'
 import { OverviewView } from './views/OverviewView'
 import { ProcessesView } from './views/ProcessesView'
 import { StartupView } from './views/StartupView'
+import { StorageView } from './views/StorageView'
+import { ToolboxView } from './views/ToolboxView'
 
-const PRIMARY_NAV: { id: NavView; label: string; subtitle: string }[] = [
-  { id: 'overview', label: '概览', subtitle: '内存、CPU、安全检查与摘要' },
+const MONITOR_NAV: { id: NavView; label: string; subtitle: string }[] = [
+  { id: 'overview', label: '概览', subtitle: '内存、电池、磁盘与安全检查' },
   { id: 'processes', label: '进程与端口', subtitle: '应用内存、监听端口与阻止休眠' },
+  { id: 'battery', label: '电池与电源', subtitle: '健康度、实时功耗、循环次数与防休眠' },
   { id: 'network', label: '联网监控', subtitle: '实时上下行流量与外部连接' }
 ]
 
 const CLEANUP_NAV: { id: NavView; label: string; subtitle: string }[] = [
-  { id: 'startup', label: '启动项', subtitle: '开机启动管理与卸载残留清理' },
-  { id: 'audit', label: '隔离箱与设置', subtitle: '恢复已备份文件、变更记录与偏好' }
+  { id: 'storage', label: '存储清理', subtitle: '软件缓存、开发产物与大文件清理' },
+  { id: 'startup', label: '启动项', subtitle: '开机启动管理与卸载残留清理' }
 ]
 
-const ALL_NAV = [...PRIMARY_NAV, ...CLEANUP_NAV]
+const SYSTEM_NAV: { id: NavView; label: string; subtitle: string }[] = [
+  { id: 'toolbox', label: '硬件与工具', subtitle: '本机硬件配置与常用快捷维护' },
+  { id: 'audit', label: '隔离箱与设置', subtitle: '恢复备份文件、变更记录与偏好' }
+]
+
+const ALL_NAV = [...MONITOR_NAV, ...CLEANUP_NAV, ...SYSTEM_NAV]
 
 const DEFAULT_PREFS: AppPreferences = {
   theme: 'auto',
@@ -76,10 +91,16 @@ function NavIcon({ id, active }: { id: NavView; active?: boolean }) {
       return <Home className={cls} strokeWidth={1.75} />
     case 'processes':
       return <Activity className={cls} strokeWidth={1.75} />
-    case 'startup':
-      return <HardDrive className={cls} strokeWidth={1.75} />
+    case 'battery':
+      return <BatteryMedium className={cls} strokeWidth={1.75} />
     case 'network':
       return <Globe className={cls} strokeWidth={1.75} />
+    case 'storage':
+      return <Database className={cls} strokeWidth={1.75} />
+    case 'startup':
+      return <HardDrive className={cls} strokeWidth={1.75} />
+    case 'toolbox':
+      return <Wrench className={cls} strokeWidth={1.75} />
     case 'audit':
       return <Archive className={cls} strokeWidth={1.75} />
   }
@@ -113,6 +134,9 @@ export function App() {
   const [telemetry, setTelemetry] = useState<TelemetrySample[]>([])
   const [checkup, setCheckup] = useState<CheckupReport | null>(null)
   const [processesSnap, setProcessesSnap] = useState<ProcessesAndPortsSnapshot | null>(null)
+  const [batterySnap, setBatterySnap] = useState<BatteryPowerSnapshot | null>(null)
+  const [storageSnap, setStorageSnap] = useState<StorageInsightSnapshot | null>(null)
+  const [hardwareProfile, setHardwareProfile] = useState<HardwareProfile | null>(null)
   const [startupItems, setStartupItems] = useState<StartupItem[]>([])
   const [residueGroups, setResidueGroups] = useState<AppResidueGroup[]>([])
   const [networkSnap, setNetworkSnap] = useState<NetworkRadarSnapshot | null>(null)
@@ -121,6 +145,9 @@ export function App() {
   const [diagnostics, setDiagnostics] = useState<SelfDiagnostics | null>(null)
 
   const [loadingProcesses, setLoadingProcesses] = useState(false)
+  const [loadingBattery, setLoadingBattery] = useState(false)
+  const [loadingStorage, setLoadingStorage] = useState(false)
+  const [loadingHardware, setLoadingHardware] = useState(false)
   const [loadingStartup, setLoadingStartup] = useState(false)
   const [loadingResidue, setLoadingResidue] = useState(false)
   const [loadingNetwork, setLoadingNetwork] = useState(false)
@@ -215,6 +242,45 @@ export function App() {
     [notify]
   )
 
+  const loadBattery = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingBattery(true)
+      try {
+        const snap = await guardApi.getBatteryPower()
+        setBatterySnap(snap)
+      } catch (err) {
+        if (!silent) notify('danger', extractErrorMessage(err))
+      } finally {
+        if (!silent) setLoadingBattery(false)
+      }
+    },
+    [notify]
+  )
+
+  const loadStorage = useCallback(async () => {
+    setLoadingStorage(true)
+    try {
+      const snap = await guardApi.scanStorageInsights()
+      setStorageSnap(snap)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    } finally {
+      setLoadingStorage(false)
+    }
+  }, [notify])
+
+  const loadHardware = useCallback(async () => {
+    setLoadingHardware(true)
+    try {
+      const profile = await guardApi.getHardwareProfile()
+      setHardwareProfile(profile)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    } finally {
+      setLoadingHardware(false)
+    }
+  }, [notify])
+
   const loadStartup = useCallback(async () => {
     setLoadingStartup(true)
     try {
@@ -308,15 +374,24 @@ export function App() {
 
   useEffect(() => {
     if (view === 'processes' && !processesSnap) loadProcesses(false)
+    else if (view === 'battery' && !batterySnap) loadBattery(false)
+    else if (view === 'storage' && !storageSnap) loadStorage()
+    else if (view === 'toolbox' && !hardwareProfile) loadHardware()
     else if (view === 'startup' && startupItems.length === 0) loadStartup()
     else if (view === 'network' && !networkSnap) loadNetwork(false)
     else if (view === 'audit') loadAudit()
   }, [
     view,
     processesSnap,
+    batterySnap,
+    storageSnap,
+    hardwareProfile,
     startupItems.length,
     networkSnap,
     loadProcesses,
+    loadBattery,
+    loadStorage,
+    loadHardware,
     loadStartup,
     loadNetwork,
     loadAudit
@@ -333,6 +408,8 @@ export function App() {
           await loadOverview()
         } else if (view === 'processes') {
           await loadProcesses(true)
+        } else if (view === 'battery') {
+          await loadBattery(true)
         } else if (view === 'network') {
           await loadNetwork(true)
         }
@@ -344,7 +421,7 @@ export function App() {
       void tick()
     }, intervalMs)
     return () => window.clearInterval(timer)
-  }, [view, prefs.pollIntervalSec, livePaused, loadOverview, loadProcesses, loadNetwork])
+  }, [view, prefs.pollIntervalSec, livePaused, loadOverview, loadProcesses, loadBattery, loadNetwork])
 
   const handleStopProcess = async (pid: number, force: boolean) => {
     try {
@@ -352,6 +429,38 @@ export function App() {
       notify('ok', `已向 PID ${pid} 发送退出信号`)
       if (view === 'processes') await loadProcesses(true)
       if (view === 'network') await loadNetwork(true)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleSetKeepAwake = async (enabled: boolean, durationMinutes: number | null) => {
+    try {
+      const snap = await guardApi.setKeepAwake(enabled, durationMinutes)
+      setBatterySnap(snap)
+      if (hardwareProfile) {
+        setHardwareProfile({ ...hardwareProfile, caffeinateActive: snap.caffeinateActive })
+      }
+      notify(
+        'ok',
+        enabled
+          ? durationMinutes
+            ? `已开启防休眠（${durationMinutes} 分钟）`
+            : '已开启持续防休眠'
+          : '已关闭防休眠'
+      )
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleRunLaptopTool = async (action: string, flag?: boolean) => {
+    try {
+      const res = await guardApi.runLaptopTool(action, flag)
+      notify('ok', res.message)
+      if (res.showHiddenFiles !== null && hardwareProfile) {
+        setHardwareProfile({ ...hardwareProfile, showHiddenFiles: res.showHiddenFiles })
+      }
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -372,7 +481,8 @@ export function App() {
     try {
       const recs = await guardApi.quarantineResidues(appName, paths)
       notify('ok', `已将「${appName}」的 ${recs.length} 项移入隔离箱，可随时恢复`)
-      await loadResidues()
+      if (view === 'startup') await loadResidues()
+      await loadOverview()
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -434,6 +544,12 @@ export function App() {
       void loadProcesses(true)
     } else if (view === 'processes') {
       void loadProcesses(false)
+    } else if (view === 'battery') {
+      void loadBattery(false)
+    } else if (view === 'storage') {
+      void loadStorage()
+    } else if (view === 'toolbox') {
+      void loadHardware()
     } else if (view === 'startup') {
       void loadStartup()
     } else if (view === 'network') {
@@ -502,26 +618,70 @@ export function App() {
     return { nav: matchedNav, apps, ports, startups }
   }, [paletteQuery, processesSnap, startupItems])
 
-  const navBadgeCount = (id: NavView): number | null => {
-    if (id === 'processes') return overview?.appGroupCount ?? null
-    if (id === 'startup') return overview?.startupItemCount ?? null
-    if (id === 'network') return networkSnap?.activeAppCount ?? null
+  const navBadgeText = (id: NavView): string | null => {
+    if (id === 'processes' && overview) return String(overview.appGroupCount)
+    if (id === 'battery' && overview?.batteryPercent !== null && overview?.batteryPercent !== undefined) {
+      return `${overview.batteryPercent}%`
+    }
+    if (id === 'startup' && overview) return String(overview.startupItemCount)
+    if (id === 'network' && networkSnap) return String(networkSnap.activeAppCount)
     if (id === 'audit') {
       const unread = overview?.unreadAlertCount ?? 0
-      return unread > 0 ? unread : null
+      return unread > 0 ? String(unread) : null
     }
     return null
   }
 
   const unreadAlerts = overview?.unreadAlertCount ?? 0
 
+  const renderNavSection = (
+    title: string | null,
+    items: { id: NavView; label: string; subtitle: string }[]
+  ) => (
+    <div className="space-y-0.5">
+      {title && <div className="px-2.5 pb-1 text-2xs font-medium text-ink-tertiary">{title}</div>}
+      {items.map((item) => {
+        const active = view === item.id
+        const badge = navBadgeText(item.id)
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => setView(item.id)}
+            className={`flex h-8 w-full items-center justify-between rounded-sm px-2.5 text-xs transition-colors mg-focus ${
+              active
+                ? 'bg-selected text-ink-primary font-semibold'
+                : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 truncate">
+              <NavIcon id={item.id} active={active} />
+              <span className="truncate">{item.label}</span>
+            </span>
+            {badge !== null && (
+              <span
+                className={`rounded-xs px-1.5 py-0.5 font-num text-2xs ${
+                  item.id === 'audit'
+                    ? 'bg-ink-btn text-ink-onBtn'
+                    : 'bg-subtle text-ink-secondary'
+                }`}
+              >
+                {badge}
+              </span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+
   return (
     <TooltipProvider>
       <div className="flex h-screen w-screen overflow-hidden bg-window text-ink-primary">
-        {/* Continuous Whisper-Light Left Sidebar (clean top drag space for native macOS traffic lights) */}
         {sidebarOpen && (
           <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-sidebar select-none z-sidebar">
-            {/* Dedicated 44px traffic-light drag strip — never crowds brand text against zoom button */}
             <div
               data-tauri-drag-region
               className="flex h-11 shrink-0 items-center justify-end px-2.5"
@@ -531,7 +691,6 @@ export function App() {
               </IconButton>
             </div>
 
-            {/* Clean Brand Identity */}
             <div className="flex items-center gap-2.5 px-4 pt-0.5 pb-4">
               <img
                 src={appIconImg}
@@ -539,84 +698,17 @@ export function App() {
                 draggable={false}
                 className="h-6 w-6 shrink-0 rounded-xs select-none"
               />
-              <span className="truncate text-sm font-semibold tracking-tight text-ink-primary">
+              <span className="font-display truncate text-sm font-semibold text-ink-primary">
                 MavltGuard
               </span>
             </div>
 
-            {/* Natural Human Navigation */}
-            <nav className="flex-1 space-y-5 overflow-y-auto px-3" aria-label="主导航">
-              <div className="space-y-0.5">
-                {PRIMARY_NAV.map((item) => {
-                  const active = view === item.id
-                  const count = navBadgeCount(item.id)
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setView(item.id)}
-                      className={`flex h-9 w-full items-center justify-between rounded-sm px-2.5 text-xs transition-colors mg-focus ${
-                        active
-                          ? 'bg-selected text-ink-primary font-semibold'
-                          : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <NavIcon id={item.id} active={active} />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {count !== null && (
-                        <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code text-2xs text-ink-secondary tabular-nums">
-                          {count}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-
-              <div className="space-y-0.5">
-                <div className="px-2.5 pb-1 text-2xs font-medium text-ink-tertiary">系统清理</div>
-                {CLEANUP_NAV.map((item) => {
-                  const active = view === item.id
-                  const count = navBadgeCount(item.id)
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setView(item.id)}
-                      className={`flex h-9 w-full items-center justify-between rounded-sm px-2.5 text-xs transition-colors mg-focus ${
-                        active
-                          ? 'bg-selected text-ink-primary font-semibold'
-                          : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <NavIcon id={item.id} active={active} />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {count !== null && (
-                        <span
-                          className={`rounded-xs px-1.5 py-0.5 font-mono-code text-2xs tabular-nums ${
-                            item.id === 'audit' && count > 0
-                              ? 'bg-ink-btn text-ink-onBtn'
-                              : 'bg-subtle text-ink-secondary'
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
+            <nav className="flex-1 space-y-4 overflow-y-auto px-3" aria-label="主导航">
+              {renderNavSection(null, MONITOR_NAV)}
+              {renderNavSection('空间与启动', CLEANUP_NAV)}
+              {renderNavSection('工具与设置', SYSTEM_NAV)}
             </nav>
 
-            {/* Quiet Bottom Local Telemetry Summary */}
             <div className="mt-auto px-3 pb-3.5 pt-2">
               <div className="rounded-md border border-line bg-window p-3 space-y-2">
                 <div className="flex items-center justify-between">
@@ -627,16 +719,16 @@ export function App() {
                     {livePaused ? '已暂停刷新' : '纯本地运行'}
                   </span>
                 </div>
-                <div className="space-y-1 text-2xs text-ink-tertiary tabular-nums">
+                <div className="space-y-1 text-2xs text-ink-tertiary font-num">
                   <div className="flex justify-between">
                     <span>CPU</span>
-                    <span className="font-mono-code font-medium text-ink-primary">
+                    <span className="font-medium text-ink-primary">
                       {overview ? formatPercent(overview.cpuPercent) : '—'}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span>物理内存</span>
-                    <span className="font-mono-code font-medium text-ink-primary">
+                    <span className="font-medium text-ink-primary">
                       {overview ? formatBytes(overview.memoryUsedBytes) : '—'}
                     </span>
                   </div>
@@ -646,9 +738,7 @@ export function App() {
           </aside>
         )}
 
-        {/* Right Primary Column */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-window">
-          {/* Calm 48px Global Top Bar with Overlay drag support */}
           <header
             data-tauri-drag-region
             className={`flex h-12 shrink-0 items-center justify-between gap-4 border-b border-line bg-window pr-5 z-topbar ${
@@ -680,9 +770,9 @@ export function App() {
               >
                 <span className="flex items-center gap-2 truncate">
                   <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                  <span className="truncate">搜索应用、端口或启动项…</span>
+                  <span className="truncate">搜索应用、端口、启动项或工具…</span>
                 </span>
-                <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code text-2xs text-ink-tertiary">
+                <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-tertiary">
                   ⌘ K
                 </span>
               </div>
@@ -735,7 +825,6 @@ export function App() {
             </div>
           </header>
 
-          {/* Active View Canvas */}
           <main className="min-h-0 flex-1 overflow-hidden bg-window">
             {view === 'overview' && (
               <OverviewView
@@ -768,6 +857,33 @@ export function App() {
                 onRefresh={() => void loadProcesses(false)}
                 onStopProcess={handleStopProcess}
                 onRevealPath={handleRevealPath}
+              />
+            )}
+            {view === 'battery' && (
+              <BatteryView
+                snapshot={batterySnap}
+                loading={loadingBattery}
+                onRefresh={() => void loadBattery(false)}
+                onSetKeepAwake={handleSetKeepAwake}
+              />
+            )}
+            {view === 'storage' && (
+              <StorageView
+                snapshot={storageSnap}
+                loading={loadingStorage}
+                onRefresh={loadStorage}
+                onQuarantinePaths={handleQuarantineResidues}
+                onRevealPath={handleRevealPath}
+              />
+            )}
+            {view === 'toolbox' && (
+              <ToolboxView
+                profile={hardwareProfile}
+                loading={loadingHardware}
+                onRefresh={loadHardware}
+                onRunTool={handleRunLaptopTool}
+                onNavigate={setView}
+                onNotify={notify}
               />
             )}
             {view === 'startup' && (
@@ -818,7 +934,6 @@ export function App() {
           </main>
         </div>
 
-        {/* Live Global Search & Jump Dialog (Cmd+K) */}
         <Dialog.Root open={paletteOpen} onOpenChange={setPaletteOpen}>
           <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-backdrop bg-black/25 mg-anim-fade" />
@@ -831,10 +946,10 @@ export function App() {
                   type="text"
                   value={paletteQuery}
                   onChange={(e) => setPaletteQuery(e.target.value)}
-                  placeholder="输入应用名（Chrome）、端口（3306）或启动项…"
+                  placeholder="输入应用名（Chrome）、端口（3306）、启动项或页面…"
                   className="w-full bg-transparent text-sm text-ink-primary placeholder:text-ink-tertiary outline-none"
                 />
-                <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code text-2xs text-ink-tertiary">
+                <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-tertiary">
                   ESC
                 </span>
               </div>
@@ -865,7 +980,7 @@ export function App() {
                           </span>
                           <Badge tone="neutral">{app.category}</Badge>
                         </span>
-                        <span className="shrink-0 font-mono-code text-2xs text-ink-secondary tabular-nums">
+                        <span className="shrink-0 font-num text-2xs text-ink-secondary">
                           {formatBytes(app.totalMemoryBytes)}
                         </span>
                       </button>

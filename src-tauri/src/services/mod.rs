@@ -3,8 +3,9 @@ pub mod checkup;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{Local, Utc};
 use uuid::Uuid;
@@ -12,9 +13,10 @@ use uuid::Uuid;
 use crate::domain::dictionary::{extract_app_bundle, group_processes_by_app};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppPreferences, AppResidueGroup, CheckupReport, FirewallRuleSuggestion, IpScope,
-    NetworkAppSummary, NetworkConnection, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
-    RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, SystemOverview,
+    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, FirewallRuleSuggestion,
+    HardwareProfile, IpScope, LaptopToolResult, NetworkAppSummary, NetworkConnection,
+    NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics,
+    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -40,11 +42,26 @@ impl NetRateTracker {
     }
 }
 
+struct KeepAwakeState {
+    child: Option<Child>,
+    expires_at: Option<Instant>,
+}
+
+impl Drop for KeepAwakeState {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
 pub struct GuardServices {
     pub db: Arc<GuardDb>,
     pub quarantine: Arc<QuarantineVault>,
     pub platform: Arc<Box<dyn PlatformProbe>>,
     net_tracker: Mutex<NetRateTracker>,
+    keep_awake: Mutex<KeepAwakeState>,
 }
 
 impl GuardServices {
@@ -61,6 +78,10 @@ impl GuardServices {
             quarantine,
             platform,
             net_tracker: Mutex::new(NetRateTracker::new()),
+            keep_awake: Mutex::new(KeepAwakeState {
+                child: None,
+                expires_at: None,
+            }),
         })
     }
 
@@ -92,6 +113,9 @@ impl GuardServices {
             0.0
         };
 
+        let batt = self.platform.get_battery_power();
+        let disk = self.platform.get_disk_volume();
+
         Ok(SystemOverview {
             os_name: hw.os_name,
             os_version: hw.os_version,
@@ -110,6 +134,13 @@ impl GuardServices {
             download_bytes_per_sec: down_bps,
             sleep_blocker_count: sleep_assertions.len(),
             unread_alert_count: self.db.unread_alert_count(),
+            battery_percent: batt.present.then_some(batt.charge_percent),
+            battery_charging: batt.is_charging,
+            battery_health_percent: batt.present.then_some(batt.health_percent),
+            battery_power_watts: batt.present.then_some(batt.power_watts),
+            disk_used_bytes: disk.used_bytes,
+            disk_total_bytes: disk.total_bytes,
+            disk_available_bytes: disk.available_bytes,
             captured_at: Utc::now().to_rfc3339(),
         })
     }
@@ -429,6 +460,149 @@ impl GuardServices {
             }
         }
         out
+    }
+
+    fn keep_awake_status(&self) -> (bool, Option<u64>) {
+        let Ok(mut state) = self.keep_awake.lock() else {
+            return (false, None);
+        };
+        let expires_at = state.expires_at;
+        if let Some(ref mut child) = state.child {
+            match child.try_wait() {
+                Ok(Some(_)) | Err(_) => {
+                    state.child = None;
+                    state.expires_at = None;
+                    return (false, None);
+                }
+                Ok(None) => {
+                    let rem = expires_at
+                        .map(|exp| exp.saturating_duration_since(Instant::now()).as_secs());
+                    if rem == Some(0) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        state.child = None;
+                        state.expires_at = None;
+                        return (false, None);
+                    }
+                    return (true, rem);
+                }
+            }
+        }
+        (false, None)
+    }
+
+    pub fn get_battery_power(&self) -> BatteryPowerSnapshot {
+        let mut snap = self.platform.get_battery_power();
+        let (active, rem) = self.keep_awake_status();
+        snap.caffeinate_active = active;
+        snap.caffeinate_remaining_secs = rem;
+        snap.sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
+        snap
+    }
+
+    pub fn set_keep_awake(
+        &self,
+        enabled: bool,
+        duration_minutes: Option<u32>,
+    ) -> GuardResult<BatteryPowerSnapshot> {
+        {
+            let mut state = self
+                .keep_awake
+                .lock()
+                .map_err(|_| GuardError::LockPoisoned("防休眠状态锁已损坏".to_string()))?;
+
+            if let Some(mut old) = state.child.take() {
+                let _ = old.kill();
+                let _ = old.wait();
+            }
+            state.expires_at = None;
+
+            if enabled {
+                #[cfg(target_os = "macos")]
+                {
+                    let mut cmd = Command::new("/usr/bin/caffeinate");
+                    cmd.args(["-d", "-i"])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    if let Some(mins) = duration_minutes {
+                        let clamped = mins.clamp(5, 720);
+                        let secs = u64::from(clamped) * 60;
+                        cmd.args(["-t", &secs.to_string()]);
+                        state.expires_at = Some(Instant::now() + Duration::from_secs(secs));
+                    }
+                    let child = cmd
+                        .spawn()
+                        .map_err(|e| GuardError::ProbeFailed(format!("启动防休眠失败: {e}")))?;
+                    state.child = Some(child);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = duration_minutes;
+                    return Err(GuardError::ProbeFailed(
+                        "当前平台暂不支持内置防休眠".to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(self.get_battery_power())
+    }
+
+    pub fn scan_storage_insights(&self) -> GuardResult<StorageInsightSnapshot> {
+        self.platform.scan_storage_insights()
+    }
+
+    pub fn get_hardware_profile(&self) -> HardwareProfile {
+        let mut profile = self.platform.get_hardware_profile();
+        let (active, _) = self.keep_awake_status();
+        profile.caffeinate_active = active;
+        profile
+    }
+
+    pub fn run_laptop_tool(
+        &self,
+        action: &str,
+        flag: Option<bool>,
+    ) -> GuardResult<LaptopToolResult> {
+        match action {
+            "toggle_hidden_files" => {
+                let next = flag.unwrap_or(false);
+                let updated = self.platform.toggle_hidden_files(next)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: if updated {
+                        "已开启显示隐藏文件，访达已刷新".to_string()
+                    } else {
+                        "已恢复隐藏系统文件，访达已刷新".to_string()
+                    },
+                    show_hidden_files: Some(updated),
+                })
+            }
+            "restart_finder" => {
+                self.platform.restart_desktop_shell("finder")?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: "已重启访达 (Finder)".to_string(),
+                    show_hidden_files: None,
+                })
+            }
+            "restart_dock" => {
+                self.platform.restart_desktop_shell("dock")?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: "已重启程序坞 (Dock)".to_string(),
+                    show_hidden_files: None,
+                })
+            }
+            "clear_clipboard" => {
+                self.platform.clear_clipboard()?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: "已清空系统剪贴板".to_string(),
+                    show_hidden_files: None,
+                })
+            }
+            _ => Err(GuardError::InvalidInput(format!("未知工具操作: {action}"))),
+        }
     }
 }
 

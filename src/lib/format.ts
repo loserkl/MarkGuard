@@ -31,6 +31,24 @@ export function formatTimeShort(iso: string): string {
   }
 }
 
+export function formatDurationSecs(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return '刚启动'
+  const days = Math.floor(secs / 86400)
+  const hours = Math.floor((secs % 86400) / 3600)
+  const mins = Math.floor((secs % 3600) / 60)
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${mins} 分钟`
+  return `${Math.max(1, mins)} 分钟`
+}
+
+export function formatMinutesShort(mins: number | null): string {
+  if (mins === null || mins <= 0) return '估算中'
+  const h = Math.floor(mins / 60)
+  const m = mins % 60
+  if (h > 0) return `${h} 小时 ${m} 分`
+  return `${m} 分钟`
+}
+
 export function startupScopeLabel(scope: string): string {
   switch (scope) {
     case 'user_agent':

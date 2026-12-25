@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
+use chrono::{DateTime, Local};
 use sha2::{Digest, Sha256};
 use sysinfo::{ProcessesToUpdate, System};
 
 use crate::domain::dictionary::describe_process;
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppResidueGroup, FirewallRuleSuggestion, ListeningPort, ProcessEntry, ResidueEntry,
-    ResidueKind, RiskLevel, SleepAssertion, StartupItem, StartupScope,
+    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile,
+    LargeFileItem, ListeningPort, ProcessEntry, ResidueEntry, ResidueKind, RiskLevel,
+    SleepAssertion, StartupItem, StartupScope, StorageCleanCategory, StorageInsightSnapshot,
 };
 use crate::domain::safety::{
     assess_port_risk, is_protected_path, is_protected_process, is_protected_startup_label,
@@ -839,6 +841,589 @@ impl PlatformProbe for MacOsPlatform {
         }
         resolved
     }
+
+    fn get_battery_power(&self) -> BatteryPowerSnapshot {
+        let ioreg_out = Self::run_cmd("/usr/sbin/ioreg", &["-rw0", "-c", "AppleSmartBattery"])
+            .unwrap_or_default();
+        let therm_out = Self::run_cmd("/usr/bin/pmset", &["-g", "therm"]).unwrap_or_default();
+        parse_macos_battery(&ioreg_out, &therm_out)
+    }
+
+    fn get_disk_volume(&self) -> DiskVolumeInfo {
+        let target = if Path::new("/System/Volumes/Data").exists() {
+            "/System/Volumes/Data"
+        } else {
+            "/"
+        };
+        let out = Self::run_cmd("/bin/df", &["-k", target]).unwrap_or_default();
+        parse_macos_df(&out, target)
+    }
+
+    fn scan_storage_insights(&self) -> GuardResult<StorageInsightSnapshot> {
+        let volume = self.get_disk_volume();
+        let Some(home) = dirs::home_dir() else {
+            return Ok(StorageInsightSnapshot {
+                volume,
+                categories: Vec::new(),
+                large_files: Vec::new(),
+                total_cleanable_bytes: 0,
+                captured_at: chrono::Utc::now().to_rfc3339(),
+            });
+        };
+
+        struct CleanTargetSpec {
+            id: &'static str,
+            name: &'static str,
+            desc: &'static str,
+            rel: &'static str,
+            safe_default: bool,
+            caution: Option<&'static str>,
+        }
+
+        let mut categories = Vec::new();
+
+        // 1. Safe child-level cleanup directories (parent itself is protected by OS/safety rules)
+        let child_targets: &[CleanTargetSpec] = &[
+            CleanTargetSpec {
+                id: "app-caches",
+                name: "应用缓存",
+                desc: "浏览器、桌面软件的临时缓存，清理后会在下次打开时自动重建",
+                rel: "Library/Caches",
+                safe_default: true,
+                caution: None,
+            },
+            CleanTargetSpec {
+                id: "app-logs",
+                name: "运行日志",
+                desc: "软件历史运行日志与崩溃诊断记录",
+                rel: "Library/Logs",
+                safe_default: true,
+                caution: None,
+            },
+            CleanTargetSpec {
+                id: "xcode-derived",
+                name: "Xcode 编译缓存",
+                desc: "DerivedData 临时编译产物，常占数 GB 至数十 GB 空间",
+                rel: "Library/Developer/Xcode/DerivedData",
+                safe_default: true,
+                caution: None,
+            },
+            CleanTargetSpec {
+                id: "trash",
+                name: "废纸篓",
+                desc: "已拖入废纸篓但尚未清空的文件",
+                rel: ".Trash",
+                safe_default: false,
+                caution: Some("清空前请确认废纸篓中没有误删的重要文件"),
+            },
+        ];
+
+        for spec in child_targets {
+            let dir = home.join(spec.rel);
+            if !dir.is_dir() {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut clean_paths = Vec::new();
+            let mut total_size = 0u64;
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if is_protected_path(&p, Some(&home)) {
+                    continue;
+                }
+                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if fname.starts_with("com.apple.")
+                    || fname == "apple"
+                    || fname == "cloudkit"
+                    || fname == "homebrew"
+                    || fname.starts_with("com.mavlt.guard")
+                {
+                    continue;
+                }
+                let sz = bounded_dir_size(&p, 0);
+                if sz >= 128 * 1024 {
+                    total_size = total_size.saturating_add(sz);
+                    clean_paths.push(p.to_string_lossy().into_owned());
+                }
+            }
+            if total_size > 0 && !clean_paths.is_empty() {
+                categories.push(StorageCleanCategory {
+                    id: spec.id.to_string(),
+                    name: spec.name.to_string(),
+                    description: spec.desc.to_string(),
+                    path: dir.to_string_lossy().into_owned(),
+                    size_bytes: total_size,
+                    item_count: clean_paths.len(),
+                    safe_by_default: spec.safe_default,
+                    caution_note: spec.caution.map(ToString::to_string),
+                    clean_paths,
+                });
+            }
+        }
+
+        // 2. Direct developer cache directories
+        let direct_targets: &[CleanTargetSpec] = &[
+            CleanTargetSpec {
+                id: "homebrew-cache",
+                name: "Homebrew 安装包缓存",
+                desc: "brew 下载遗留的历史源码包与 bottle 压缩包",
+                rel: "Library/Caches/Homebrew",
+                safe_default: true,
+                caution: None,
+            },
+            CleanTargetSpec {
+                id: "npm-cache",
+                name: "npm 下载缓存",
+                desc: "Node.js 包管理器本地缓存，清理后按需重新拉取",
+                rel: ".npm/_cacache",
+                safe_default: true,
+                caution: None,
+            },
+            CleanTargetSpec {
+                id: "cargo-cache",
+                name: "Cargo Crate 缓存",
+                desc: "Rust 依赖压缩包缓存（不影响已编译的二进制）",
+                rel: ".cargo/registry/cache",
+                safe_default: false,
+                caution: Some("清理后下次 Rust 编译需重新从镜像拉取 crate"),
+            },
+            CleanTargetSpec {
+                id: "pip-cache",
+                name: "Python pip 缓存",
+                desc: "pip 本地下载的 wheel 缓存包",
+                rel: ".cache/pip",
+                safe_default: true,
+                caution: None,
+            },
+        ];
+
+        for spec in direct_targets {
+            let dir = home.join(spec.rel);
+            if !dir.is_dir() || is_protected_path(&dir, Some(&home)) {
+                continue;
+            }
+            let sz = bounded_dir_size(&dir, 0);
+            if sz >= 1024 * 1024 {
+                categories.push(StorageCleanCategory {
+                    id: spec.id.to_string(),
+                    name: spec.name.to_string(),
+                    description: spec.desc.to_string(),
+                    path: dir.to_string_lossy().into_owned(),
+                    size_bytes: sz,
+                    item_count: 1,
+                    safe_by_default: spec.safe_default,
+                    caution_note: spec.caution.map(ToString::to_string),
+                    clean_paths: vec![dir.to_string_lossy().into_owned()],
+                });
+            }
+        }
+
+        categories.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
+        let total_cleanable_bytes = categories.iter().map(|c| c.size_bytes).sum();
+
+        // 3. Large files (>= 30 MB) in Downloads & Desktop
+        let mut large_files = Vec::new();
+        for (rel, label) in [("Downloads", "下载"), ("Desktop", "桌面")] {
+            collect_large_files(
+                &home.join(rel),
+                label,
+                30 * 1024 * 1024,
+                0,
+                &mut large_files,
+            );
+        }
+        large_files.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
+        large_files.truncate(25);
+
+        Ok(StorageInsightSnapshot {
+            volume,
+            categories,
+            large_files,
+            total_cleanable_bytes,
+            captured_at: chrono::Utc::now().to_rfc3339(),
+        })
+    }
+
+    fn get_hardware_profile(&self) -> HardwareProfile {
+        let hw = self.host_hardware();
+        let chip_brand = Self::run_cmd("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Apple Silicon".to_string());
+        let model_identifier = Self::run_cmd("/usr/sbin/sysctl", &["-n", "hw.model"])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Mac".to_string());
+        let cpu_cores = Self::run_cmd("/usr/sbin/sysctl", &["-n", "hw.ncpu"])
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let boottime_raw =
+            Self::run_cmd("/usr/sbin/sysctl", &["-n", "kern.boottime"]).unwrap_or_default();
+        let uptime_secs = parse_boottime_uptime(&boottime_raw);
+
+        let local_ip = ["en0", "en1", "en2"]
+            .iter()
+            .find_map(|iface| {
+                Self::run_cmd("/usr/sbin/ipconfig", &["getifaddr", iface])
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "未连接局域网".to_string());
+
+        let show_hidden_files = Self::run_cmd(
+            "/usr/bin/defaults",
+            &["read", "com.apple.finder", "AppleShowAllFiles"],
+        )
+        .ok()
+        .map(|s| {
+            let t = s.trim().to_ascii_lowercase();
+            t == "1" || t == "true" || t == "yes"
+        })
+        .unwrap_or(false);
+
+        HardwareProfile {
+            chip_brand: chip_brand.clone(),
+            model_friendly: friendly_mac_model(&model_identifier, &chip_brand),
+            model_identifier,
+            cpu_cores,
+            memory_total_bytes: hw.memory_total_bytes,
+            os_version: format!("macOS {}", hw.os_version),
+            host_name: hw.host_name,
+            uptime_secs,
+            local_ip,
+            show_hidden_files,
+            caffeinate_active: false,
+            dns_flush_command: "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"
+                .to_string(),
+        }
+    }
+
+    fn toggle_hidden_files(&self, show: bool) -> GuardResult<bool> {
+        let val = if show { "true" } else { "false" };
+        let status = Command::new("/usr/bin/defaults")
+            .args([
+                "write",
+                "com.apple.finder",
+                "AppleShowAllFiles",
+                "-bool",
+                val,
+            ])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换隐藏文件失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("写入访达配置失败".to_string()));
+        }
+        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        Ok(show)
+    }
+
+    fn restart_desktop_shell(&self, target: &str) -> GuardResult<()> {
+        let proc_name = match target {
+            "finder" => "Finder",
+            "dock" => "Dock",
+            _ => {
+                return Err(GuardError::InvalidInput(format!(
+                    "不支持重启目标: {target}"
+                )))
+            }
+        };
+        let status = Command::new("/usr/bin/killall")
+            .arg(proc_name)
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("重启 {proc_name} 失败: {e}")))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(GuardError::ProbeFailed(format!("未能重启 {proc_name}")))
+        }
+    }
+
+    fn clear_clipboard(&self) -> GuardResult<()> {
+        let mut child = Command::new("/usr/bin/pbcopy")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| GuardError::ProbeFailed(format!("清空剪贴板失败: {e}")))?;
+        let _ = child.wait();
+        Ok(())
+    }
+}
+
+fn parse_macos_battery(ioreg_output: &str, therm_output: &str) -> BatteryPowerSnapshot {
+    let mut charge_percent: u8 = 0;
+    let mut is_charging = false;
+    let mut external_connected = false;
+    let mut raw_max_mah: u32 = 0;
+    let mut nominal_max_mah: u32 = 0;
+    let mut design_mah: u32 = 0;
+    let mut cycle_count: u32 = 0;
+    let mut temp_centi: u32 = 0;
+    let mut voltage_mv: u32 = 0;
+    let mut amperage_ma: i32 = 0;
+    let mut adapter_watts: Option<u32> = None;
+    let mut time_remaining_mins: Option<u32> = None;
+    let mut found_any = false;
+
+    for raw_line in ioreg_output.lines() {
+        let line = raw_line.trim();
+        // Top-level ioreg properties look like `"Key" = Value` (skip nested dicts like `"BatteryData" = {...}`)
+        let Some((lhs, rhs)) = line.split_once(" = ") else {
+            continue;
+        };
+        let key = lhs.trim().trim_matches('"');
+        let val = rhs.trim();
+
+        match key {
+            "CurrentCapacity" => {
+                if let Ok(v) = val.parse::<u8>() {
+                    charge_percent = v.min(100);
+                    found_any = true;
+                }
+            }
+            "IsCharging" => is_charging = val.eq_ignore_ascii_case("yes"),
+            "ExternalConnected" => external_connected = val.eq_ignore_ascii_case("yes"),
+            "AppleRawMaxCapacity" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    raw_max_mah = v;
+                }
+            }
+            "NominalChargeCapacity" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    nominal_max_mah = v;
+                }
+            }
+            "DesignCapacity" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    design_mah = v;
+                }
+            }
+            "CycleCount" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    cycle_count = v;
+                }
+            }
+            "Temperature" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    temp_centi = v;
+                }
+            }
+            "Voltage" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    voltage_mv = v;
+                }
+            }
+            "InstantAmperage" | "Amperage" => {
+                if let Ok(raw_u64) = val.parse::<u64>() {
+                    let signed = raw_u64 as i64;
+                    let clamped = signed.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                    if key == "InstantAmperage" || amperage_ma == 0 {
+                        amperage_ma = clamped;
+                    }
+                }
+            }
+            "TimeRemaining" => {
+                if let Ok(v) = val.parse::<u32>() {
+                    if v > 0 && v < 65000 {
+                        time_remaining_mins = Some(v);
+                    }
+                }
+            }
+            "AdapterDetails" => {
+                if let Some(after) = val.split("\"Watts\"=").nth(1) {
+                    let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    if let Ok(w) = digits.parse::<u32>() {
+                        if w > 0 {
+                            adapter_watts = Some(w);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let max_capacity_mah = if raw_max_mah > 0 {
+        raw_max_mah
+    } else {
+        nominal_max_mah
+    };
+    let health_percent = if design_mah > 0 && max_capacity_mah > 0 {
+        ((max_capacity_mah as f32 / design_mah as f32) * 100.0).min(100.0)
+    } else {
+        100.0
+    };
+    let temperature_c = if temp_centi > 0 {
+        temp_centi as f32 / 100.0
+    } else {
+        0.0
+    };
+    let power_watts = (voltage_mv as f32 * amperage_ma as f32) / 1_000_000.0;
+
+    let thermal_status =
+        if let Some(line) = therm_output.lines().find(|l| l.contains("CPU_Speed_Limit")) {
+            let limit = line
+                .split('=')
+                .nth(1)
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .unwrap_or(100);
+            if limit < 85 {
+                format!("触发散热降频 ({limit}%)")
+            } else if limit < 100 {
+                format!("轻度温控 ({limit}%)")
+            } else {
+                "散热正常".to_string()
+            }
+        } else {
+            "散热正常".to_string()
+        };
+
+    BatteryPowerSnapshot {
+        present: found_any,
+        charge_percent,
+        is_charging,
+        external_connected,
+        health_percent,
+        max_capacity_mah,
+        design_capacity_mah: design_mah,
+        cycle_count,
+        temperature_c,
+        voltage_mv,
+        amperage_ma,
+        power_watts,
+        adapter_watts,
+        time_remaining_mins,
+        thermal_status,
+        caffeinate_active: false,
+        caffeinate_remaining_secs: None,
+        sleep_assertions: Vec::new(),
+    }
+}
+
+fn parse_macos_df(output: &str, mount_point: &str) -> DiskVolumeInfo {
+    if let Some(line) = output.lines().nth(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 4 {
+            let total_kb = cols[1].parse::<u64>().unwrap_or(0);
+            let avail_kb = cols[3].parse::<u64>().unwrap_or(0);
+            let total_bytes = total_kb.saturating_mul(1024);
+            let available_bytes = avail_kb.saturating_mul(1024);
+            let used_bytes = total_bytes.saturating_sub(available_bytes);
+            let used_percent = if total_bytes > 0 {
+                (used_bytes as f64 / total_bytes as f64 * 100.0) as f32
+            } else {
+                0.0
+            };
+            return DiskVolumeInfo {
+                mount_point: mount_point.to_string(),
+                total_bytes,
+                used_bytes,
+                available_bytes,
+                used_percent,
+            };
+        }
+    }
+    DiskVolumeInfo {
+        mount_point: mount_point.to_string(),
+        total_bytes: 0,
+        used_bytes: 0,
+        available_bytes: 0,
+        used_percent: 0.0,
+    }
+}
+
+fn parse_boottime_uptime(boottime_raw: &str) -> u64 {
+    let Some(after_sec) = boottime_raw.split("sec =").nth(1) else {
+        return 0;
+    };
+    let digits: String = after_sec
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let Ok(boot_sec) = digits.parse::<u64>() else {
+        return 0;
+    };
+    let now_sec = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    now_sec.saturating_sub(boot_sec)
+}
+
+fn friendly_mac_model(model_id: &str, chip: &str) -> String {
+    match model_id {
+        "MacBookPro18,3" | "MacBookPro18,4" => format!("MacBook Pro 14\" ({chip})"),
+        "MacBookPro18,1" | "MacBookPro18,2" => format!("MacBook Pro 16\" ({chip})"),
+        "MacBookAir10,1" => "MacBook Air 13\" (M1)".to_string(),
+        "Mac14,2" => "MacBook Air 13\" (M2)".to_string(),
+        "Mac14,15" => "MacBook Air 15\" (M2)".to_string(),
+        "Mac14,5" | "Mac14,9" => format!("MacBook Pro 14\" ({chip})"),
+        "Mac14,6" | "Mac14,10" => format!("MacBook Pro 16\" ({chip})"),
+        "Mac15,3" | "Mac15,6" | "Mac15,8" | "Mac15,10" => format!("MacBook Pro 14\" ({chip})"),
+        "Mac15,7" | "Mac15,9" | "Mac15,11" => format!("MacBook Pro 16\" ({chip})"),
+        "Mac15,12" => "MacBook Air 13\" (M3)".to_string(),
+        "Mac15,13" => "MacBook Air 15\" (M3)".to_string(),
+        "Mac16,1" | "Mac16,6" | "Mac16,8" => format!("MacBook Pro 14\" ({chip})"),
+        "Mac16,5" | "Mac16,7" => format!("MacBook Pro 16\" ({chip})"),
+        _ => format!("{model_id} · {chip}"),
+    }
+}
+
+fn collect_large_files(
+    dir: &Path,
+    folder_label: &str,
+    min_bytes: u64,
+    depth: u8,
+    out: &mut Vec<LargeFileItem>,
+) {
+    if depth > 3 || !dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten().take(400) {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_file() {
+            let sz = meta.len();
+            if sz >= min_bytes {
+                let modified_at = meta
+                    .modified()
+                    .ok()
+                    .map(|t| {
+                        let dt: DateTime<Local> = t.into();
+                        dt.format("%Y-%m-%d").to_string()
+                    })
+                    .unwrap_or_else(|| "—".to_string());
+                out.push(LargeFileItem {
+                    name: entry.file_name().to_string_lossy().into_owned(),
+                    path: path.to_string_lossy().into_owned(),
+                    size_bytes: sz,
+                    modified_at,
+                    folder_label: folder_label.to_string(),
+                });
+            }
+        } else if meta.is_dir() {
+            // Skip .app bundles when scanning large files
+            if path.extension().and_then(|e| e.to_str()) == Some("app") {
+                continue;
+            }
+            collect_large_files(&path, folder_label, min_bytes, depth + 1, out);
+        }
+    }
 }
 
 fn resolve_app_bundle_root(raw_path: &str) -> Option<PathBuf> {
@@ -1286,5 +1871,38 @@ Listed by owning process:
         assert_eq!(encode_base64(b"fo"), "Zm8=");
         assert_eq!(encode_base64(b"foo"), "Zm9v");
         assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn parses_apple_silicon_battery_and_apfs_disk() {
+        let ioreg = r#"
+      "CurrentCapacity" = 51
+      "TimeRemaining" = 70
+      "ExternalConnected" = No
+      "IsCharging" = No
+      "MaxCapacity" = 100
+      "InstantAmperage" = 18446744073709549848
+      "Temperature" = 3088
+      "DesignCapacity" = 6075
+      "Voltage" = 11297
+      "CycleCount" = 614
+      "AppleRawMaxCapacity" = 4802
+      "AdapterDetails" = {"FamilyCode"=0,"Watts"=67}
+"#;
+        let snap = parse_macos_battery(ioreg, "Note: No thermal warning level has been recorded");
+        assert!(snap.present);
+        assert_eq!(snap.charge_percent, 51);
+        assert_eq!(snap.cycle_count, 614);
+        assert_eq!(snap.amperage_ma, -1768);
+        assert!(snap.power_watts < -19.0 && snap.power_watts > -21.0);
+        assert!((snap.health_percent - 79.045).abs() < 0.2);
+        assert_eq!(snap.adapter_watts, Some(67));
+        assert_eq!(snap.time_remaining_mins, Some(70));
+
+        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 482797652 19808508 37787200 92% /System/Volumes/Data\n";
+        let vol = parse_macos_df(df, "/System/Volumes/Data");
+        assert_eq!(vol.total_bytes, 482_797_652 * 1024);
+        assert_eq!(vol.available_bytes, 37_787_200 * 1024);
+        assert_eq!(vol.used_bytes, (482_797_652 - 37_787_200) * 1024);
     }
 }

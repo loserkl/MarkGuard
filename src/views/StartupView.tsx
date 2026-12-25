@@ -198,7 +198,7 @@ export function StartupView({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="shrink-0 px-6 pt-5">
           <div className="flex items-center justify-between gap-4">
-            <h1 className="text-lg font-semibold tracking-tight text-ink-primary">启动项</h1>
+            <h1 className="font-display text-xl font-semibold text-ink-primary">启动项</h1>
             <IconButton
               label={tab === 'startup' ? '重新扫描启动项' : '重新扫描卸载残留'}
               onClick={tab === 'startup' ? onRefreshStartup : onScanResidues}
@@ -274,7 +274,7 @@ export function StartupView({
                     }`}
                   >
                     <span>{label}</span>
-                    <span className="font-mono-code text-2xs text-ink-tertiary">{count}</span>
+                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
                   </button>
                 )
               })}
@@ -416,7 +416,7 @@ export function StartupView({
                           </div>
                         </div>
                       </div>
-                      <span className="shrink-0 font-mono-code text-xs font-semibold text-ink-primary tabular-nums">
+                      <span className="shrink-0 font-num text-xs font-semibold text-ink-primary">
                         {formatBytes(group.totalSizeBytes)}
                       </span>
                     </div>
@@ -440,7 +440,7 @@ export function StartupView({
                   iconPath={activeStartup.targetBinary}
                   size="md"
                 />
-                <h2 className="mt-3 text-lg font-semibold tracking-tight text-ink-primary truncate">
+                <h2 className="font-display mt-3 text-lg font-semibold text-ink-primary truncate">
                   {activeStartup.displayName}
                 </h2>
                 <div className="mt-0.5 flex items-center gap-1">
@@ -731,7 +731,7 @@ export function StartupView({
                     size="md"
                   />
                   <div className="mt-3 flex items-center gap-2">
-                    <h2 className="truncate text-lg font-semibold text-ink-primary">
+                    <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                       {activeResidue.appName}
                     </h2>
                     {activeResidue.isOrphan && <Badge tone="warn">疑似已卸载</Badge>}
@@ -756,7 +756,7 @@ export function StartupView({
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <Badge tone="neutral">{residueKindLabel(entry.kind)}</Badge>
-                              <span className="font-mono-code text-xs font-semibold text-ink-primary tabular-nums">
+                              <span className="font-num text-xs font-semibold text-ink-primary">
                                 {formatBytes(entry.sizeBytes)}
                               </span>
                             </div>

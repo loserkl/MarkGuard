@@ -20,9 +20,11 @@
   }
 
   body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Text', 'PingFang SC', 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif;
+    font-family: 'Inter Variable', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif;
     font-size: 13px;
-    line-height: 1.45;
+    line-height: 1.48;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    text-rendering: optimizeLegibility;
     background-color: var(--bg-window);
     color: var(--ink-primary);
     -webkit-font-smoothing: antialiased;
@@ -30,6 +32,23 @@
   }
 }
 
+/* Flagship editorial display typography (headings & hero figures) */
+.font-display {
+  font-family: 'Inter Variable', 'SF Pro Display', -apple-system, 'PingFang SC', sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'tnum';
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+/* Silky proportional geometric numerals for KPIs, percentages, sizes & rates (never clunky typewriter) */
+.font-num {
+  font-family: 'Inter Variable', 'SF Pro Text', -apple-system, sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'tnum';
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+}
+
+/* Strictly reserved for file paths, plist labels, IP:port, hashes & terminal commands */
 .font-mono-code {
   font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -39,7 +58,6 @@
   box-shadow: var(--brand-shadow);
 }
 
-/* Mercury crisp snow-white card with razor-thin border */
 .mg-card {
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
@@ -71,7 +89,6 @@
   box-shadow: 0 0 0 2.5px var(--focus-ring);
 }
 
-/* Zero-jitter scroll container */
 .mg-scroll-pane {
   overflow-y: auto;
   overflow-x: hidden;
@@ -80,31 +97,30 @@
   contain: layout style;
 }
 
-/* Fixed sub-pixel aligned table grids */
 .mg-grid-proc {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 128px 66px 48px;
+  grid-template-columns: minmax(0, 1fr) 136px 72px 54px;
   align-items: center;
   column-gap: 12px;
 }
 
 .mg-grid-port {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) 114px 116px;
+  grid-template-columns: 80px minmax(0, 1fr) 124px 124px;
   align-items: center;
   column-gap: 12px;
 }
 
 .mg-grid-startup {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 116px 104px;
+  grid-template-columns: minmax(0, 1fr) 118px 110px;
   align-items: center;
   column-gap: 12px;
 }
 
 .mg-grid-net {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 142px 80px 80px;
+  grid-template-columns: minmax(0, 1fr) 152px 88px 88px;
   align-items: center;
   column-gap: 12px;
 }

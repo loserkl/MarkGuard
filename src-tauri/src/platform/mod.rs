@@ -2,8 +2,8 @@ use std::path::Path;
 
 use crate::domain::error::GuardResult;
 use crate::domain::models::{
-    AppResidueGroup, FirewallRuleSuggestion, ListeningPort, ProcessEntry, SleepAssertion,
-    StartupItem,
+    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile,
+    ListeningPort, ProcessEntry, SleepAssertion, StartupItem, StorageInsightSnapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -74,6 +74,72 @@ pub trait PlatformProbe: Send + Sync {
     fn resolve_app_icon_data_url(&self, app_or_exe_path: &str) -> Option<String> {
         let _ = app_or_exe_path;
         None
+    }
+    fn get_battery_power(&self) -> BatteryPowerSnapshot {
+        BatteryPowerSnapshot {
+            present: false,
+            charge_percent: 0,
+            is_charging: false,
+            external_connected: true,
+            health_percent: 100.0,
+            max_capacity_mah: 0,
+            design_capacity_mah: 0,
+            cycle_count: 0,
+            temperature_c: 0.0,
+            voltage_mv: 0,
+            amperage_ma: 0,
+            power_watts: 0.0,
+            adapter_watts: None,
+            time_remaining_mins: None,
+            thermal_status: "正常".to_string(),
+            caffeinate_active: false,
+            caffeinate_remaining_secs: None,
+            sleep_assertions: Vec::new(),
+        }
+    }
+    fn get_disk_volume(&self) -> DiskVolumeInfo {
+        DiskVolumeInfo {
+            mount_point: "/".to_string(),
+            total_bytes: 0,
+            used_bytes: 0,
+            available_bytes: 0,
+            used_percent: 0.0,
+        }
+    }
+    fn scan_storage_insights(&self) -> GuardResult<StorageInsightSnapshot> {
+        Ok(StorageInsightSnapshot {
+            volume: self.get_disk_volume(),
+            categories: Vec::new(),
+            large_files: Vec::new(),
+            total_cleanable_bytes: 0,
+            captured_at: String::new(),
+        })
+    }
+    fn get_hardware_profile(&self) -> HardwareProfile {
+        let hw = self.host_hardware();
+        HardwareProfile {
+            chip_brand: hw.os_name.clone(),
+            model_identifier: hw.host_name.clone(),
+            model_friendly: hw.host_name,
+            cpu_cores: 0,
+            memory_total_bytes: hw.memory_total_bytes,
+            os_version: hw.os_version,
+            host_name: hw.os_name,
+            uptime_secs: 0,
+            local_ip: "—".to_string(),
+            show_hidden_files: false,
+            caffeinate_active: false,
+            dns_flush_command: "ipconfig /flushdns".to_string(),
+        }
+    }
+    fn toggle_hidden_files(&self, show: bool) -> GuardResult<bool> {
+        Ok(show)
+    }
+    fn restart_desktop_shell(&self, _target: &str) -> GuardResult<()> {
+        Ok(())
+    }
+    fn clear_clipboard(&self) -> GuardResult<()> {
+        Ok(())
     }
 }
 

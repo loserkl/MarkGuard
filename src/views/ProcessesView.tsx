@@ -216,7 +216,7 @@ export function ProcessesView({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="shrink-0 px-6 pt-5">
           <div className="flex items-center justify-between gap-4">
-            <h1 className="text-lg font-semibold tracking-tight text-ink-primary">进程与端口</h1>
+            <h1 className="font-display text-xl font-semibold text-ink-primary">进程与端口</h1>
             <div className="flex items-center gap-1.5">
               {tab === 'apps' && (
                 <DropdownSelect
@@ -319,7 +319,7 @@ export function ProcessesView({
                     }`}
                   >
                     <span>{label}</span>
-                    <span className="font-mono-code text-2xs text-ink-tertiary">{count}</span>
+                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
                   </button>
                 )
               })}
@@ -413,7 +413,7 @@ export function ProcessesView({
                                 </div>
 
                                 <div className="space-y-1">
-                                  <div className="font-mono-code text-xs font-semibold text-ink-primary tabular-nums">
+                                  <div className="font-num text-xs font-semibold text-ink-primary">
                                     {formatBytes(group.totalMemoryBytes)}
                                   </div>
                                   <MicroBar
@@ -426,10 +426,10 @@ export function ProcessesView({
                                   />
                                 </div>
 
-                                <div className="text-right font-mono-code text-xs text-ink-secondary tabular-nums">
+                                <div className="text-right font-num text-xs text-ink-secondary">
                                   {formatPercent(group.totalCpuPercent)}
                                 </div>
-                                <div className="text-right font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                                <div className="text-right font-num text-2xs text-ink-tertiary">
                                   ×{group.processCount}
                                 </div>
                               </div>
@@ -549,7 +549,7 @@ export function ProcessesView({
                       </div>
                       <p className="mt-1 text-2xs text-ink-secondary">{s.reason}</p>
                     </div>
-                    <span className="shrink-0 font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                    <span className="shrink-0 font-num text-2xs text-ink-tertiary">
                       已持续 {s.duration}
                     </span>
                   </div>
@@ -574,12 +574,12 @@ export function ProcessesView({
                     size="md"
                   />
                   <div className="mt-3 flex items-center gap-2">
-                    <h2 className="truncate text-lg font-semibold tracking-tight text-ink-primary">
+                    <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                       {activeGroup.displayName}
                     </h2>
                     {activeGroup.isProtected && <Badge tone="info">系统保护</Badge>}
                   </div>
-                  <div className="mt-0.5 text-2xs text-ink-tertiary tabular-nums">
+                  <div className="mt-0.5 text-2xs text-ink-tertiary font-num">
                     {activeGroup.category} · 主进程 PID {activeGroup.processes[0]?.pid ?? '—'}
                   </div>
 
@@ -622,7 +622,7 @@ export function ProcessesView({
                                   tone="ink"
                                 />
                               </div>
-                              <span className="font-mono-code font-semibold text-ink-primary">
+                              <span className="font-num font-semibold text-ink-primary">
                                 {formatBytes(activeGroup.totalMemoryBytes)}
                               </span>
                             </div>
@@ -633,7 +633,7 @@ export function ProcessesView({
                               <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />
                               CPU 占用
                             </span>
-                            <span className="font-mono-code font-medium text-ink-primary tabular-nums">
+                            <span className="font-num font-medium text-ink-primary">
                               {formatPercent(activeGroup.totalCpuPercent)}
                             </span>
                           </div>
@@ -714,8 +714,8 @@ export function ProcessesView({
                                   {proc.name}
                                 </span>
                               </div>
-                              <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                                <span className="font-mono-code font-semibold text-ink-primary">
+                              <div className="flex shrink-0 items-center gap-1.5 font-num">
+                                <span className="font-semibold text-ink-primary">
                                   {formatBytes(proc.memoryBytes)}
                                 </span>
                                 {!proc.isProtected && (
@@ -736,7 +736,7 @@ export function ProcessesView({
                               </div>
                             </div>
                             <MicroBar percent={share} tone="ink" />
-                            <div className="flex items-center justify-between font-mono-code text-ink-tertiary tabular-nums">
+                            <div className="flex items-center justify-between font-num text-ink-tertiary">
                               <span>已运行 {proc.elapsed}</span>
                               <span>CPU {formatPercent(proc.cpuPercent)}</span>
                             </div>

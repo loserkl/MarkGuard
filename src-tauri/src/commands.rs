@@ -5,8 +5,9 @@ use tauri::State;
 
 use crate::domain::error::IpcErrorPayload;
 use crate::domain::models::{
-    AppPreferences, AppResidueGroup, CheckupReport, FirewallRuleSuggestion, NetworkRadarSnapshot,
-    ProcessesAndPortsSnapshot, RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem,
+    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, FirewallRuleSuggestion,
+    HardwareProfile, LaptopToolResult, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
+    RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
     SystemOverview,
 };
 use crate::services::{actions, GuardServices};
@@ -194,4 +195,66 @@ pub async fn get_app_icons(
             code: "JOIN_ERROR",
             message: format!("图标提取任务中断: {e}"),
         })
+}
+
+#[tauri::command]
+pub async fn get_battery_power(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<BatteryPowerSnapshot> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.get_battery_power())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("电池信息采集中断: {e}"),
+        })
+}
+
+#[tauri::command]
+pub fn set_keep_awake(
+    state: State<'_, Arc<GuardServices>>,
+    enabled: bool,
+    duration_minutes: Option<u32>,
+) -> CmdResult<BatteryPowerSnapshot> {
+    state
+        .set_keep_awake(enabled, duration_minutes)
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn scan_storage_insights(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<StorageInsightSnapshot> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.scan_storage_insights())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("存储空间扫描中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn get_hardware_profile(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<HardwareProfile> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.get_hardware_profile())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("硬件信息采集中断: {e}"),
+        })
+}
+
+#[tauri::command]
+pub fn run_laptop_tool(
+    state: State<'_, Arc<GuardServices>>,
+    action: String,
+    flag: Option<bool>,
+) -> CmdResult<LaptopToolResult> {
+    state
+        .run_laptop_tool(&action, flag)
+        .map_err(IpcErrorPayload::from)
 }

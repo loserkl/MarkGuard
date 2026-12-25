@@ -41,7 +41,7 @@ export function UnderlineTabs<T extends string>({
             {opt.icon}
             <span>{opt.label}</span>
             {opt.count !== undefined && (
-              <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code text-2xs text-ink-secondary">
+              <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-secondary">
                 {opt.count}
               </span>
             )}

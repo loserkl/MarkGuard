@@ -86,6 +86,11 @@ pub fn run() {
             commands::get_self_diagnostics,
             commands::reveal_in_file_manager,
             commands::get_app_icons,
+            commands::get_battery_power,
+            commands::set_keep_awake,
+            commands::scan_storage_insights,
+            commands::get_hardware_profile,
+            commands::run_laptop_tool,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -146,13 +146,13 @@ export function NetworkView({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="shrink-0 px-6 pt-5">
           <div className="flex items-center justify-between gap-4">
-            <h1 className="text-lg font-semibold tracking-tight text-ink-primary">联网监控</h1>
-            <div className="flex items-center gap-3 text-xs tabular-nums">
-              <span className="inline-flex items-center gap-1 font-mono-code font-medium text-ink-primary">
+            <h1 className="font-display text-xl font-semibold text-ink-primary">联网监控</h1>
+            <div className="flex items-center gap-3 text-xs font-num">
+              <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
                 <ArrowUp className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
                 {snapshot ? formatRate(snapshot.totalUploadBytesPerSec) : '0 B/s'}
               </span>
-              <span className="inline-flex items-center gap-1 font-mono-code font-medium text-ink-secondary">
+              <span className="inline-flex items-center gap-1 font-medium text-ink-secondary">
                 <ArrowDown className="h-3.5 w-3.5 text-emerald" strokeWidth={2} />
                 {snapshot ? formatRate(snapshot.totalDownloadBytesPerSec) : '0 B/s'}
               </span>
@@ -238,7 +238,7 @@ export function NetworkView({
             primaryLabel="下载"
             secondaryLabel="上传"
             formatValue={(v) => formatRate(v)}
-            height={104}
+            heightClass="h-28"
           />
         </div>
 
@@ -310,7 +310,7 @@ export function NetworkView({
                           </div>
 
                           <div className="space-y-1">
-                            <div className="flex justify-between font-mono-code text-2xs text-ink-secondary tabular-nums">
+                            <div className="flex justify-between font-num text-2xs text-ink-secondary">
                               <span>↑ {formatBytes(app.bytesOutTotal)}</span>
                               <span>↓ {formatBytes(app.bytesInTotal)}</span>
                             </div>
@@ -320,10 +320,10 @@ export function NetworkView({
                             />
                           </div>
 
-                          <div className="text-right font-mono-code text-xs font-medium text-ink-primary tabular-nums">
+                          <div className="text-right font-num text-xs font-medium text-ink-primary">
                             {formatRate(app.uploadBytesPerSec)}
                           </div>
-                          <div className="text-right font-mono-code text-xs text-ink-secondary tabular-nums">
+                          <div className="text-right font-num text-xs text-ink-secondary">
                             {formatRate(app.downloadBytesPerSec)}
                           </div>
                         </div>
@@ -349,12 +349,12 @@ export function NetworkView({
                 size="md"
               />
               <div className="mt-3 flex items-center gap-2">
-                <h2 className="truncate text-lg font-semibold tracking-tight text-ink-primary">
+                <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                   {activeApp.displayName}
                 </h2>
                 <Badge tone={activeApp.risk}>{activeApp.connections.length} 连接</Badge>
               </div>
-              <div className="mt-0.5 text-2xs text-ink-tertiary tabular-nums">
+              <div className="mt-0.5 text-2xs text-ink-tertiary font-num">
                 PID {activeApp.pids.join(', ')} · ↑ {formatBytes(activeApp.bytesOutTotal)} · ↓{' '}
                 {formatBytes(activeApp.bytesInTotal)}
               </div>
@@ -390,7 +390,7 @@ export function NetworkView({
                           {cluster.provider}{' '}
                           <span className="font-normal text-ink-tertiary">({cluster.count})</span>
                         </span>
-                        <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                        <span className="font-num text-2xs text-ink-tertiary">
                           ↑ {formatBytes(cluster.bytesOut)} · ↓ {formatBytes(cluster.bytesIn)}
                         </span>
                       </div>
@@ -416,13 +416,13 @@ export function NetworkView({
                 <div className="space-y-4 text-xs">
                   <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                     <span className="text-ink-tertiary">累计上传</span>
-                    <span className="font-mono-code font-semibold text-ink-primary tabular-nums">
+                    <span className="font-num font-semibold text-ink-primary">
                       {formatBytes(activeApp.bytesOutTotal)}
                     </span>
                   </div>
                   <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                     <span className="text-ink-tertiary">累计下载</span>
-                    <span className="font-mono-code font-semibold text-ink-primary tabular-nums">
+                    <span className="font-num font-semibold text-ink-primary">
                       {formatBytes(activeApp.bytesInTotal)}
                     </span>
                   </div>

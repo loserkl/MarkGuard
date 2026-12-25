@@ -1,11 +1,12 @@
+import '@fontsource-variable/inter'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import './styles/index.css'
 import { App } from './App'
+import './styles/index.css'
 
-const root = document.getElementById('root')
-if (root) {
-  createRoot(root).render(
+const rootEl = document.getElementById('root')
+if (rootEl) {
+  createRoot(rootEl).render(
     <StrictMode>
       <App />
     </StrictMode>

@@ -48,7 +48,7 @@ export function SectionHeader({
           <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotClass}`} />
         )}
         <span className="text-2xs font-semibold text-ink-secondary whitespace-nowrap">{title}</span>
-        <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code text-2xs text-ink-tertiary tabular-nums">
+        <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-tertiary">
           {count}
         </span>
         {subtitle && (
@@ -59,7 +59,7 @@ export function SectionHeader({
       </div>
 
       {rightMeta && (
-        <div className="shrink-0 font-mono-code text-2xs text-ink-tertiary tabular-nums">
+        <div className="shrink-0 font-num text-2xs text-ink-tertiary">
           {rightMeta}
         </div>
       )}

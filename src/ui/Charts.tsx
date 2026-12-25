@@ -24,10 +24,10 @@ function smoothLinePath(points: readonly (readonly [number, number])[]): string 
 }
 
 /**
- * Mercury Signature Serene Area Chart:
- * - Full-width baseline seeding on startup (never renders a tiny stub with 90% blank canvas);
- * - Fixed 30-slot horizontal coordinates (zero horizontal stretch or jitter as samples tick);
- * - Smooth interactive hover scrub with crisp vertical hairline and dark floating readout card.
+ * Fluid Full-Width Responsive Area Chart:
+ * - Stretches cleanly across any monitor width (1000px to 3440px) with LOCKED vertical height;
+ * - Uses vectorEffect="non-scaling-stroke" + HTML-positioned dots & Inter labels so strokes and text stay razor-crisp;
+ * - Seeds calm baseline on cold start and supports silky interactive hover scrub.
  */
 export function MercuryAreaChart({
   primaryValues,
@@ -38,7 +38,7 @@ export function MercuryAreaChart({
   formatValue = (v: number) => `${v.toFixed(1)}%`,
   yMax,
   slots = 30,
-  height = 176
+  heightClass = 'h-44'
 }: {
   primaryValues: number[]
   secondaryValues?: number[]
@@ -48,22 +48,22 @@ export function MercuryAreaChart({
   formatValue?: (v: number) => string
   yMax?: number
   slots?: number
-  height?: number
+  heightClass?: string
 }) {
   const gradPrimary = useId()
   const gradSecondary = useId()
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
 
-  const width = 560
-  const padT = 16
-  const padB = 26
-  const plotH = height - padT - padB
+  const vbW = 1000
+  const vbH = 180
+  const padT = 14
+  const padB = 4
+  const plotH = vbH - padT - padB
 
   const rawP = primaryValues.slice(-slots)
   const rawS = secondaryValues ? secondaryValues.slice(-slots) : []
   const rawTs = timestamps.slice(-slots)
 
-  // Seed calm flat baseline across left slots so cold start looks balanced from second #1
   const padLen = Math.max(0, slots - rawP.length)
   const seedP = rawP[0] ?? 0
   const seedS = rawS[0] ?? 0
@@ -77,7 +77,7 @@ export function MercuryAreaChart({
 
   const allVals = sVals ? [...pVals, ...sVals] : pVals
   const peak = yMax ?? niceCeiling(Math.max(...allVals, 1))
-  const stepX = width / Math.max(slots - 1, 1)
+  const stepX = vbW / Math.max(slots - 1, 1)
 
   const toPoints = (vals: number[]) =>
     vals.map((v, i) => {
@@ -90,182 +90,155 @@ export function MercuryAreaChart({
   const sPts = sVals ? toPoints(sVals) : null
 
   const pLine = smoothLinePath(pPts)
-  const pArea = `${pLine} L${width},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
+  const pArea = `${pLine} L${vbW},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
 
   const sLine = sPts ? smoothLinePath(sPts) : ''
   const sArea = sPts
-    ? `${sLine} L${width},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
+    ? `${sLine} L${vbW},${(padT + plotH).toFixed(1)} L0,${(padT + plotH).toFixed(1)} Z`
     : ''
 
-  const lastP = pPts[pPts.length - 1]
-
-  const onMouseMove = (e: MouseEvent<SVGSVGElement>) => {
+  const onMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
     if (rect.width <= 0) return
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
     setHoverIdx(Math.round(ratio * (slots - 1)))
   }
 
-  const activePointP = hoverIdx !== null ? pPts[hoverIdx] : null
-  const activePointS = hoverIdx !== null && sPts ? sPts[hoverIdx] : null
+  const activeIdx = hoverIdx ?? slots - 1
+  const activeLeftPct = (activeIdx / Math.max(slots - 1, 1)) * 100
+  const activeTopPPct = (pPts[activeIdx][1] / vbH) * 100
+  const activeTopSPct = sPts ? (sPts[activeIdx][1] / vbH) * 100 : null
   const tooltipAlignRight = hoverIdx !== null && hoverIdx > slots * 0.62
 
-  const axisStops = [0.1, 0.36, 0.63, 0.9]
+  const axisStops = [0.06, 0.35, 0.65, 0.94]
 
   return (
-    <div className="relative select-none">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-auto block cursor-crosshair"
-        role="img"
-        aria-label="实时系统遥测趋势图"
+    <div className="select-none">
+      <div
+        className={`relative w-full ${heightClass} cursor-crosshair`}
         onMouseMove={onMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
-        <defs>
-          <linearGradient id={gradPrimary} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.17" />
-            <stop offset="85%" stopColor="var(--accent)" stopOpacity="0.03" />
-            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id={gradSecondary} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--emerald)" stopOpacity="0.1" />
-            <stop offset="100%" stopColor="var(--emerald)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
+        <svg
+          viewBox={`0 0 ${vbW} ${vbH}`}
+          preserveAspectRatio="none"
+          className="h-full w-full block"
+          role="img"
+          aria-label="实时系统趋势曲线"
+        >
+          <defs>
+            <linearGradient id={gradPrimary} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.16" />
+              <stop offset="85%" stopColor="var(--accent)" stopOpacity="0.02" />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id={gradSecondary} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--emerald)" stopOpacity="0.09" />
+              <stop offset="100%" stopColor="var(--emerald)" stopOpacity="0" />
+            </linearGradient>
+          </defs>
 
-        <line
-          x1={0}
-          y1={padT + plotH}
-          x2={width}
-          y2={padT + plotH}
-          stroke="var(--line-hairline)"
-          strokeWidth="1"
-        />
+          <line
+            x1={0}
+            y1={padT + plotH}
+            x2={vbW}
+            y2={padT + plotH}
+            stroke="var(--line-hairline)"
+            strokeWidth="1"
+            vectorEffect="non-scaling-stroke"
+          />
 
-        {sPts && (
-          <>
-            <path d={sArea} fill={`url(#${gradSecondary})`} />
-            <path
-              d={sLine}
-              fill="none"
-              stroke="var(--emerald)"
-              strokeWidth="1.5"
-              strokeDasharray="3 3"
-              strokeLinecap="round"
-            />
-          </>
+          {sPts && (
+            <>
+              <path d={sArea} fill={`url(#${gradSecondary})`} />
+              <path
+                d={sLine}
+                fill="none"
+                stroke="var(--emerald)"
+                strokeWidth="1.5"
+                strokeDasharray="3 3"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </>
+          )}
+
+          <path d={pArea} fill={`url(#${gradPrimary})`} />
+          <path
+            d={pLine}
+            fill="none"
+            stroke="var(--accent)"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+
+        {/* Crisp HTML vertical hover scrub hairline */}
+        {hoverIdx !== null && (
+          <div
+            style={{ left: `${activeLeftPct}%` }}
+            className="pointer-events-none absolute top-2 bottom-1 w-px border-l border-dashed border-line-strong"
+          />
         )}
 
-        <path d={pArea} fill={`url(#${gradPrimary})`} />
-        <path
-          d={pLine}
-          fill="none"
-          stroke="var(--accent)"
-          strokeWidth="1.9"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* Hover vertical scrub hairline & points */}
-        {activePointP ? (
+        {/* Perfect circular HTML marker dots (never distorted by wide aspect ratio) */}
+        {rawP.length > 0 && (
           <>
-            <line
-              x1={activePointP[0]}
-              y1={padT}
-              x2={activePointP[0]}
-              y2={padT + plotH}
-              stroke="var(--line-strong)"
-              strokeWidth="1"
-              strokeDasharray="2 2"
-            />
-            {activePointS && (
-              <circle
-                cx={activePointS[0]}
-                cy={activePointS[1]}
-                r="3.2"
-                fill="var(--bg-elevated)"
-                stroke="var(--emerald)"
-                strokeWidth="2"
+            {hoverIdx !== null && activeTopSPct !== null && (
+              <span
+                style={{ left: `${activeLeftPct}%`, top: `${activeTopSPct}%` }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-2 w-2 rounded-full border-2 border-emerald bg-window"
               />
             )}
-            <circle
-              cx={activePointP[0]}
-              cy={activePointP[1]}
-              r="3.8"
-              fill="var(--bg-elevated)"
-              stroke="var(--accent)"
-              strokeWidth="2.2"
+            <span
+              style={{ left: `${activeLeftPct}%`, top: `${activeTopPPct}%` }}
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 border-accent bg-window"
             />
           </>
-        ) : (
-          rawP.length > 0 && (
-            <circle
-              cx={lastP[0]}
-              cy={lastP[1]}
-              r="3.2"
-              fill="var(--bg-elevated)"
-              stroke="var(--accent)"
-              strokeWidth="2"
-            />
-          )
         )}
 
+        {/* Dark Hover Scrub Readout Card */}
+        {hoverIdx !== null && (
+          <div
+            style={{ left: `${activeLeftPct}%` }}
+            className={`pointer-events-none absolute top-1 z-popover w-40 rounded-sm bg-hero px-3 py-2 text-2xs text-hero-ink shadow-lg font-num ${
+              tooltipAlignRight ? '-translate-x-full -ml-2' : 'ml-2'
+            }`}
+          >
+            <div className="mb-1 text-hero-muted">{tsFull[hoverIdx]}</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-hero-muted">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                {primaryLabel}
+              </span>
+              <span className="font-semibold">{formatValue(pVals[hoverIdx])}</span>
+            </div>
+            {sVals && (
+              <div className="mt-0.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-hero-muted">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald" />
+                  {secondaryLabel}
+                </span>
+                <span className="font-semibold">{formatValue(sVals[hoverIdx])}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Razor-Sharp HTML Bottom Time Axis */}
+      <div className="mt-2 flex items-center justify-between px-2 font-num text-2xs text-ink-tertiary">
         {axisStops.map((r) => {
           const idx = Math.min(slots - 1, Math.round(r * (slots - 1)))
-          const label = tsFull[idx]?.slice(0, 8) ?? '--:--:--'
-          return (
-            <text
-              key={r}
-              x={width * r}
-              y={height - 6}
-              textAnchor="middle"
-              fill="var(--ink-tertiary)"
-              fontSize="10"
-              className="font-mono-code"
-            >
-              {label}
-            </text>
-          )
+          return <span key={r}>{tsFull[idx]?.slice(0, 8) ?? '--:--:--'}</span>
         })}
-      </svg>
-
-      {/* Mercury Floating Dark Hover Scrub Card */}
-      {hoverIdx !== null && (
-        <div
-          style={{
-            left: `${(hoverIdx / Math.max(slots - 1, 1)) * 100}%`
-          }}
-          className={`pointer-events-none absolute top-1 z-popover w-40 rounded-sm bg-hero px-3 py-2 text-2xs text-hero-ink shadow-lg tabular-nums ${
-            tooltipAlignRight ? '-translate-x-full -ml-2' : 'ml-2'
-          }`}
-        >
-          <div className="mb-1 font-mono-code text-hero-muted">{tsFull[hoverIdx]}</div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-hero-muted">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              {primaryLabel}
-            </span>
-            <span className="font-mono-code font-semibold">{formatValue(pVals[hoverIdx])}</span>
-          </div>
-          {sVals && (
-            <div className="mt-0.5 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-hero-muted">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald" />
-                {secondaryLabel}
-              </span>
-              <span className="font-mono-code font-semibold">{formatValue(sVals[hoverIdx])}</span>
-            </div>
-          )}
-        </div>
-      )}
+      </div>
     </div>
   )
 }
 
-/**
- * Mercury Signature Two-Tone Horizontal Progress Bar (crisp rectangular ends).
- */
 export function TwoToneBar({
   primaryPercent,
   secondaryPercent = 0
@@ -293,9 +266,6 @@ export function TwoToneBar({
   )
 }
 
-/**
- * Glow UI Clean Micro Progress Bar.
- */
 export function MicroBar({
   percent,
   tone = 'ink'

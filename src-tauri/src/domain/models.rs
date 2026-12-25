@@ -29,6 +29,13 @@ pub struct SystemOverview {
     pub download_bytes_per_sec: u64,
     pub sleep_blocker_count: usize,
     pub unread_alert_count: usize,
+    pub battery_percent: Option<u8>,
+    pub battery_charging: bool,
+    pub battery_health_percent: Option<f32>,
+    pub battery_power_watts: Option<f32>,
+    pub disk_used_bytes: u64,
+    pub disk_total_bytes: u64,
+    pub disk_available_bytes: u64,
     pub captured_at: String,
 }
 
@@ -335,4 +342,96 @@ pub struct SelfDiagnostics {
     pub quarantine_size_bytes: u64,
     pub quarantine_count: usize,
     pub outbound_telemetry_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryPowerSnapshot {
+    pub present: bool,
+    pub charge_percent: u8,
+    pub is_charging: bool,
+    pub external_connected: bool,
+    pub health_percent: f32,
+    pub max_capacity_mah: u32,
+    pub design_capacity_mah: u32,
+    pub cycle_count: u32,
+    pub temperature_c: f32,
+    pub voltage_mv: u32,
+    pub amperage_ma: i32,
+    pub power_watts: f32,
+    pub adapter_watts: Option<u32>,
+    pub time_remaining_mins: Option<u32>,
+    pub thermal_status: String,
+    pub caffeinate_active: bool,
+    pub caffeinate_remaining_secs: Option<u64>,
+    pub sleep_assertions: Vec<SleepAssertion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskVolumeInfo {
+    pub mount_point: String,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub used_percent: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCleanCategory {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub item_count: usize,
+    pub safe_by_default: bool,
+    pub caution_note: Option<String>,
+    pub clean_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LargeFileItem {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+    pub folder_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageInsightSnapshot {
+    pub volume: DiskVolumeInfo,
+    pub categories: Vec<StorageCleanCategory>,
+    pub large_files: Vec<LargeFileItem>,
+    pub total_cleanable_bytes: u64,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareProfile {
+    pub chip_brand: String,
+    pub model_identifier: String,
+    pub model_friendly: String,
+    pub cpu_cores: usize,
+    pub memory_total_bytes: u64,
+    pub os_version: String,
+    pub host_name: String,
+    pub uptime_secs: u64,
+    pub local_ip: String,
+    pub show_hidden_files: bool,
+    pub caffeinate_active: bool,
+    pub dns_flush_command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaptopToolResult {
+    pub ok: bool,
+    pub message: String,
+    pub show_hidden_files: Option<bool>,
 }

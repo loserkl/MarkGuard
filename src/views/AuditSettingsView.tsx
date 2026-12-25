@@ -74,8 +74,8 @@ export function AuditSettingsView({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="shrink-0 px-6 pt-5">
           <div className="flex items-center justify-between gap-4">
-            <h1 className="text-lg font-semibold tracking-tight text-ink-primary">隔离箱与设置</h1>
-            <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="tabular-nums">
+            <h1 className="font-display text-xl font-semibold text-ink-primary">隔离箱与设置</h1>
+            <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="font-num">
               {activeQuarantineCount} 项暂存
             </Badge>
           </div>
@@ -137,7 +137,7 @@ export function AuditSettingsView({
                               ? '已恢复'
                               : '已删除'}
                         </Badge>
-                        <span className="text-2xs text-ink-tertiary tabular-nums">
+                        <span className="text-2xs text-ink-tertiary font-num">
                           {formatBytes(rec.sizeBytes)} · {formatTimeShort(rec.createdAt)}
                         </span>
                       </div>
@@ -273,17 +273,18 @@ export function AuditSettingsView({
           </div>
 
           {diagnostics && (
-            <div className="space-y-3 text-xs">
+            <div className="space-y-3 text-xs font-num">
               <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                 <span className="text-ink-tertiary">当前版本</span>
-                <span className="font-mono-code text-ink-primary">
+                <span className="text-ink-primary">
                   v{diagnostics.version} · {diagnostics.osInfo}
                 </span>
               </div>
-              <div className="grid grid-cols-[92px_1fr] items-center gap-2 tabular-nums">
+              <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                 <span className="text-ink-tertiary">自身占用</span>
-                <span className="font-mono-code text-ink-primary">
-                  PID {diagnostics.selfPid} · {formatBytes(diagnostics.selfMemoryBytes)}
+                <span className="text-ink-primary">
+                  PID <span className="font-mono-code">{diagnostics.selfPid}</span> ·{' '}
+                  {formatBytes(diagnostics.selfMemoryBytes)}
                 </span>
               </div>
               <div className="grid grid-cols-[92px_1fr] items-center gap-2 tabular-nums">

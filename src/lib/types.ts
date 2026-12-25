@@ -1,5 +1,13 @@
 export type RiskLevel = 'safe' | 'info' | 'warn' | 'danger'
-export type NavView = 'overview' | 'processes' | 'startup' | 'network' | 'audit'
+export type NavView =
+  | 'overview'
+  | 'processes'
+  | 'battery'
+  | 'storage'
+  | 'startup'
+  | 'network'
+  | 'toolbox'
+  | 'audit'
 
 export interface TelemetrySample {
   label: string
@@ -27,6 +35,13 @@ export interface SystemOverview {
   downloadBytesPerSec: number
   sleepBlockerCount: number
   unreadAlertCount: number
+  batteryPercent: number | null
+  batteryCharging: boolean
+  batteryHealthPercent: number | null
+  batteryPowerWatts: number | null
+  diskUsedBytes: number
+  diskTotalBytes: number
+  diskAvailableBytes: number
   capturedAt: string
 }
 
@@ -245,4 +260,82 @@ export interface SelfDiagnostics {
   quarantineSizeBytes: number
   quarantineCount: number
   outboundTelemetryEnabled: boolean
+}
+
+export interface BatteryPowerSnapshot {
+  present: boolean
+  chargePercent: number
+  isCharging: boolean
+  externalConnected: boolean
+  healthPercent: number
+  maxCapacityMah: number
+  designCapacityMah: number
+  cycleCount: number
+  temperatureC: number
+  voltageMv: number
+  amperageMa: number
+  powerWatts: number
+  adapterWatts: number | null
+  timeRemainingMins: number | null
+  thermalStatus: string
+  caffeinateActive: boolean
+  caffeinateRemainingSecs: number | null
+  sleepAssertions: SleepAssertion[]
+}
+
+export interface DiskVolumeInfo {
+  mountPoint: string
+  totalBytes: number
+  usedBytes: number
+  availableBytes: number
+  usedPercent: number
+}
+
+export interface StorageCleanCategory {
+  id: string
+  name: string
+  description: string
+  path: string
+  sizeBytes: number
+  itemCount: number
+  safeByDefault: boolean
+  cautionNote: string | null
+  cleanPaths: string[]
+}
+
+export interface LargeFileItem {
+  name: string
+  path: string
+  sizeBytes: number
+  modifiedAt: string
+  folderLabel: string
+}
+
+export interface StorageInsightSnapshot {
+  volume: DiskVolumeInfo
+  categories: StorageCleanCategory[]
+  largeFiles: LargeFileItem[]
+  totalCleanableBytes: number
+  capturedAt: string
+}
+
+export interface HardwareProfile {
+  chipBrand: string
+  modelIdentifier: string
+  modelFriendly: string
+  cpuCores: number
+  memoryTotalBytes: number
+  osVersion: string
+  hostName: string
+  uptimeSecs: number
+  localIp: string
+  showHiddenFiles: boolean
+  caffeinateActive: boolean
+  dnsFlushCommand: string
+}
+
+export interface LaptopToolResult {
+  ok: boolean
+  message: string
+  showHiddenFiles: boolean | null
 }
