@@ -1,0 +1,460 @@
+pub mod actions;
+pub mod checkup;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use chrono::{Local, Utc};
+use uuid::Uuid;
+
+use crate::domain::dictionary::{extract_app_bundle, group_processes_by_app};
+use crate::domain::error::{GuardError, GuardResult};
+use crate::domain::models::{
+    AppPreferences, AppResidueGroup, CheckupReport, FirewallRuleSuggestion, IpScope,
+    NetworkAppSummary, NetworkConnection, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
+    RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, SystemOverview,
+};
+use crate::domain::safety::{assess_connection_risk, is_protected_process};
+use crate::geoip::identify_remote_ip;
+use crate::platform::{create_platform_probe, PlatformProbe};
+use crate::quarantine::QuarantineVault;
+use crate::storage::GuardDb;
+
+struct NetRateTracker {
+    last_sample_at: Option<Instant>,
+    prev_pid_bytes: HashMap<u32, (u64, u64)>,
+    last_total_up_bps: u64,
+    last_total_down_bps: u64,
+}
+
+impl NetRateTracker {
+    fn new() -> Self {
+        Self {
+            last_sample_at: None,
+            prev_pid_bytes: HashMap::new(),
+            last_total_up_bps: 0,
+            last_total_down_bps: 0,
+        }
+    }
+}
+
+pub struct GuardServices {
+    pub db: Arc<GuardDb>,
+    pub quarantine: Arc<QuarantineVault>,
+    pub platform: Arc<Box<dyn PlatformProbe>>,
+    net_tracker: Mutex<NetRateTracker>,
+}
+
+impl GuardServices {
+    pub fn initialize() -> GuardResult<Self> {
+        let base_dir = dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".mavltguard");
+        let db = Arc::new(GuardDb::open(base_dir.join("mavltguard.db"))?);
+        let quarantine = Arc::new(QuarantineVault::new(base_dir.join("quarantine"))?);
+        let platform = Arc::new(create_platform_probe());
+
+        Ok(Self {
+            db,
+            quarantine,
+            platform,
+            net_tracker: Mutex::new(NetRateTracker::new()),
+        })
+    }
+
+    pub fn get_overview(&self) -> GuardResult<SystemOverview> {
+        let hw = self.platform.host_hardware();
+        let processes = self.platform.list_processes()?;
+        let ports = self.platform.list_listening_ports().unwrap_or_default();
+        let sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
+        let startups = self.platform.list_startup_items().unwrap_or_default();
+
+        let sleep_pids: HashSet<u32> = sleep_assertions.iter().map(|s| s.pid).collect();
+        let groups = group_processes_by_app(processes.clone(), &sleep_pids);
+
+        let exposed_port_count = ports
+            .iter()
+            .filter(|p| matches!(p.risk, RiskLevel::Warn | RiskLevel::Danger))
+            .count();
+        let orphan_startup_count = startups.iter().filter(|s| s.is_orphan).count();
+
+        let (up_bps, down_bps) = self
+            .net_tracker
+            .lock()
+            .map(|t| (t.last_total_up_bps, t.last_total_down_bps))
+            .unwrap_or((0, 0));
+
+        let memory_percent = if hw.memory_total_bytes > 0 {
+            (hw.memory_used_bytes as f64 / hw.memory_total_bytes as f64 * 100.0) as f32
+        } else {
+            0.0
+        };
+
+        Ok(SystemOverview {
+            os_name: hw.os_name,
+            os_version: hw.os_version,
+            host_name: hw.host_name,
+            cpu_percent: hw.cpu_percent,
+            memory_used_bytes: hw.memory_used_bytes,
+            memory_total_bytes: hw.memory_total_bytes,
+            memory_percent,
+            process_count: processes.len(),
+            app_group_count: groups.len(),
+            listening_port_count: ports.len(),
+            exposed_port_count,
+            startup_item_count: startups.len(),
+            orphan_startup_count,
+            upload_bytes_per_sec: up_bps,
+            download_bytes_per_sec: down_bps,
+            sleep_blocker_count: sleep_assertions.len(),
+            unread_alert_count: self.db.unread_alert_count(),
+            captured_at: Utc::now().to_rfc3339(),
+        })
+    }
+
+    pub fn get_processes_and_ports(&self) -> GuardResult<ProcessesAndPortsSnapshot> {
+        let processes = self.platform.list_processes()?;
+        let ports = self.platform.list_listening_ports().unwrap_or_default();
+        let sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
+        let sleep_pids: HashSet<u32> = sleep_assertions.iter().map(|s| s.pid).collect();
+        let groups = group_processes_by_app(processes, &sleep_pids);
+
+        Ok(ProcessesAndPortsSnapshot {
+            groups,
+            ports,
+            sleep_assertions,
+            captured_at: Utc::now().to_rfc3339(),
+        })
+    }
+
+    pub fn get_startup_items(&self) -> GuardResult<Vec<StartupItem>> {
+        self.platform.list_startup_items()
+    }
+
+    pub fn scan_app_residues(&self) -> GuardResult<Vec<AppResidueGroup>> {
+        self.platform.scan_app_residues()
+    }
+
+    pub fn get_network_radar(&self) -> GuardResult<NetworkRadarSnapshot> {
+        let raw = self.platform.collect_network_snapshot()?;
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        let now = Instant::now();
+
+        let mut tracker = self
+            .net_tracker
+            .lock()
+            .map_err(|_| GuardError::LockPoisoned("网络速率锁已损坏".to_string()))?;
+
+        let elapsed_secs = tracker
+            .last_sample_at
+            .map(|t| now.duration_since(t).as_secs_f64().max(0.5))
+            .unwrap_or(1.0);
+
+        let mut next_pid_bytes: HashMap<u32, (u64, u64)> = HashMap::new();
+        let mut grouped: BTreeMap<String, NetworkAppSummary> = BTreeMap::new();
+        let mut total_up_bps = 0u64;
+        let mut total_down_bps = 0u64;
+        let mut public_conn_count = 0usize;
+        let mut proxy_conn_count = 0usize;
+
+        for np in raw.processes {
+            next_pid_bytes.insert(np.pid, (np.bytes_in, np.bytes_out));
+            let (delta_in, delta_out) =
+                if let Some(&(prev_in, prev_out)) = tracker.prev_pid_bytes.get(&np.pid) {
+                    (
+                        np.bytes_in.saturating_sub(prev_in),
+                        np.bytes_out.saturating_sub(prev_out),
+                    )
+                } else {
+                    (0, 0)
+                };
+
+            let down_bps = (delta_in as f64 / elapsed_secs) as u64;
+            let up_bps = (delta_out as f64 / elapsed_secs) as u64;
+            total_down_bps = total_down_bps.saturating_add(down_bps);
+            total_up_bps = total_up_bps.saturating_add(up_bps);
+
+            let (app_key, display_name) =
+                if let Some((bpath, bname)) = extract_app_bundle(&np.exe_path) {
+                    (format!("app:{}", bpath.to_ascii_lowercase()), bname)
+                } else {
+                    (
+                        format!("bin:{}", np.name.to_ascii_lowercase()),
+                        np.name.clone(),
+                    )
+                };
+
+            let is_prot = is_protected_process(np.pid, &np.name, &np.exe_path);
+
+            let mut conns: Vec<NetworkConnection> = Vec::new();
+            for sock in np.sockets {
+                if sock.remote_addr == "*:*" || sock.remote_addr == "*.*" {
+                    continue;
+                }
+                let (remote_ip, remote_port) = split_remote(&sock.remote_addr);
+                let (ip_scope, provider_label) = identify_remote_ip(&remote_ip);
+                if ip_scope == IpScope::Public {
+                    public_conn_count += 1;
+                } else if ip_scope == IpScope::FakeIpProxy {
+                    proxy_conn_count += 1;
+                }
+                let (risk, risk_reason) =
+                    assess_connection_risk(ip_scope, remote_port, sock.bytes_out, &provider_label);
+
+                conns.push(NetworkConnection {
+                    protocol: sock.protocol,
+                    local_addr: sock.local_addr,
+                    remote_addr: sock.remote_addr,
+                    remote_ip,
+                    remote_port,
+                    ip_scope,
+                    provider_label,
+                    bytes_in: sock.bytes_in,
+                    bytes_out: sock.bytes_out,
+                    risk,
+                    risk_reason,
+                });
+            }
+
+            // Skip completely idle processes with zero remote connections and zero bytes
+            if conns.is_empty() && np.bytes_in == 0 && np.bytes_out == 0 {
+                continue;
+            }
+
+            let entry = grouped
+                .entry(app_key.clone())
+                .or_insert_with(|| NetworkAppSummary {
+                    app_key: app_key.clone(),
+                    display_name,
+                    exe_path: np.exe_path.clone(),
+                    pids: Vec::new(),
+                    is_protected: false,
+                    has_public_connections: false,
+                    has_proxy_connections: false,
+                    bytes_in_total: 0,
+                    bytes_out_total: 0,
+                    upload_bytes_per_sec: 0,
+                    download_bytes_per_sec: 0,
+                    today_upload_bytes: 0,
+                    today_download_bytes: 0,
+                    risk: RiskLevel::Safe,
+                    risk_reason: "正常通信".to_string(),
+                    connections: Vec::new(),
+                });
+
+            if !entry.pids.contains(&np.pid) {
+                entry.pids.push(np.pid);
+            }
+            if entry.exe_path.is_empty() && !np.exe_path.is_empty() {
+                entry.exe_path = np.exe_path.clone();
+            }
+            entry.is_protected |= is_prot;
+            entry.bytes_in_total = entry.bytes_in_total.saturating_add(np.bytes_in);
+            entry.bytes_out_total = entry.bytes_out_total.saturating_add(np.bytes_out);
+            entry.upload_bytes_per_sec = entry.upload_bytes_per_sec.saturating_add(up_bps);
+            entry.download_bytes_per_sec = entry.download_bytes_per_sec.saturating_add(down_bps);
+
+            if delta_in > 0 || delta_out > 0 {
+                if let Ok((day_in, day_out)) = self
+                    .db
+                    .add_daily_network_delta(&today, &app_key, delta_in, delta_out)
+                {
+                    entry.today_download_bytes = day_in;
+                    entry.today_upload_bytes = day_out;
+                }
+            }
+
+            for c in conns {
+                if c.ip_scope == IpScope::Public {
+                    entry.has_public_connections = true;
+                } else if c.ip_scope == IpScope::FakeIpProxy {
+                    entry.has_proxy_connections = true;
+                }
+                if risk_rank(c.risk) > risk_rank(entry.risk) {
+                    entry.risk = c.risk;
+                    entry.risk_reason = c.risk_reason.clone();
+                }
+                entry.connections.push(c);
+            }
+        }
+
+        tracker.last_sample_at = Some(now);
+        tracker.prev_pid_bytes = next_pid_bytes;
+        tracker.last_total_up_bps = total_up_bps;
+        tracker.last_total_down_bps = total_down_bps;
+
+        let mut apps: Vec<NetworkAppSummary> = grouped.into_values().collect();
+        // Sort by live upload+download rate, then total traffic descending
+        apps.sort_by(|a, b| {
+            let rate_b = b
+                .upload_bytes_per_sec
+                .saturating_add(b.download_bytes_per_sec);
+            let rate_a = a
+                .upload_bytes_per_sec
+                .saturating_add(a.download_bytes_per_sec);
+            rate_b
+                .cmp(&rate_a)
+                .then_with(|| b.bytes_out_total.cmp(&a.bytes_out_total))
+                .then_with(|| b.connections.len().cmp(&a.connections.len()))
+        });
+
+        Ok(NetworkRadarSnapshot {
+            total_upload_bytes_per_sec: total_up_bps,
+            total_download_bytes_per_sec: total_down_bps,
+            active_app_count: apps.len(),
+            public_connection_count: public_conn_count,
+            proxy_connection_count: proxy_conn_count,
+            byte_counters_available: raw.byte_counters_available,
+            collector_note: raw.collector_note,
+            apps,
+            captured_at: Utc::now().to_rfc3339(),
+        })
+    }
+
+    pub fn run_checkup(&self) -> GuardResult<CheckupReport> {
+        checkup::run_security_checkup(self)
+    }
+
+    /// Low-overhead background Sentinel tick (invoked every 60s).
+    /// Detects newly registered startup items and logs them as Sentinel events.
+    pub fn run_sentinel_tick(&self) -> GuardResult<usize> {
+        let prefs = self.db.load_preferences()?;
+        if !prefs.sentinel_enabled {
+            return Ok(0);
+        }
+        let baseline = self.db.load_startup_baseline()?;
+        let is_first_seed = baseline.is_empty();
+        let current_items = self.platform.list_startup_items()?;
+        let trusted: HashSet<&str> = prefs.trusted_labels.iter().map(String::as_str).collect();
+        let mut new_events = 0usize;
+
+        for item in &current_items {
+            if !is_first_seed
+                && !baseline.contains_key(&item.id)
+                && !trusted.contains(item.label.as_str())
+            {
+                let event = SentinelEvent {
+                    id: Uuid::new_v4().to_string(),
+                    event_type: "new_startup_item".to_string(),
+                    severity: RiskLevel::Warn,
+                    title: format!("新增开机启动项：{}", item.display_name),
+                    detail: format!(
+                        "路径 {} 新加入了开机启动，如非本人操作，可在「启动项」中禁用并随时恢复。",
+                        item.plist_or_source_path
+                    ),
+                    target_id: Some(item.id.clone()),
+                    created_at: Utc::now().to_rfc3339(),
+                    dismissed: false,
+                };
+                self.db.insert_sentinel_event(&event)?;
+                new_events += 1;
+            }
+            self.db.upsert_startup_snapshot(
+                &item.id,
+                &item.label,
+                &item.plist_or_source_path,
+                &item.content_hash,
+            )?;
+        }
+
+        Ok(new_events)
+    }
+
+    pub fn list_sentinel_events(&self) -> GuardResult<Vec<SentinelEvent>> {
+        self.db.list_sentinel_events(100)
+    }
+
+    pub fn dismiss_sentinel_event(&self, event_id: &str) -> GuardResult<()> {
+        self.db.dismiss_sentinel_event(event_id)
+    }
+
+    pub fn list_rollback_records(&self) -> GuardResult<Vec<RollbackRecord>> {
+        self.db.list_rollback_records(100)
+    }
+
+    pub fn get_preferences(&self) -> GuardResult<AppPreferences> {
+        self.db.load_preferences()
+    }
+
+    pub fn save_preferences(&self, prefs: AppPreferences) -> GuardResult<()> {
+        let clamped = AppPreferences {
+            theme: match prefs.theme.as_str() {
+                "light" | "dark" | "auto" => prefs.theme,
+                _ => "auto".to_string(),
+            },
+            poll_interval_sec: prefs.poll_interval_sec.clamp(2, 30),
+            sentinel_enabled: prefs.sentinel_enabled,
+            upload_alert_mb_per_min: prefs.upload_alert_mb_per_min.clamp(1, 1024),
+            trusted_labels: prefs.trusted_labels,
+        };
+        self.db.save_preferences(&clamped)
+    }
+
+    pub fn firewall_block_suggestion(
+        &self,
+        app_name: &str,
+        exe_path: &str,
+    ) -> FirewallRuleSuggestion {
+        self.platform.firewall_block_suggestion(app_name, exe_path)
+    }
+
+    pub fn get_self_diagnostics(&self) -> SelfDiagnostics {
+        let hw = self.platform.host_hardware();
+        let (q_count, q_size) = self.quarantine.stats();
+        SelfDiagnostics {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            os_info: format!("{} {}", hw.os_name, hw.os_version),
+            self_pid: std::process::id(),
+            self_memory_bytes: self.platform.self_memory_bytes(),
+            db_path: self.db.db_path().to_string_lossy().into_owned(),
+            db_size_bytes: self.db.db_size_bytes(),
+            db_integrity_ok: self.db.quick_check(),
+            quarantine_dir: self.quarantine.root_dir().to_string_lossy().into_owned(),
+            quarantine_size_bytes: q_size,
+            quarantine_count: q_count,
+            outbound_telemetry_enabled: false,
+        }
+    }
+
+    pub fn get_app_icons(&self, paths: Vec<String>) -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        for path in paths.into_iter().take(80) {
+            if path.is_empty() || out.contains_key(&path) {
+                continue;
+            }
+            if let Some(data_url) = self.platform.resolve_app_icon_data_url(&path) {
+                out.insert(path, data_url);
+            }
+        }
+        out
+    }
+}
+
+fn split_remote(raw: &str) -> (String, u16) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((host, p)) = rest.split_once("]:") {
+            return (host.to_string(), p.parse().unwrap_or(0));
+        }
+    }
+    if trimmed.matches(':').count() > 1 {
+        if let Some((host, p)) = trimmed.rsplit_once('.') {
+            return (host.to_string(), p.parse().unwrap_or(0));
+        }
+    }
+    if let Some((host, p)) = trimmed.rsplit_once(':') {
+        return (host.to_string(), p.parse().unwrap_or(0));
+    }
+    (trimmed.to_string(), 0)
+}
+
+fn risk_rank(r: RiskLevel) -> u8 {
+    match r {
+        RiskLevel::Safe => 0,
+        RiskLevel::Info => 1,
+        RiskLevel::Warn => 2,
+        RiskLevel::Danger => 3,
+    }
+}

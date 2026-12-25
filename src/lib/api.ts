@@ -1,0 +1,53 @@
+import { invoke } from '@tauri-apps/api/core'
+import type {
+  AppPreferences,
+  AppResidueGroup,
+  CheckupReport,
+  FirewallRuleSuggestion,
+  NetworkRadarSnapshot,
+  ProcessesAndPortsSnapshot,
+  RollbackRecord,
+  SelfDiagnostics,
+  SentinelEvent,
+  StartupItem,
+  SystemOverview
+} from './types'
+
+export interface GuardIpcError {
+  code?: string
+  message: string
+}
+
+export function extractErrorMessage(err: unknown): string {
+  if (typeof err === 'string') return err
+  if (err && typeof err === 'object' && 'message' in err) {
+    return String((err as GuardIpcError).message)
+  }
+  return '操作执行失败，请重试'
+}
+
+export const guardApi = {
+  getOverview: () => invoke<SystemOverview>('get_overview'),
+  getProcessesAndPorts: () => invoke<ProcessesAndPortsSnapshot>('get_processes_and_ports'),
+  getStartupItems: () => invoke<StartupItem[]>('get_startup_items'),
+  scanAppResidues: () => invoke<AppResidueGroup[]>('scan_app_residues'),
+  getNetworkRadar: () => invoke<NetworkRadarSnapshot>('get_network_radar'),
+  runCheckup: () => invoke<CheckupReport>('run_checkup'),
+  getSentinelEvents: () => invoke<SentinelEvent[]>('get_sentinel_events'),
+  dismissSentinelEvent: (eventId: string) => invoke<void>('dismiss_sentinel_event', { eventId }),
+  getRollbackJournal: () => invoke<RollbackRecord[]>('get_rollback_journal'),
+  stopProcess: (pid: number, force: boolean) => invoke<void>('stop_process', { pid, force }),
+  disableStartupItem: (itemId: string) => invoke<RollbackRecord>('disable_startup_item', { itemId }),
+  quarantineResidues: (appName: string, paths: string[]) =>
+    invoke<RollbackRecord[]>('quarantine_residues', { appName, paths }),
+  rollbackAction: (recordId: string) => invoke<RollbackRecord>('rollback_action', { recordId }),
+  purgeQuarantineRecord: (recordId: string) =>
+    invoke<void>('purge_quarantine_record', { recordId }),
+  getFirewallBlockCommand: (appName: string, exePath: string) =>
+    invoke<FirewallRuleSuggestion>('get_firewall_block_command', { appName, exePath }),
+  getPrefs: () => invoke<AppPreferences>('get_prefs'),
+  savePrefs: (prefs: AppPreferences) => invoke<void>('save_prefs', { prefs }),
+  getSelfDiagnostics: () => invoke<SelfDiagnostics>('get_self_diagnostics'),
+  revealInFileManager: (path: string) => invoke<void>('reveal_in_file_manager', { path }),
+  getAppIcons: (paths: string[]) => invoke<Record<string, string>>('get_app_icons', { paths })
+}

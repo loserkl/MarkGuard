@@ -1,0 +1,899 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Activity,
+  Check,
+  Copy,
+  Cpu,
+  FolderOpen,
+  HardDrive,
+  Info,
+  Layers,
+  Lock,
+  Moon,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  Search,
+  Square,
+  Tag
+} from 'lucide-react'
+import {
+  buildPortSections,
+  buildProcessSections,
+  classifyProcessBucket,
+  type ProcessBucketKey
+} from '../lib/classify'
+import { formatBytes, formatPercent } from '../lib/format'
+import type { ProcessesAndPortsSnapshot } from '../lib/types'
+import { AppGlyph } from '../ui/AppGlyph'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { MicroBar } from '../ui/Charts'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { DropdownSelect } from '../ui/DropdownSelect'
+import { EmptyState } from '../ui/EmptyState'
+import { IconButton } from '../ui/IconButton'
+import { SectionHeader } from '../ui/SectionHeader'
+import { UnderlineTabs } from '../ui/UnderlineTabs'
+
+type SubTab = 'apps' | 'ports' | 'sleep'
+type BucketFilter = 'all' | ProcessBucketKey
+type SortBy = 'memory' | 'cpu' | 'name'
+type DrawerTab = 'about' | 'children'
+
+interface ProcessesViewProps {
+  snapshot: ProcessesAndPortsSnapshot | null
+  loading: boolean
+  livePaused: boolean
+  initialGroupId?: string | null
+  initialTab?: SubTab | null
+  onClearInitialFocus?: () => void
+  onToggleLivePaused: () => void
+  onRefresh: () => void
+  onStopProcess: (pid: number, force: boolean) => Promise<void>
+  onRevealPath: (path: string) => void
+}
+
+export function ProcessesView({
+  snapshot,
+  loading,
+  livePaused,
+  initialGroupId,
+  initialTab,
+  onClearInitialFocus,
+  onToggleLivePaused,
+  onRefresh,
+  onStopProcess,
+  onRevealPath
+}: ProcessesViewProps) {
+  const [tab, setTab] = useState<SubTab>('apps')
+  const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all')
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
+  const [sortBy, setSortBy] = useState<SortBy>('memory')
+  const [query, setQuery] = useState('')
+  const [hoveringList, setHoveringList] = useState(false)
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({
+    system: true
+  })
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
+  const [selectedPortKey, setSelectedPortKey] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [confirmTarget, setConfirmTarget] = useState<{
+    pid: number
+    name: string
+    force: boolean
+  } | null>(null)
+  const [busyStop, setBusyStop] = useState(false)
+
+  useEffect(() => {
+    if (!initialTab && !initialGroupId) return
+    if (initialTab) setTab(initialTab)
+    if (initialGroupId) {
+      setTab('apps')
+      setBucketFilter('all')
+      setSelectedGroupId(initialGroupId)
+    }
+    onClearInitialFocus?.()
+  }, [initialTab, initialGroupId, onClearInitialFocus])
+
+  const frozenOrderRef = useRef<Map<string, number>>(new Map())
+
+  const q = query.trim().toLowerCase()
+  const allGroups = useMemo(() => snapshot?.groups ?? [], [snapshot])
+
+  const bucketStats = useMemo(() => {
+    const stats: Record<ProcessBucketKey, { count: number; mem: number }> = {
+      desktop: { count: 0, mem: 0 },
+      dev: { count: 0, mem: 0 },
+      network: { count: 0, mem: 0 },
+      system: { count: 0, mem: 0 }
+    }
+    for (const g of allGroups) {
+      const key = classifyProcessBucket(g)
+      stats[key].count += 1
+      stats[key].mem += g.totalMemoryBytes
+    }
+    return stats
+  }, [allGroups])
+
+  const filteredGroups = useMemo(() => {
+    const filtered = allGroups.filter((g) => {
+      if (bucketFilter !== 'all' && classifyProcessBucket(g) !== bucketFilter) return false
+      if (!q) return true
+      return (
+        g.displayName.toLowerCase().includes(q) ||
+        g.category.toLowerCase().includes(q) ||
+        g.humanDescription.toLowerCase().includes(q) ||
+        g.pids.some((p) => String(p).includes(q))
+      )
+    })
+
+    const sorted = [...filtered].sort((a, b) => {
+      if (hoveringList && frozenOrderRef.current.size > 0) {
+        const ia = frozenOrderRef.current.get(a.groupId)
+        const ib = frozenOrderRef.current.get(b.groupId)
+        if (ia !== undefined && ib !== undefined) return ia - ib
+      }
+      if (sortBy === 'cpu') return b.totalCpuPercent - a.totalCpuPercent
+      if (sortBy === 'name') return a.displayName.localeCompare(b.displayName)
+      return b.totalMemoryBytes - a.totalMemoryBytes
+    })
+
+    if (!hoveringList) {
+      const map = new Map<string, number>()
+      sorted.forEach((g, idx) => map.set(g.groupId, idx))
+      frozenOrderRef.current = map
+    }
+    return sorted
+  }, [allGroups, bucketFilter, q, sortBy, hoveringList])
+
+  const sections = useMemo(() => buildProcessSections(filteredGroups), [filteredGroups])
+  const maxGroupMem = useMemo(
+    () => Math.max(1, ...filteredGroups.map((g) => g.totalMemoryBytes)),
+    [filteredGroups]
+  )
+
+  const activeGroup = useMemo(() => {
+    if (filteredGroups.length === 0) return null
+    return filteredGroups.find((g) => g.groupId === selectedGroupId) ?? filteredGroups[0]
+  }, [filteredGroups, selectedGroupId])
+
+  const filteredPorts = useMemo(() => {
+    const list = snapshot?.ports ?? []
+    if (!q) return list
+    return list.filter(
+      (p) =>
+        String(p.port).includes(q) ||
+        p.processName.toLowerCase().includes(q) ||
+        p.bindAddress.toLowerCase().includes(q) ||
+        String(p.pid).includes(q)
+    )
+  }, [snapshot, q])
+
+  const portSections = useMemo(() => buildPortSections(filteredPorts), [filteredPorts])
+
+  const activePort = useMemo(() => {
+    if (filteredPorts.length === 0) return null
+    return (
+      filteredPorts.find(
+        (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === selectedPortKey
+      ) ?? filteredPorts[0]
+    )
+  }, [filteredPorts, selectedPortKey])
+
+  const sleepList = snapshot?.sleepAssertions ?? []
+
+  const copyValue = async (key: string, value: string) => {
+    await navigator.clipboard.writeText(value)
+    setCopiedKey(key)
+    window.setTimeout(() => setCopiedKey(null), 1500)
+  }
+
+  const handleConfirmStop = async () => {
+    if (!confirmTarget) return
+    setBusyStop(true)
+    try {
+      await onStopProcess(confirmTarget.pid, confirmTarget.force)
+      setConfirmTarget(null)
+    } finally {
+      setBusyStop(false)
+    }
+  }
+
+  const isSectionCollapsed = (key: string, defaultCollapsed: boolean) => {
+    if (q || bucketFilter !== 'all') return false
+    return key in collapsedSections ? collapsedSections[key] : defaultCollapsed
+  }
+
+  const toggleSection = (key: string, current: boolean) => {
+    setCollapsedSections((prev) => ({ ...prev, [key]: !current }))
+  }
+
+  return (
+    <div className="flex h-full overflow-hidden bg-window">
+      {/* Left Master Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="shrink-0 px-6 pt-5">
+          <div className="flex items-center justify-between gap-4">
+            <h1 className="text-lg font-semibold tracking-tight text-ink-primary">进程与端口</h1>
+            <div className="flex items-center gap-1.5">
+              {tab === 'apps' && (
+                <DropdownSelect
+                  ariaLabel="排序方式"
+                  value={sortBy}
+                  options={[
+                    { value: 'memory', label: '按物理内存 ↓' },
+                    { value: 'cpu', label: '按 CPU 占比 ↓' },
+                    { value: 'name', label: '按名称 A-Z' }
+                  ]}
+                  onChange={(next) => {
+                    frozenOrderRef.current.clear()
+                    setSortBy(next)
+                  }}
+                />
+              )}
+              <IconButton
+                label={livePaused ? '继续自动刷新' : '暂停自动刷新'}
+                onClick={onToggleLivePaused}
+              >
+                {livePaused ? (
+                  <Play className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                ) : (
+                  <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+              </IconButton>
+              <IconButton label="立即刷新" onClick={onRefresh} disabled={loading}>
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
+              </IconButton>
+            </div>
+          </div>
+
+          <UnderlineTabs
+            className="mt-2.5"
+            ariaLabel="切换进程与端口视图"
+            value={tab}
+            onChange={setTab}
+            options={[
+              {
+                value: 'apps',
+                label: '应用进程',
+                count: allGroups.length,
+                icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />
+              },
+              {
+                value: 'ports',
+                label: '监听端口',
+                count: snapshot?.ports.length ?? 0,
+                icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
+              },
+              {
+                value: 'sleep',
+                label: '阻止休眠',
+                count: sleepList.length,
+                icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+              }
+            ]}
+          />
+
+          <div className="flex flex-wrap items-center gap-2 py-3">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary"
+                strokeWidth={1.75}
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="筛选应用、端口或 PID…"
+                className="h-8 w-52 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+              />
+            </div>
+
+            {tab === 'apps' &&
+              (
+                [
+                  ['all', '全部', allGroups.length],
+                  ['desktop', '桌面应用', bucketStats.desktop.count],
+                  ['dev', '开发服务', bucketStats.dev.count],
+                  ['network', '网络代理', bucketStats.network.count],
+                  ['system', '系统进程', bucketStats.system.count]
+                ] as const
+              ).map(([key, label, count]) => {
+                const active = bucketFilter === key
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setBucketFilter(key)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-colors mg-focus tabular-nums ${
+                      active
+                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className="font-mono-code text-2xs text-ink-tertiary">{count}</span>
+                  </button>
+                )
+              })}
+          </div>
+        </div>
+
+        {/* Tab 1: Apps Table */}
+        {tab === 'apps' && (
+          <div
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            onMouseEnter={() => setHoveringList(true)}
+            onMouseLeave={() => setHoveringList(false)}
+          >
+            <div className="mg-grid-proc h-8 shrink-0 border-y border-line bg-window pl-6 pr-8 text-2xs font-medium text-ink-tertiary select-none">
+              <div className="flex items-center gap-2">
+                <span>应用与说明</span>
+                {hoveringList && (
+                  <span className="rounded-xs bg-subtle px-1.5 py-0.5 text-2xs text-ink-tertiary">
+                    已暂停排序
+                  </span>
+                )}
+              </div>
+              <div>物理内存</div>
+              <div className="text-right">CPU</div>
+              <div className="text-right">进程</div>
+            </div>
+
+            <div className="mg-scroll-pane flex-1">
+              {sections.length === 0 ? (
+                <EmptyState
+                  icon={<Search className="h-5 w-5" strokeWidth={1.75} />}
+                  title="未找到匹配的应用或进程"
+                  description="可以清空搜索条件，或切换回「全部」。"
+                />
+              ) : (
+                sections.map((section) => {
+                  const collapsed = isSectionCollapsed(section.key, section.defaultCollapsed)
+                  return (
+                    <div key={section.key}>
+                      <SectionHeader
+                        title={section.title}
+                        count={section.groups.length}
+                        subtitle={section.subtitle}
+                        rightMeta={`合计 ${formatBytes(section.totalMemoryBytes)}`}
+                        collapsed={collapsed}
+                        onToggle={() => toggleSection(section.key, collapsed)}
+                      />
+                      {!collapsed && (
+                        <div className="divide-y divide-line-hairline border-b border-line-hairline">
+                          {section.groups.slice(0, 80).map((group) => {
+                            const selected = activeGroup?.groupId === group.groupId
+                            const relPct = (group.totalMemoryBytes / maxGroupMem) * 100
+                            return (
+                              <div
+                                key={group.groupId}
+                                data-composite-row="true"
+                                onClick={() => setSelectedGroupId(group.groupId)}
+                                className={`mg-grid-proc h-14 cursor-pointer px-6 transition-colors ${
+                                  selected ? 'mg-row-selected' : 'hover:bg-hover'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <AppGlyph
+                                    name={group.displayName}
+                                    category={group.category}
+                                    iconPath={group.bundlePath || group.processes[0]?.exePath}
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="truncate text-xs font-medium text-ink-primary">
+                                        {group.displayName}
+                                      </span>
+                                      <Badge tone="neutral">{group.category}</Badge>
+                                      {group.isProtected && (
+                                        <Lock
+                                          className="h-3 w-3 shrink-0 text-ink-tertiary"
+                                          strokeWidth={1.75}
+                                        />
+                                      )}
+                                      {group.preventsSleep && (
+                                        <Moon
+                                          className="h-3 w-3 shrink-0 text-warn"
+                                          strokeWidth={2}
+                                        />
+                                      )}
+                                    </div>
+                                    <p className="truncate text-2xs text-ink-tertiary">
+                                      {group.humanDescription}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                  <div className="font-mono-code text-xs font-semibold text-ink-primary tabular-nums">
+                                    {formatBytes(group.totalMemoryBytes)}
+                                  </div>
+                                  <MicroBar
+                                    percent={relPct}
+                                    tone={
+                                      group.totalMemoryBytes >= 4 * 1024 * 1024 * 1024
+                                        ? 'danger'
+                                        : 'ink'
+                                    }
+                                  />
+                                </div>
+
+                                <div className="text-right font-mono-code text-xs text-ink-secondary tabular-nums">
+                                  {formatPercent(group.totalCpuPercent)}
+                                </div>
+                                <div className="text-right font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                                  ×{group.processCount}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Ports Table */}
+        {tab === 'ports' && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="mg-grid-port h-8 shrink-0 border-y border-line bg-window pl-6 pr-8 text-2xs font-medium text-ink-tertiary select-none">
+              <div>端口</div>
+              <div>所属进程</div>
+              <div>监听地址</div>
+              <div className="text-right">访问范围</div>
+            </div>
+
+            <div className="mg-scroll-pane flex-1">
+              {portSections.length === 0 ? (
+                <EmptyState
+                  icon={<Radio className="h-5 w-5" strokeWidth={1.75} />}
+                  title="未找到匹配的监听端口"
+                  description="尝试清空搜索条件或点击刷新。"
+                />
+              ) : (
+                portSections.map((sec) => (
+                  <div key={sec.key}>
+                    <SectionHeader
+                      title={sec.title}
+                      count={sec.ports.length}
+                      subtitle={sec.subtitle}
+                      tone={sec.key === 'exposed' ? 'warn' : 'default'}
+                    />
+                    <div className="divide-y divide-line-hairline border-b border-line-hairline">
+                      {sec.ports.map((item) => {
+                        const key = `${item.protocol}-${item.bindAddress}-${item.port}-${item.pid}`
+                        const selected =
+                          activePort &&
+                          `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}` ===
+                            key
+                        return (
+                          <div
+                            key={key}
+                            data-composite-row="true"
+                            onClick={() => setSelectedPortKey(key)}
+                            className={`mg-grid-port h-12 cursor-pointer px-6 text-xs transition-colors ${
+                              selected ? 'mg-row-selected' : 'hover:bg-hover'
+                            }`}
+                          >
+                            <div className="font-mono-code font-semibold text-ink-primary tabular-nums">
+                              :{item.port}
+                            </div>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <AppGlyph
+                                name={item.processName}
+                                category="开发"
+                                iconPath={item.exePath}
+                                size="sm"
+                              />
+                              <span className="truncate font-medium text-ink-primary">
+                                {item.processName}
+                              </span>
+                              <span className="shrink-0 font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                                #{item.pid}
+                              </span>
+                            </div>
+                            <div className="truncate font-mono-code text-2xs text-ink-secondary">
+                              {item.bindAddress}
+                            </div>
+                            <div className="text-right">
+                              <Badge tone={item.risk}>{item.exposure}</Badge>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Sleep Blockers */}
+        {tab === 'sleep' && (
+          <div className="mg-scroll-pane flex-1 border-t border-line">
+            {sleepList.length === 0 ? (
+              <EmptyState
+                icon={<Moon className="h-5 w-5" strokeWidth={1.75} />}
+                title="当前没有阻止休眠的进程"
+                description="如果电脑合盖发热或一直不息屏，可以在这里排查是哪个进程阻止了休眠。"
+              />
+            ) : (
+              <div className="divide-y divide-line-hairline">
+                {sleepList.map((s) => (
+                  <div
+                    key={`${s.pid}-${s.assertionType}-${s.reason}`}
+                    className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-hover transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-ink-primary">
+                          {s.processName}
+                        </span>
+                        <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                          PID {s.pid}
+                        </span>
+                        <Badge tone="warn">{s.assertionType}</Badge>
+                      </div>
+                      <p className="mt-1 text-2xs text-ink-secondary">{s.reason}</p>
+                    </div>
+                    <span className="shrink-0 font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                      已持续 {s.duration}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Pure-White Right Detail Drawer */}
+      {tab !== 'sleep' && (
+        <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-window">
+          {tab === 'apps' ? (
+            activeGroup ? (
+              <>
+                <div className="px-6 pt-6 pb-2">
+                  <AppGlyph
+                    name={activeGroup.displayName}
+                    category={activeGroup.category}
+                    iconPath={activeGroup.bundlePath || activeGroup.processes[0]?.exePath}
+                    size="md"
+                  />
+                  <div className="mt-3 flex items-center gap-2">
+                    <h2 className="truncate text-lg font-semibold tracking-tight text-ink-primary">
+                      {activeGroup.displayName}
+                    </h2>
+                    {activeGroup.isProtected && <Badge tone="info">系统保护</Badge>}
+                  </div>
+                  <div className="mt-0.5 text-2xs text-ink-tertiary tabular-nums">
+                    {activeGroup.category} · 主进程 PID {activeGroup.processes[0]?.pid ?? '—'}
+                  </div>
+
+                  <UnderlineTabs
+                    className="mt-4"
+                    ariaLabel="切换应用详情页签"
+                    value={drawerTab}
+                    onChange={setDrawerTab}
+                    options={[
+                      {
+                        value: 'about',
+                        label: '基本信息',
+                        icon: <Info className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      },
+                      {
+                        value: 'children',
+                        label: '子进程',
+                        count: activeGroup.processes.length,
+                        icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      }
+                    ]}
+                  />
+                </div>
+
+                <div className="mg-scroll-pane flex-1 px-6 py-5">
+                  {drawerTab === 'about' ? (
+                    <div className="space-y-6">
+                      <div>
+                        <h3 className="mb-3.5 text-sm font-semibold text-ink-primary">运行信息</h3>
+                        <div className="space-y-3.5 text-xs">
+                          <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+                            <span className="flex items-center gap-2 text-ink-tertiary">
+                              <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              物理内存
+                            </span>
+                            <div className="flex items-center gap-2.5 tabular-nums">
+                              <div className="w-24">
+                                <MicroBar
+                                  percent={(activeGroup.totalMemoryBytes / maxGroupMem) * 100}
+                                  tone="ink"
+                                />
+                              </div>
+                              <span className="font-mono-code font-semibold text-ink-primary">
+                                {formatBytes(activeGroup.totalMemoryBytes)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+                            <span className="flex items-center gap-2 text-ink-tertiary">
+                              <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              CPU 占用
+                            </span>
+                            <span className="font-mono-code font-medium text-ink-primary tabular-nums">
+                              {formatPercent(activeGroup.totalCpuPercent)}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+                            <span className="flex items-center gap-2 text-ink-tertiary">
+                              <Tag className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              所属分类
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Badge tone="neutral">{activeGroup.category}</Badge>
+                              <Badge tone="info">{activeGroup.processCount} 个进程</Badge>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="border-t border-line-hairline pt-5">
+                        <h3 className="mb-2 text-sm font-semibold text-ink-primary">进程说明</h3>
+                        <p className="text-xs leading-relaxed text-ink-secondary">
+                          {activeGroup.humanDescription}
+                        </p>
+                      </div>
+
+                      {(activeGroup.bundlePath || activeGroup.processes[0]?.exePath) && (
+                        <div className="border-t border-line-hairline pt-5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-sm font-semibold text-ink-primary">文件路径</h3>
+                            <div className="flex items-center gap-0.5">
+                              <IconButton
+                                label="复制路径"
+                                onClick={() =>
+                                  copyValue(
+                                    'path',
+                                    activeGroup.bundlePath || activeGroup.processes[0]?.exePath || ''
+                                  )
+                                }
+                              >
+                                {copiedKey === 'path' ? (
+                                  <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                )}
+                              </IconButton>
+                              <IconButton
+                                label="在访达中显示"
+                                onClick={() =>
+                                  onRevealPath(
+                                    activeGroup.bundlePath || activeGroup.processes[0]?.exePath || ''
+                                  )
+                                }
+                              >
+                                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              </IconButton>
+                            </div>
+                          </div>
+                          <div className="rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
+                            {activeGroup.bundlePath || activeGroup.processes[0]?.exePath}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-line-hairline">
+                      {activeGroup.processes.map((proc) => {
+                        const share =
+                          activeGroup.totalMemoryBytes > 0
+                            ? (proc.memoryBytes / activeGroup.totalMemoryBytes) * 100
+                            : 0
+                        return (
+                          <div key={proc.pid} className="space-y-1.5 py-3 text-2xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code font-medium text-ink-primary tabular-nums">
+                                  {proc.pid}
+                                </span>
+                                <span className="truncate font-medium text-ink-primary">
+                                  {proc.name}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                                <span className="font-mono-code font-semibold text-ink-primary">
+                                  {formatBytes(proc.memoryBytes)}
+                                </span>
+                                {!proc.isProtected && (
+                                  <IconButton
+                                    tone="danger"
+                                    label={`退出 PID ${proc.pid}`}
+                                    onClick={() =>
+                                      setConfirmTarget({
+                                        pid: proc.pid,
+                                        name: `${proc.name} (PID ${proc.pid})`,
+                                        force: false
+                                      })
+                                    }
+                                  >
+                                    <Square className="h-3 w-3" strokeWidth={2} />
+                                  </IconButton>
+                                )}
+                              </div>
+                            </div>
+                            <MicroBar percent={share} tone="ink" />
+                            <div className="flex items-center justify-between font-mono-code text-ink-tertiary tabular-nums">
+                              <span>已运行 {proc.elapsed}</span>
+                              <span>CPU {formatPercent(proc.cpuPercent)}</span>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex h-14 shrink-0 items-center justify-end gap-2.5 border-t border-line bg-window px-6">
+                  {activeGroup.isProtected ? (
+                    <span className="text-2xs text-ink-tertiary flex items-center gap-1.5">
+                      <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      系统关键进程，禁止结束
+                    </span>
+                  ) : (
+                    <>
+                      <Button
+                        size="md"
+                        variant="ghost"
+                        onClick={() => {
+                          const p = activeGroup.bundlePath || activeGroup.processes[0]?.exePath
+                          if (p) onRevealPath(p)
+                        }}
+                      >
+                        在访达中显示
+                      </Button>
+                      <Button
+                        size="md"
+                        variant="primary"
+                        onClick={() =>
+                          setConfirmTarget({
+                            pid: activeGroup.processes[0]?.pid ?? 0,
+                            name: activeGroup.displayName,
+                            force: false
+                          })
+                        }
+                      >
+                        退出进程
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <EmptyState
+                icon={<Radio className="h-5 w-5" strokeWidth={1.75} />}
+                title="选择左侧应用"
+                description="点击任意应用查看进程构成与文件路径。"
+              />
+            )
+          ) : activePort ? (
+            <>
+              <div className="border-b border-line px-6 pt-6 pb-4">
+                <AppGlyph
+                  name={activePort.processName}
+                  category="开发"
+                  iconPath={activePort.exePath}
+                  size="md"
+                />
+                <div className="mt-3 flex items-center gap-2">
+                  <span className="font-mono-code text-lg font-semibold text-ink-primary tabular-nums">
+                    :{activePort.port}
+                  </span>
+                  <Badge tone="neutral">{activePort.protocol}</Badge>
+                  <Badge tone={activePort.risk}>{activePort.exposure}</Badge>
+                </div>
+                <div className="mt-0.5 text-2xs text-ink-tertiary tabular-nums">
+                  {activePort.processName} · PID {activePort.pid}
+                </div>
+              </div>
+
+              <div className="mg-scroll-pane flex-1 space-y-5 px-6 py-5 text-xs">
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-ink-primary">监听信息</h3>
+                  <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+                    <span className="text-ink-tertiary">监听地址</span>
+                    <span className="font-mono-code font-medium text-ink-primary">
+                      {activePort.bindAddress}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+                    <span className="text-ink-tertiary">所属 PID</span>
+                    <span className="font-mono-code font-medium text-ink-primary tabular-nums">
+                      {activePort.pid}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="border-t border-line-hairline pt-5">
+                  <h3 className="mb-2 text-sm font-semibold text-ink-primary">访问说明</h3>
+                  <p className="leading-relaxed text-ink-secondary">{activePort.riskReason}</p>
+                </div>
+
+                <div className="border-t border-line-hairline pt-5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-ink-primary">程序路径</h3>
+                    {activePort.exePath && (
+                      <IconButton
+                        label="复制路径"
+                        onClick={() => copyValue('port-path', activePort.exePath)}
+                      >
+                        {copiedKey === 'port-path' ? (
+                          <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        )}
+                      </IconButton>
+                    )}
+                  </div>
+                  <div className="rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
+                    {activePort.exePath || '系统或受限路径'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex h-14 shrink-0 items-center justify-end border-t border-line bg-window px-6">
+                {activePort.isProtected ? (
+                  <span className="text-2xs text-ink-tertiary">系统内置服务端口，禁止关闭</span>
+                ) : (
+                  <Button
+                    size="md"
+                    variant="primary"
+                    onClick={() =>
+                      setConfirmTarget({
+                        pid: activePort.pid,
+                        name: `${activePort.processName} (:${activePort.port})`,
+                        force: false
+                      })
+                    }
+                  >
+                    停止服务并释放端口
+                  </Button>
+                )}
+              </div>
+            </>
+          ) : (
+            <EmptyState
+              icon={<Radio className="h-5 w-5" strokeWidth={1.75} />}
+              title="选择左侧端口"
+              description="查看端口监听范围与对应程序路径。"
+            />
+          )}
+        </aside>
+      )}
+
+      <ConfirmDialog
+        open={!!confirmTarget}
+        title="确认退出进程"
+        description={`将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM）。请确认其中没有未保存的内容。`}
+        confirmLabel="退出进程"
+        danger
+        busy={busyStop}
+        onConfirm={handleConfirmStop}
+        onCancel={() => setConfirmTarget(null)}
+      />
+    </div>
+  )
+}

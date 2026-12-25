@@ -1,0 +1,164 @@
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Text', 'PingFang SC', 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    background-color: var(--bg-window);
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-mono-code {
+  font-family: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.mg-brand-mark {
+  background: var(--brand-bg);
+  box-shadow: var(--brand-shadow);
+}
+
+/* Mercury crisp snow-white card with razor-thin border */
+.mg-card {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
+}
+
+.mg-surface-modal {
+  background-color: var(--bg-popover);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-modal);
+}
+
+.mg-popover-menu {
+  background-color: var(--bg-popover);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+}
+
+.mg-row-selected {
+  background-color: var(--bg-selected);
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+
+.mg-focus:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2.5px var(--focus-ring);
+}
+
+/* Zero-jitter scroll container */
+.mg-scroll-pane {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+  contain: layout style;
+}
+
+/* Fixed sub-pixel aligned table grids */
+.mg-grid-proc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px 66px 48px;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.mg-grid-port {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 114px 116px;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.mg-grid-startup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 116px 104px;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.mg-grid-net {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 142px 80px 80px;
+  align-items: center;
+  column-gap: 12px;
+}
+
+@keyframes mgFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mgPopIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.mg-anim-fade {
+  animation: mgFadeIn 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mg-anim-dialog {
+  animation: mgPopIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scroll);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-hover);
+  border-width: 1.5px;
+}

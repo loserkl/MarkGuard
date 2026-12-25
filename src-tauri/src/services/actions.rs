@@ -1,0 +1,197 @@
+use std::path::Path;
+
+use chrono::Utc;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::domain::error::{GuardError, GuardResult};
+use crate::domain::models::{RollbackRecord, RollbackStatus, StartupScope};
+use crate::domain::safety::{is_protected_process, is_protected_startup_label};
+use crate::services::GuardServices;
+
+/// Stops a non-protected process gracefully (SIGTERM) or forcefully (SIGKILL).
+pub fn stop_process(svc: &GuardServices, pid: u32, force: bool) -> GuardResult<()> {
+    let procs = svc.platform.list_processes()?;
+    if let Some(target) = procs.iter().find(|p| p.pid == pid) {
+        if target.is_protected || is_protected_process(target.pid, &target.name, &target.exe_path) {
+            return Err(GuardError::ProtectedResource(format!(
+                "系统核心进程 {} (PID {}) 已被安全锁保护，禁止终止",
+                target.name, pid
+            )));
+        }
+    } else if pid <= 1 || pid == std::process::id() {
+        return Err(GuardError::ProtectedResource(format!(
+            "PID {pid} 受保护，禁止终止"
+        )));
+    }
+    svc.platform.stop_process(pid, force)
+}
+
+/// Disables a user-level startup item safely: unloads it and moves its descriptor into QuarantineVault
+/// with a full SQLite rollback entry so it can be restored in one click.
+pub fn disable_startup_item(svc: &GuardServices, item_id: &str) -> GuardResult<RollbackRecord> {
+    let items = svc.platform.list_startup_items()?;
+    let item = items
+        .into_iter()
+        .find(|i| i.id == item_id)
+        .ok_or_else(|| GuardError::NotFound(format!("未找到开机自启项: {item_id}")))?;
+
+    if item.is_protected || is_protected_startup_label(&item.label, &item.plist_or_source_path) {
+        return Err(GuardError::ProtectedResource(format!(
+            "系统核心自启项 {} 受保护，禁止禁用",
+            item.label
+        )));
+    }
+
+    // L1: unload via OS mechanism (returns ElevationRequired cleanly for /Library system items)
+    svc.platform.unload_startup_item(&item)?;
+
+    let rollback_id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    let source_path = Path::new(&item.plist_or_source_path);
+    let home = dirs::home_dir();
+
+    // Move plist into quarantine if file-backed (macOS LaunchAgent)
+    let (quarantine_path, sha256, size_bytes) = if source_path.exists() {
+        let art = svc
+            .quarantine
+            .quarantine_path(&rollback_id, source_path, home.as_deref())?;
+        (
+            art.quarantine_path.to_string_lossy().into_owned(),
+            art.sha256,
+            art.size_bytes,
+        )
+    } else {
+        (String::new(), None, 0)
+    };
+
+    let is_system_scope = matches!(
+        item.scope,
+        StartupScope::SystemAgent | StartupScope::SystemDaemon | StartupScope::ThirdPartyService
+    );
+    let record = RollbackRecord {
+        id: rollback_id,
+        action_type: "disable_startup".to_string(),
+        target_label: item.display_name,
+        original_path: item.plist_or_source_path,
+        quarantine_path,
+        sha256,
+        size_bytes,
+        metadata_json: json!({
+            "label": item.label,
+            "isSystemScope": is_system_scope,
+        })
+        .to_string(),
+        status: RollbackStatus::Quarantined,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+
+    svc.db.insert_rollback_record(&record)?;
+    Ok(record)
+}
+
+/// Safely moves user-selected app residue paths into QuarantineVault (never silent rm -rf).
+pub fn quarantine_residue_paths(
+    svc: &GuardServices,
+    app_name: &str,
+    paths: Vec<String>,
+) -> GuardResult<Vec<RollbackRecord>> {
+    if paths.is_empty() {
+        return Err(GuardError::InvalidInput("未勾选任何待清理路径".to_string()));
+    }
+    let home = dirs::home_dir();
+    let mut created = Vec::new();
+
+    for raw_path in paths {
+        let rollback_id = Uuid::new_v4().to_string();
+        let src = Path::new(&raw_path);
+        let art = svc
+            .quarantine
+            .quarantine_path(&rollback_id, src, home.as_deref())?;
+        let now = Utc::now().to_rfc3339();
+        let record = RollbackRecord {
+            id: rollback_id,
+            action_type: "quarantine_residue".to_string(),
+            target_label: format!(
+                "{app_name} · {}",
+                src.file_name().and_then(|n| n.to_str()).unwrap_or("残留项")
+            ),
+            original_path: raw_path,
+            quarantine_path: art.quarantine_path.to_string_lossy().into_owned(),
+            sha256: art.sha256,
+            size_bytes: art.size_bytes,
+            metadata_json: json!({ "appName": app_name }).to_string(),
+            status: RollbackStatus::Quarantined,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        svc.db.insert_rollback_record(&record)?;
+        created.push(record);
+    }
+
+    Ok(created)
+}
+
+/// One-click undo: restores quarantined files/startup items back to their original path & OS state.
+pub fn rollback_action(svc: &GuardServices, record_id: &str) -> GuardResult<RollbackRecord> {
+    let mut record = svc
+        .db
+        .get_rollback_record(record_id)?
+        .ok_or_else(|| GuardError::NotFound(format!("未找到回滚记录: {record_id}")))?;
+
+    if record.status != RollbackStatus::Quarantined {
+        return Err(GuardError::InvalidInput(
+            "该记录已还原或已彻底清除，无法重复还原".to_string(),
+        ));
+    }
+
+    if !record.quarantine_path.is_empty() {
+        svc.quarantine.restore_path(
+            Path::new(&record.quarantine_path),
+            Path::new(&record.original_path),
+            record.sha256.as_deref(),
+        )?;
+    }
+
+    if record.action_type == "disable_startup" {
+        let meta: serde_json::Value =
+            serde_json::from_str(&record.metadata_json).unwrap_or_default();
+        let is_system = meta
+            .get("isSystemScope")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        svc.platform
+            .reload_startup_item(Path::new(&record.original_path), is_system)?;
+    }
+
+    svc.db
+        .update_rollback_status(record_id, RollbackStatus::Restored)?;
+    record.status = RollbackStatus::Restored;
+    record.updated_at = Utc::now().to_rfc3339();
+    Ok(record)
+}
+
+/// Permanently deletes an already-quarantined artifact when the user explicitly confirms purge.
+pub fn purge_quarantine_record(svc: &GuardServices, record_id: &str) -> GuardResult<()> {
+    let record = svc
+        .db
+        .get_rollback_record(record_id)?
+        .ok_or_else(|| GuardError::NotFound(format!("未找到隔离记录: {record_id}")))?;
+    if record.status != RollbackStatus::Quarantined {
+        return Err(GuardError::InvalidInput(
+            "仅支持彻底清理处于隔离状态的记录".to_string(),
+        ));
+    }
+    if !record.quarantine_path.is_empty() {
+        svc.quarantine
+            .purge_quarantined(Path::new(&record.quarantine_path))?;
+    }
+    svc.db
+        .update_rollback_status(record_id, RollbackStatus::Purged)?;
+    Ok(())
+}
+
+pub fn reveal_path(svc: &GuardServices, raw_path: &str) -> GuardResult<()> {
+    svc.platform.reveal_in_file_manager(Path::new(raw_path))
+}

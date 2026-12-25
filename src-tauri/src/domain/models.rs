@@ -1,0 +1,338 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RiskLevel {
+    Safe,
+    Info,
+    Warn,
+    Danger,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemOverview {
+    pub os_name: String,
+    pub os_version: String,
+    pub host_name: String,
+    pub cpu_percent: f32,
+    pub memory_used_bytes: u64,
+    pub memory_total_bytes: u64,
+    pub memory_percent: f32,
+    pub process_count: usize,
+    pub app_group_count: usize,
+    pub listening_port_count: usize,
+    pub exposed_port_count: usize,
+    pub startup_item_count: usize,
+    pub orphan_startup_count: usize,
+    pub upload_bytes_per_sec: u64,
+    pub download_bytes_per_sec: u64,
+    pub sleep_blocker_count: usize,
+    pub unread_alert_count: usize,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub ppid: u32,
+    pub uid: u32,
+    pub name: String,
+    pub exe_path: String,
+    pub command: String,
+    pub cpu_percent: f32,
+    pub memory_bytes: u64,
+    pub elapsed: String,
+    pub is_protected: bool,
+    pub human_description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppProcessGroup {
+    pub group_id: String,
+    pub display_name: String,
+    pub category: String,
+    pub bundle_path: Option<String>,
+    pub human_description: String,
+    pub total_memory_bytes: u64,
+    pub total_cpu_percent: f32,
+    pub process_count: usize,
+    pub is_protected: bool,
+    pub prevents_sleep: bool,
+    pub pids: Vec<u32>,
+    pub processes: Vec<ProcessEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningPort {
+    pub protocol: String,
+    pub bind_address: String,
+    pub port: u16,
+    pub pid: u32,
+    pub process_name: String,
+    pub exe_path: String,
+    pub exposure: String,
+    pub risk: RiskLevel,
+    pub risk_reason: String,
+    pub is_protected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepAssertion {
+    pub pid: u32,
+    pub process_name: String,
+    pub assertion_type: String,
+    pub reason: String,
+    pub duration: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessesAndPortsSnapshot {
+    pub groups: Vec<AppProcessGroup>,
+    pub ports: Vec<ListeningPort>,
+    pub sleep_assertions: Vec<SleepAssertion>,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupScope {
+    UserAgent,
+    SystemAgent,
+    SystemDaemon,
+    LoginItem,
+    RegistryRun,
+    ScheduledTask,
+    ThirdPartyService,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupItem {
+    pub id: String,
+    pub label: String,
+    pub display_name: String,
+    pub scope: StartupScope,
+    pub plist_or_source_path: String,
+    pub target_binary: Option<String>,
+    pub enabled: bool,
+    pub running: bool,
+    pub is_orphan: bool,
+    pub is_signed: Option<bool>,
+    pub requires_elevation: bool,
+    pub is_protected: bool,
+    pub risk: RiskLevel,
+    pub risk_reason: String,
+    pub content_hash: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResidueKind {
+    AppSupport,
+    Caches,
+    Preferences,
+    Logs,
+    Containers,
+    SavedState,
+    LaunchAgent,
+    AppData,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResidueEntry {
+    pub path: String,
+    pub kind: ResidueKind,
+    pub size_bytes: u64,
+    pub default_selected: bool,
+    pub caution_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppResidueGroup {
+    pub id: String,
+    pub app_name: String,
+    pub bundle_id: Option<String>,
+    pub app_path: Option<String>,
+    pub is_orphan: bool,
+    pub total_size_bytes: u64,
+    pub entries: Vec<ResidueEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IpScope {
+    Loopback,
+    Lan,
+    FakeIpProxy,
+    Public,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkConnection {
+    pub protocol: String,
+    pub local_addr: String,
+    pub remote_addr: String,
+    pub remote_ip: String,
+    pub remote_port: u16,
+    pub ip_scope: IpScope,
+    pub provider_label: String,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub risk: RiskLevel,
+    pub risk_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkAppSummary {
+    pub app_key: String,
+    pub display_name: String,
+    pub exe_path: String,
+    pub pids: Vec<u32>,
+    pub is_protected: bool,
+    pub has_public_connections: bool,
+    pub has_proxy_connections: bool,
+    pub bytes_in_total: u64,
+    pub bytes_out_total: u64,
+    pub upload_bytes_per_sec: u64,
+    pub download_bytes_per_sec: u64,
+    pub today_upload_bytes: u64,
+    pub today_download_bytes: u64,
+    pub risk: RiskLevel,
+    pub risk_reason: String,
+    pub connections: Vec<NetworkConnection>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkRadarSnapshot {
+    pub total_upload_bytes_per_sec: u64,
+    pub total_download_bytes_per_sec: u64,
+    pub active_app_count: usize,
+    pub public_connection_count: usize,
+    pub proxy_connection_count: usize,
+    pub byte_counters_available: bool,
+    pub collector_note: String,
+    pub apps: Vec<NetworkAppSummary>,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckupFinding {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    pub detail: String,
+    pub risk: RiskLevel,
+    pub action_hint: String,
+    pub target_view: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckupReport {
+    pub score: u8,
+    pub summary: String,
+    pub firewall_enabled: Option<bool>,
+    pub disk_encryption_enabled: Option<bool>,
+    pub exposed_ports_count: usize,
+    pub orphan_startup_count: usize,
+    pub unsigned_startup_count: usize,
+    pub findings: Vec<CheckupFinding>,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentinelEvent {
+    pub id: String,
+    pub event_type: String,
+    pub severity: RiskLevel,
+    pub title: String,
+    pub detail: String,
+    pub target_id: Option<String>,
+    pub created_at: String,
+    pub dismissed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RollbackStatus {
+    Quarantined,
+    Restored,
+    Purged,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackRecord {
+    pub id: String,
+    pub action_type: String,
+    pub target_label: String,
+    pub original_path: String,
+    pub quarantine_path: String,
+    pub sha256: Option<String>,
+    pub size_bytes: u64,
+    pub metadata_json: String,
+    pub status: RollbackStatus,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPreferences {
+    pub theme: String,
+    pub poll_interval_sec: u32,
+    pub sentinel_enabled: bool,
+    pub upload_alert_mb_per_min: u32,
+    pub trusted_labels: Vec<String>,
+}
+
+impl Default for AppPreferences {
+    fn default() -> Self {
+        Self {
+            theme: "auto".to_string(),
+            poll_interval_sec: 3,
+            sentinel_enabled: true,
+            upload_alert_mb_per_min: 10,
+            trusted_labels: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirewallRuleSuggestion {
+    pub app_name: String,
+    pub exe_path: String,
+    pub platform: String,
+    pub command: String,
+    pub explanation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelfDiagnostics {
+    pub version: String,
+    pub os_info: String,
+    pub self_pid: u32,
+    pub self_memory_bytes: u64,
+    pub db_path: String,
+    pub db_size_bytes: u64,
+    pub db_integrity_ok: bool,
+    pub quarantine_dir: String,
+    pub quarantine_size_bytes: u64,
+    pub quarantine_count: usize,
+    pub outbound_telemetry_enabled: bool,
+}

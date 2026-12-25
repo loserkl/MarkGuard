@@ -1,0 +1,248 @@
+export type RiskLevel = 'safe' | 'info' | 'warn' | 'danger'
+export type NavView = 'overview' | 'processes' | 'startup' | 'network' | 'audit'
+
+export interface TelemetrySample {
+  label: string
+  cpuPercent: number
+  memoryPercent: number
+  uploadBps: number
+  downloadBps: number
+}
+
+export interface SystemOverview {
+  osName: string
+  osVersion: string
+  hostName: string
+  cpuPercent: number
+  memoryUsedBytes: number
+  memoryTotalBytes: number
+  memoryPercent: number
+  processCount: number
+  appGroupCount: number
+  listeningPortCount: number
+  exposedPortCount: number
+  startupItemCount: number
+  orphanStartupCount: number
+  uploadBytesPerSec: number
+  downloadBytesPerSec: number
+  sleepBlockerCount: number
+  unreadAlertCount: number
+  capturedAt: string
+}
+
+export interface ProcessEntry {
+  pid: number
+  ppid: number
+  uid: number
+  name: string
+  exePath: string
+  command: string
+  cpuPercent: number
+  memoryBytes: number
+  elapsed: string
+  isProtected: boolean
+  humanDescription: string | null
+}
+
+export interface AppProcessGroup {
+  groupId: string
+  displayName: string
+  category: string
+  bundlePath: string | null
+  humanDescription: string
+  totalMemoryBytes: number
+  totalCpuPercent: number
+  processCount: number
+  isProtected: boolean
+  preventsSleep: boolean
+  pids: number[]
+  processes: ProcessEntry[]
+}
+
+export interface ListeningPort {
+  protocol: string
+  bindAddress: string
+  port: number
+  pid: number
+  processName: string
+  exePath: string
+  exposure: string
+  risk: RiskLevel
+  riskReason: string
+  isProtected: boolean
+}
+
+export interface SleepAssertion {
+  pid: number
+  processName: string
+  assertionType: string
+  reason: string
+  duration: string
+}
+
+export interface ProcessesAndPortsSnapshot {
+  groups: AppProcessGroup[]
+  ports: ListeningPort[]
+  sleepAssertions: SleepAssertion[]
+  capturedAt: string
+}
+
+export interface StartupItem {
+  id: string
+  label: string
+  displayName: string
+  scope: string
+  plistOrSourcePath: string
+  targetBinary: string | null
+  enabled: boolean
+  running: boolean
+  isOrphan: boolean
+  isSigned: boolean | null
+  requiresElevation: boolean
+  isProtected: boolean
+  risk: RiskLevel
+  riskReason: string
+  contentHash: string
+}
+
+export interface ResidueEntry {
+  path: string
+  kind: string
+  sizeBytes: number
+  defaultSelected: boolean
+  cautionNote: string | null
+}
+
+export interface AppResidueGroup {
+  id: string
+  appName: string
+  bundleId: string | null
+  appPath: string | null
+  isOrphan: boolean
+  totalSizeBytes: number
+  entries: ResidueEntry[]
+}
+
+export type IpScope = 'loopback' | 'lan' | 'fake_ip_proxy' | 'public'
+
+export interface NetworkConnection {
+  protocol: string
+  localAddr: string
+  remoteAddr: string
+  remoteIp: string
+  remotePort: number
+  ipScope: IpScope
+  providerLabel: string
+  bytesIn: number
+  bytesOut: number
+  risk: RiskLevel
+  riskReason: string
+}
+
+export interface NetworkAppSummary {
+  appKey: string
+  displayName: string
+  exePath: string
+  pids: number[]
+  isProtected: boolean
+  hasPublicConnections: boolean
+  hasProxyConnections: boolean
+  bytesInTotal: number
+  bytesOutTotal: number
+  uploadBytesPerSec: number
+  downloadBytesPerSec: number
+  todayUploadBytes: number
+  todayDownloadBytes: number
+  risk: RiskLevel
+  riskReason: string
+  connections: NetworkConnection[]
+}
+
+export interface NetworkRadarSnapshot {
+  totalUploadBytesPerSec: number
+  totalDownloadBytesPerSec: number
+  activeAppCount: number
+  publicConnectionCount: number
+  proxyConnectionCount: number
+  byteCountersAvailable: boolean
+  collectorNote: string
+  apps: NetworkAppSummary[]
+  capturedAt: string
+}
+
+export interface CheckupFinding {
+  id: string
+  category: string
+  title: string
+  detail: string
+  risk: RiskLevel
+  actionHint: string
+  targetView: NavView
+}
+
+export interface CheckupReport {
+  score: number
+  summary: string
+  firewallEnabled: boolean | null
+  diskEncryptionEnabled: boolean | null
+  exposedPortsCount: number
+  orphanStartupCount: number
+  unsignedStartupCount: number
+  findings: CheckupFinding[]
+  checkedAt: string
+}
+
+export interface SentinelEvent {
+  id: string
+  eventType: string
+  severity: RiskLevel
+  title: string
+  detail: string
+  targetId: string | null
+  createdAt: string
+  dismissed: boolean
+}
+
+export interface RollbackRecord {
+  id: string
+  actionType: string
+  targetLabel: string
+  originalPath: string
+  quarantinePath: string
+  sha256: string | null
+  sizeBytes: number
+  metadataJson: string
+  status: 'quarantined' | 'restored' | 'purged'
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AppPreferences {
+  theme: 'light' | 'dark' | 'auto'
+  pollIntervalSec: number
+  sentinelEnabled: boolean
+  uploadAlertMbPerMin: number
+  trustedLabels: string[]
+}
+
+export interface FirewallRuleSuggestion {
+  appName: string
+  exePath: string
+  platform: string
+  command: string
+  explanation: string
+}
+
+export interface SelfDiagnostics {
+  version: string
+  osInfo: string
+  selfPid: number
+  selfMemoryBytes: number
+  dbPath: string
+  dbSizeBytes: number
+  dbIntegrityOk: boolean
+  quarantineDir: string
+  quarantineSizeBytes: number
+  quarantineCount: number
+  outboundTelemetryEnabled: boolean
+}
