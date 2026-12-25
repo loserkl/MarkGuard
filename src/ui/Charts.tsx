@@ -38,7 +38,7 @@ export function MercuryAreaChart({
   formatValue = (v: number) => `${v.toFixed(1)}%`,
   yMax,
   slots = 30,
-  heightClass = 'h-44',
+  heightClass = 'h-36',
   showGrid = true
 }: {
   primaryValues: number[]
@@ -326,7 +326,7 @@ export function DonutRingChart({
 
   return (
     <div className="flex flex-col items-center justify-center select-none">
-      <div className="relative h-52 w-52">
+      <div className="relative h-44 w-44">
         <svg viewBox="0 0 200 200" className="h-full w-full -rotate-90" role="img" aria-label="空间占比环形图">
           <circle
             cx="100"
@@ -363,7 +363,7 @@ export function DonutRingChart({
           })}
         </svg>
 
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
           <span className="max-w-28 truncate text-2xs text-ink-tertiary">
             {hoveredSlice ? hoveredSlice.label : centerTitle}
           </span>
@@ -376,7 +376,7 @@ export function DonutRingChart({
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-2">
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-2">
         {segments.slice(0, 6).map((seg) => (
           <div
             key={seg.id}
@@ -421,7 +421,7 @@ export function MemoryBreakdownBar({
   const compPct = Math.min(100 - activePct - wiredPct, (compressedBytes / totalBytes) * 100)
 
   return (
-    <div className="space-y-2 pt-3 border-t border-line-hairline">
+    <div className="space-y-1.5 pt-2 border-t border-line-hairline">
       <div className="flex h-2 w-full overflow-hidden rounded-xs bg-subtle">
         {activePct > 0 && (
           <div

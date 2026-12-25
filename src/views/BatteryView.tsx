@@ -94,7 +94,7 @@ export function BatteryView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-6 py-5 space-y-5">
+      <div className="w-full px-4 py-3.5 space-y-3.5">
         <div className="flex items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">电池与电源</h1>
@@ -124,8 +124,8 @@ export function BatteryView({
         </div>
 
         {/* Row 1: 4-Column Full-Width Laptop Power Telemetry */}
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="mg-card-interactive p-5 space-y-3">
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mg-card-interactive p-3.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">当前电量</span>
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-ok-soft text-ok border border-ok-bd">
@@ -154,7 +154,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-5 space-y-3">
+          <div className="mg-card-interactive p-3.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">电池健康度</span>
               <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
@@ -171,7 +171,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-5 space-y-3">
+          <div className="mg-card-interactive p-3.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">实时功耗</span>
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-accent-soft text-accent border border-accent-bd">
@@ -193,7 +193,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card-interactive p-5 space-y-3">
+          <div className="mg-card-interactive p-3.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">循环次数与温控</span>
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-warn-soft text-warn border border-warn-bd">
@@ -216,8 +216,8 @@ export function BatteryView({
         </section>
 
         {/* Row 2: Built-in Dual-Mode Keep-Awake + Top Energy Consumers */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="mg-card p-6 lg:col-span-5 flex flex-col justify-between space-y-4">
+        <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+          <div className="mg-card p-4 lg:col-span-5 flex flex-col justify-between space-y-3">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -330,7 +330,7 @@ export function BatteryView({
 
           {/* Right: Live High-CPU / High-Energy Culprits */}
           <div className="mg-card flex flex-col overflow-hidden lg:col-span-7">
-            <div className="flex items-center justify-between border-b border-line px-6 py-4">
+            <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
                 <h2 className="text-sm font-semibold text-ink-primary">当前高耗电应用（按 CPU）</h2>
@@ -351,7 +351,7 @@ export function BatteryView({
                     key={app.groupId}
                     data-composite-row="true"
                     onClick={() => onOpenApp(app.groupId)}
-                    className="flex cursor-pointer items-center justify-between gap-4 px-6 py-3 hover:bg-hover transition-colors"
+                    className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2 hover:bg-hover transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <AppGlyph
@@ -397,7 +397,7 @@ export function BatteryView({
 
         {/* Row 3: Live Sleep Assertions List */}
         <section className="mg-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-line px-6 py-4">
+          <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
             <div className="flex items-center gap-2">
               <Moon className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
               <h2 className="text-sm font-semibold text-ink-primary">当前阻止休眠的进程</h2>
@@ -417,7 +417,7 @@ export function BatteryView({
               snapshot.sleepAssertions.map((s) => (
                 <div
                   key={`${s.pid}-${s.assertionType}-${s.reason}`}
-                  className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-hover transition-colors"
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">

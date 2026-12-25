@@ -289,8 +289,8 @@ export function StorageView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-6 py-5 space-y-5">
-        <div className="flex items-end justify-between gap-4">
+      <div className="w-full px-4 py-3.5 space-y-3.5">
+        <div className="flex items-end justify-between gap-3">
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">空间清理</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary">
@@ -320,8 +320,8 @@ export function StorageView({
         </div>
 
         {/* Full-Width APFS Disk Overview Card */}
-        <section className="mg-card p-6">
-          <div className="flex flex-wrap items-end justify-between gap-4">
+        <section className="mg-card p-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <div className="text-xs font-medium text-ink-secondary">内置磁盘可用空间</div>
               <div className="mt-1 flex items-baseline gap-2">
@@ -335,7 +335,7 @@ export function StorageView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-6 text-xs font-num">
+            <div className="flex flex-wrap items-center gap-4 text-xs font-num">
               <div>
                 <div className="text-2xs text-ink-tertiary">可清理缓存与旧包</div>
                 <div className="mt-0.5 text-sm font-semibold text-accent">
@@ -359,14 +359,14 @@ export function StorageView({
             </div>
           </div>
 
-          <div className="mt-4">
+          <div className="mt-3">
             <TwoToneBar primaryPercent={vol?.usedPercent ?? 0} secondaryPercent={cleanableRatio} />
           </div>
         </section>
 
         {/* Main Card with 4 Flagship Tabs */}
         <section className="mg-card overflow-hidden">
-          <div className="px-6 pt-4">
+          <div className="px-4 pt-3">
             <UnderlineTabs
               ariaLabel="切换智能清理、空间透视、开发产物与大文件"
               value={tab}
@@ -402,9 +402,9 @@ export function StorageView({
           {/* Tab 1: Smart Batch Cache Cleaner */}
           {tab === 'caches' &&
             (loading && !snapshot ? (
-              <div className="p-6 space-y-3">
+              <div className="p-4 space-y-2">
                 {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="mg-skeleton h-14 w-full" />
+                  <div key={i} className="mg-skeleton h-11 w-full" />
                 ))}
               </div>
             ) : !snapshot || snapshot.categories.length === 0 ? (
@@ -415,7 +415,7 @@ export function StorageView({
               />
             ) : (
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
                   <div className="text-xs text-ink-secondary font-num">
                     已勾选{' '}
                     <span className="font-semibold text-ink-primary">
@@ -458,7 +458,7 @@ export function StorageView({
                     const hasDetails = cat.entries.length > 1
                     return (
                       <div key={cat.id}>
-                        <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 hover:bg-hover transition-colors">
+                        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors">
                           <div className="flex items-start gap-3 min-w-0 flex-1">
                             <input
                               type="checkbox"
@@ -524,7 +524,7 @@ export function StorageView({
                         </div>
 
                         {expanded && hasDetails && (
-                          <div className="border-t border-line-hairline bg-subtle/50 px-12 py-2 divide-y divide-line-hairline">
+                          <div className="border-t border-line-hairline bg-subtle/50 px-8 py-1.5 divide-y divide-line-hairline">
                             {cat.entries.slice(0, 15).map((item) => (
                               <div
                                 key={item.path}
@@ -570,7 +570,7 @@ export function StorageView({
           {/* Tab 2: Visual Disk Space Lens (MarkVault Donut Ring + Interactive Drill-Down) */}
           {tab === 'lens' && (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {dirSnapshot?.parentPath && (
                     <Button
@@ -607,13 +607,13 @@ export function StorageView({
               </div>
 
               {loadingDir ? (
-                <div className="p-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-                  <div className="lg:col-span-5 flex items-center justify-center py-10">
-                    <div className="mg-skeleton h-48 w-48" />
+                <div className="p-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  <div className="lg:col-span-5 flex items-center justify-center py-6">
+                    <div className="mg-skeleton h-40 w-40" />
                   </div>
-                  <div className="lg:col-span-7 space-y-3">
+                  <div className="lg:col-span-7 space-y-2">
                     {[1, 2, 3, 4, 5].map((i) => (
-                      <div key={i} className="mg-skeleton h-12 w-full" />
+                      <div key={i} className="mg-skeleton h-10 w-full" />
                     ))}
                   </div>
                 </div>
@@ -626,7 +626,7 @@ export function StorageView({
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12">
                   {/* Left: Interactive Donut Ring Visualization */}
-                  <div className="border-b lg:border-b-0 lg:border-r border-line-hairline p-6 lg:col-span-5 flex items-center justify-center bg-chrome/40">
+                  <div className="border-b lg:border-b-0 lg:border-r border-line-hairline p-4 lg:col-span-5 flex items-center justify-center bg-chrome/40">
                     <DonutRingChart
                       slices={donutSlices}
                       centerTitle={dirSnapshot.displayName}
@@ -651,7 +651,7 @@ export function StorageView({
                           onClick={() => {
                             if (entry.isDir) onInspectDir(entry.path)
                           }}
-                          className={`flex items-center justify-between gap-4 px-6 py-3 transition-colors ${
+                          className={`flex items-center justify-between gap-3 px-4 py-2 transition-colors ${
                             entry.isDir ? 'cursor-pointer' : ''
                           } ${isHighlighted ? 'bg-selected' : 'hover:bg-hover'}`}
                         >
@@ -731,7 +731,7 @@ export function StorageView({
           {/* Tab 3: Dormant Developer Artifacts Cleaner (node_modules / Rust target / venv / build) */}
           {tab === 'dev' && (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="text"
@@ -772,9 +772,9 @@ export function StorageView({
               </div>
 
               {loadingDev ? (
-                <div className="p-6 space-y-3">
+                <div className="p-4 space-y-2">
                   {[1, 2, 3, 4].map((i) => (
-                    <div key={i} className="mg-skeleton h-14 w-full" />
+                    <div key={i} className="mg-skeleton h-11 w-full" />
                   ))}
                 </div>
               ) : !devArtifacts || devArtifacts.length === 0 ? (
@@ -790,7 +790,7 @@ export function StorageView({
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-hover transition-colors"
+                        className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
                       >
                         <div className="flex items-start gap-3 min-w-0 flex-1">
                           <input
@@ -854,7 +854,7 @@ export function StorageView({
           {/* Tab 4: Large Files & Exact Duplicate Finder */}
           {tab === 'large' && (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-4 py-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <div
                     role="tablist"
@@ -963,9 +963,9 @@ export function StorageView({
 
               {largeSubMode === 'large' ? (
                 loading && !snapshot ? (
-                  <div className="p-6 space-y-3">
+                  <div className="p-4 space-y-2">
                     {[1, 2, 3, 4].map((i) => (
-                      <div key={i} className="mg-skeleton h-12 w-full" />
+                      <div key={i} className="mg-skeleton h-10 w-full" />
                     ))}
                   </div>
                 ) : !snapshot || snapshot.largeFiles.length === 0 ? (
@@ -981,7 +981,7 @@ export function StorageView({
                       return (
                         <div
                           key={file.path}
-                          className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-hover transition-colors"
+                          className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
                         >
                           <div className="flex items-start gap-3 min-w-0 flex-1">
                             <input
@@ -1032,9 +1032,9 @@ export function StorageView({
                   </div>
                 )
               ) : loadingDup ? (
-                <div className="p-6 space-y-3">
+                <div className="p-4 space-y-2">
                   {[1, 2, 3].map((i) => (
-                    <div key={i} className="mg-skeleton h-16 w-full" />
+                    <div key={i} className="mg-skeleton h-12 w-full" />
                   ))}
                 </div>
               ) : !duplicateSnap || duplicateSnap.groups.length === 0 ? (
@@ -1048,7 +1048,7 @@ export function StorageView({
                   {duplicateSnap.groups.map((grp) => {
                     const dupPaths = grp.files.slice(1).map((f) => f.path)
                     return (
-                      <div key={grp.sha256} className="px-6 py-4 space-y-2.5">
+                      <div key={grp.sha256} className="px-4 py-3 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-xs font-num">
                             <Badge tone="warn">{grp.files.length} 份完全相同</Badge>

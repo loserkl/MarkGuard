@@ -141,28 +141,28 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 136px 72px 54px;
   align-items: center;
-  column-gap: 12px;
+  column-gap: 8px;
 }
 
 .mg-grid-port {
   display: grid;
   grid-template-columns: 80px minmax(0, 1fr) 124px 124px;
   align-items: center;
-  column-gap: 12px;
+  column-gap: 8px;
 }
 
 .mg-grid-startup {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 118px 110px;
   align-items: center;
-  column-gap: 12px;
+  column-gap: 8px;
 }
 
 .mg-grid-net {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 152px 88px 88px;
   align-items: center;
-  column-gap: 12px;
+  column-gap: 8px;
 }
 
 @keyframes mgFadeIn {

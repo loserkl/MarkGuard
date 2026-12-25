@@ -35,7 +35,7 @@ export function ConfirmDialog({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-backdrop bg-black/35 mg-anim-fade" />
-        <Dialog.Content className="mg-surface-modal fixed left-1/2 top-1/2 z-confirm w-full max-w-md -translate-x-1/2 -translate-y-1/2 p-5 outline-none mg-anim-dialog">
+        <Dialog.Content className="mg-surface-modal fixed left-1/2 top-1/2 z-confirm w-full max-w-md -translate-x-1/2 -translate-y-1/2 p-4 outline-none mg-anim-dialog">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div

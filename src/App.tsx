@@ -838,17 +838,17 @@ export function App() {
     <TooltipProvider>
       <div className="flex h-screen w-screen overflow-hidden bg-window text-ink-primary">
         {sidebarOpen && (
-          <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-sidebar select-none z-sidebar">
+          <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-sidebar select-none z-sidebar">
             <div
               data-tauri-drag-region
-              className="flex h-11 shrink-0 items-center justify-end px-2.5"
+              className="flex h-10 shrink-0 items-center justify-end px-2"
             >
               <IconButton label="收起侧边栏" onClick={() => setSidebarOpen(false)}>
                 <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.75} />
               </IconButton>
             </div>
 
-            <div className="flex items-center gap-2.5 px-4 pt-0.5 pb-4">
+            <div className="flex items-center gap-2 px-3 pb-2.5">
               <img
                 src={appIconImg}
                 alt="MavltGuard"
@@ -860,14 +860,14 @@ export function App() {
               </span>
             </div>
 
-            <nav className="flex-1 space-y-4 overflow-y-auto px-3" aria-label="主导航">
+            <nav className="flex-1 space-y-2.5 overflow-y-auto px-2.5" aria-label="主导航">
               {renderNavSection(null, MONITOR_NAV)}
               {renderNavSection('空间与应用', CLEANUP_NAV)}
               {renderNavSection('维护与安全', SYSTEM_NAV)}
             </nav>
 
-            <div className="mt-auto px-3 pb-3.5 pt-2 space-y-2">
-              <div className="rounded-md border border-line bg-card p-3 space-y-2">
+            <div className="mt-auto px-2.5 pb-2.5 pt-1.5 space-y-1.5">
+              <div className="rounded-md border border-line bg-card p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-primary">
                     <span
@@ -940,8 +940,8 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-window">
           <header
             data-tauri-drag-region
-            className={`flex h-12 shrink-0 items-center justify-between gap-4 border-b border-line bg-window pr-5 z-topbar ${
-              sidebarOpen ? 'pl-6' : 'pl-20'
+            className={`flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-window pr-3.5 z-topbar ${
+              sidebarOpen ? 'pl-4' : 'pl-20'
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">

@@ -81,8 +81,8 @@ export function ToolboxView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-6 py-5 space-y-5">
-        <div className="flex items-end justify-between gap-4">
+      <div className="w-full px-4 py-3.5 space-y-3.5">
+        <div className="flex items-end justify-between gap-3">
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">本机工具箱</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary">
@@ -118,8 +118,8 @@ export function ToolboxView({
         </div>
 
         {/* Full-Width Hardware Specification Card */}
-        <section className="mg-card p-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line-hairline pb-4">
+        <section className="mg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline pb-3">
             <div className="flex items-center gap-3.5">
               <span className="inline-flex h-11 w-11 items-center justify-center rounded-md bg-accent-soft text-accent border border-accent-bd">
                 <Laptop className="h-5 w-5" strokeWidth={1.75} />
@@ -151,7 +151,7 @@ export function ToolboxView({
             )}
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6 font-num">
+          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 font-num">
             <div>
               <div className="text-2xs text-ink-tertiary">处理器</div>
               <div className="mt-1 text-sm font-semibold text-ink-primary truncate">
@@ -200,7 +200,7 @@ export function ToolboxView({
 
           {/* Mounted Volumes & Connected Bluetooth Peripherals Strip */}
           {profile && (profile.volumes.length > 0 || profile.peripherals.length > 0) && (
-            <div className="mt-5 pt-4 border-t border-line-hairline grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="mt-3.5 pt-3 border-t border-line-hairline grid grid-cols-1 gap-3 lg:grid-cols-2">
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
                   <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -262,9 +262,9 @@ export function ToolboxView({
         </section>
 
         {/* Practical 8-Tool Laptop Utility Grid with MarkVault-Style Tinted Icon Chips */}
-        <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <section className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           {/* Tool 1: Meeting / Screen-Share Mode */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
                 <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-accent-soft text-accent border border-accent-bd">
@@ -290,7 +290,7 @@ export function ToolboxView({
           </div>
 
           {/* Tool 2: Show/Hide Hidden Files */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
                 <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-sky-soft text-sky border border-line-hairline">
@@ -314,7 +314,7 @@ export function ToolboxView({
           </div>
 
           {/* Tool 3: System Screenshot Format */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start gap-2.5">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-violet-soft text-violet border border-line-hairline">
                 <Camera className="h-4 w-4" strokeWidth={1.75} />
@@ -341,7 +341,7 @@ export function ToolboxView({
           </div>
 
           {/* Tool 4: Clear Clipboard */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start gap-2.5">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-danger-soft text-danger border border-danger-bd">
                 <ClipboardX className="h-4 w-4" strokeWidth={1.75} />
@@ -366,7 +366,7 @@ export function ToolboxView({
           </div>
 
           {/* Tool 5: Keep Awake Shortcut */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start justify-between gap-2.5">
               <div className="flex items-start gap-2.5">
                 <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-warn-soft text-warn border border-warn-bd">
@@ -391,7 +391,7 @@ export function ToolboxView({
           </div>
 
           {/* Tool 6: Restart Finder */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start gap-2.5">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-ok-soft text-ok border border-ok-bd">
                 <FolderSync className="h-4 w-4" strokeWidth={1.75} />
@@ -416,7 +416,7 @@ export function ToolboxView({
           </div>
 
           {/* Tool 7: Restart Dock */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start gap-2.5">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-sky-soft text-sky border border-line-hairline">
                 <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />
@@ -441,7 +441,7 @@ export function ToolboxView({
           </div>
 
           {/* Tool 8: Flush DNS Cache */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-3">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
             <div className="flex items-start gap-2.5">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
                 <Terminal className="h-4 w-4" strokeWidth={1.75} />

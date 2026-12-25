@@ -88,8 +88,8 @@ export function AuditSettingsView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-6 pt-5">
-          <div className="flex items-center justify-between gap-4">
+        <div className="shrink-0 px-4 pt-3.5">
+          <div className="flex items-center justify-between gap-3">
             <h1 className="font-display text-xl font-semibold text-ink-primary">隔离箱与设置</h1>
             <div className="flex items-center gap-2">
               <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="font-num">
@@ -111,7 +111,7 @@ export function AuditSettingsView({
           </div>
 
           <UnderlineTabs
-            className="mt-2.5"
+            className="mt-2"
             ariaLabel="切换隔离箱与变更记录"
             value={tab}
             onChange={setTab}
@@ -132,7 +132,7 @@ export function AuditSettingsView({
           />
         </div>
 
-        <div className="mg-scroll-pane flex-1 px-6 py-4">
+        <div className="mg-scroll-pane flex-1 px-4 py-2.5">
           {tab === 'rollback' ? (
             records.length === 0 ? (
               <EmptyState
@@ -145,7 +145,7 @@ export function AuditSettingsView({
                 {records.map((rec) => (
                   <div
                     key={rec.id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3.5 hover:bg-hover px-2 -mx-2 rounded-sm transition-colors"
+                    className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 hover:bg-hover px-2 -mx-2 rounded-sm transition-colors"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -212,7 +212,7 @@ export function AuditSettingsView({
               {events.map((ev) => (
                 <div
                   key={ev.id}
-                  className="flex items-center justify-between gap-3 py-3.5 text-xs"
+                  className="flex items-center justify-between gap-2.5 py-2.5 text-xs"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -240,13 +240,13 @@ export function AuditSettingsView({
 
       {/* Right Preferences & About Drawer */}
       <aside className="mg-scroll-pane w-96 shrink-0 border-l border-line bg-window divide-y divide-line-hairline">
-        <div className="px-6 py-6 space-y-4">
+        <div className="px-4 py-4 space-y-3">
           <div className="flex items-center gap-2">
             <Sliders className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
             <h2 className="text-sm font-semibold text-ink-primary">偏好设置</h2>
           </div>
 
-          <div className="space-y-4 text-xs">
+          <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-medium text-ink-primary">外观主题</div>
@@ -356,14 +356,14 @@ export function AuditSettingsView({
           </div>
         </div>
 
-        <div className="px-6 py-6 space-y-4">
+        <div className="px-4 py-4 space-y-3">
           <div className="flex items-center gap-2">
             <Database className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
             <h2 className="text-sm font-semibold text-ink-primary">关于本应用</h2>
           </div>
 
           {diagnostics && (
-            <div className="space-y-3 text-xs font-num">
+            <div className="space-y-2 text-xs font-num">
               <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                 <span className="text-ink-tertiary">当前版本</span>
                 <span className="text-ink-primary">

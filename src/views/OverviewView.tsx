@@ -121,9 +121,9 @@ export function OverviewView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      {/* Full-Width Porcelain Canvas — pure elevated white cards with top optical sheen */}
-      <div className="w-full px-6 py-5 space-y-5">
-        <div className="space-y-3">
+      {/* Full-Width Porcelain Canvas — compact 1/3 tightened executive spacing */}
+      <div className="w-full px-4 py-3.5 space-y-3.5">
+        <div className="space-y-2">
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">概览</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary font-num">
@@ -161,8 +161,8 @@ export function OverviewView({
         </div>
 
         {/* Row 1: Fluid Full-Width Hero Cards (Memory/Network Scope + Top Apps) */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="mg-card p-6 lg:col-span-7 xl:col-span-8 flex flex-col justify-between">
+        <section className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+          <div className="mg-card p-4 lg:col-span-7 xl:col-span-8 flex flex-col justify-between">
             <div>
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -257,7 +257,7 @@ export function OverviewView({
                 </div>
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs font-num">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs font-num">
                 <span className="text-ink-tertiary">
                   {chartMode === 'memory'
                     ? `总内存 ${overview ? formatBytes(overview.memoryTotalBytes) : '—'}${
@@ -294,7 +294,7 @@ export function OverviewView({
               </div>
             </div>
 
-            <div className="mt-4 space-y-3">
+            <div className="mt-3 space-y-2">
               {chartMode === 'memory' ? (
                 <>
                   <MercuryAreaChart
@@ -306,7 +306,7 @@ export function OverviewView({
                     formatValue={(v) => `${v.toFixed(1)}%`}
                     yMax={100}
                     slots={chartSlots}
-                    heightClass="h-44"
+                    heightClass="h-36"
                   />
                   {overview && (
                     <MemoryBreakdownBar
@@ -327,13 +327,13 @@ export function OverviewView({
                   secondaryLabel="上传"
                   formatValue={(v) => formatRate(v)}
                   slots={chartSlots}
-                  heightClass="h-44"
+                  heightClass="h-36"
                 />
               )}
             </div>
           </div>
 
-          <div className="mg-card p-6 lg:col-span-5 xl:col-span-4 flex flex-col justify-between">
+          <div className="mg-card p-4 lg:col-span-5 xl:col-span-4 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-ink-primary">内存占用排行</h2>
@@ -343,7 +343,7 @@ export function OverviewView({
                 </Button>
               </div>
 
-              <div className="mt-3 space-y-1">
+              <div className="mt-2 space-y-0.5">
                 {topFive.map((group, idx) => {
                   const parts = splitMetricParts(formatBytes(group.totalMemoryBytes))
                   const relPct = (group.totalMemoryBytes / topMaxMem) * 100
@@ -357,7 +357,7 @@ export function OverviewView({
                       onMouseEnter={() => setHoveredGroupId(group.groupId)}
                       onMouseLeave={() => setHoveredGroupId(null)}
                       onClick={() => onOpenApp(group.groupId)}
-                      className="relative flex h-12 cursor-pointer items-center justify-between gap-3 rounded-sm px-2.5 -mx-2.5 transition-colors hover:bg-hover"
+                      className="relative flex h-10 cursor-pointer items-center justify-between gap-2.5 rounded-sm px-2 -mx-2 transition-colors hover:bg-hover"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <AppGlyph
@@ -422,7 +422,7 @@ export function OverviewView({
               tabIndex={0}
               onClick={() => onNavigate('processes')}
               onKeyDown={(e) => e.key === 'Enter' && onNavigate('processes')}
-              className="mt-3 flex cursor-pointer items-center gap-2 pt-2 text-xs text-ink-secondary hover:text-ink-primary transition-colors mg-focus"
+              className="mt-2 flex cursor-pointer items-center gap-2 pt-1.5 text-xs text-ink-secondary hover:text-ink-primary transition-colors mg-focus"
             >
               <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-xs bg-subtle px-1.5 font-num text-2xs font-medium text-ink-secondary">
                 +{extraCount}
@@ -433,9 +433,9 @@ export function OverviewView({
         </section>
 
         {/* Row 2: 4-Column Full-Width Laptop Management Pillars (Tactile Sheen + Semantic Icon Chips) */}
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {/* Pillar 1: Battery & Power */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">电池与功耗</span>
@@ -448,7 +448,7 @@ export function OverviewView({
                 </span>
               </div>
 
-              <div className="mt-2.5 flex items-baseline gap-1.5 font-display">
+              <div className="mt-2 flex items-baseline gap-1.5 font-display">
                 <span className="text-xl font-semibold text-ink-primary">
                   {overview?.batteryPercent !== null && overview?.batteryPercent !== undefined
                     ? `${overview.batteryPercent}%`
@@ -461,12 +461,12 @@ export function OverviewView({
                 )}
               </div>
 
-              <div className="mt-3">
+              <div className="mt-2">
                 <TwoToneBar primaryPercent={overview?.batteryPercent ?? 0} />
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between pt-3 border-t border-line-hairline text-2xs font-num">
+            <div className="mt-3 flex items-center justify-between pt-2.5 border-t border-line-hairline text-2xs font-num">
               <span className="text-ink-secondary">
                 健康度{' '}
                 {overview?.batteryHealthPercent !== null &&
@@ -489,7 +489,7 @@ export function OverviewView({
           </div>
 
           {/* Pillar 2: SSD Storage */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">磁盘空间</span>
@@ -498,19 +498,19 @@ export function OverviewView({
                 </span>
               </div>
 
-              <div className="mt-2.5 flex items-baseline gap-1.5 font-display">
+              <div className="mt-2 flex items-baseline gap-1.5 font-display">
                 <span className="text-xl font-semibold text-ink-primary">
                   {overview ? formatBytes(overview.diskAvailableBytes) : '—'}
                 </span>
                 <span className="text-xs font-normal text-ink-tertiary">可用</span>
               </div>
 
-              <div className="mt-3">
+              <div className="mt-2">
                 <TwoToneBar primaryPercent={diskUsedPct} />
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between pt-3 border-t border-line-hairline text-2xs font-num">
+            <div className="mt-3 flex items-center justify-between pt-2.5 border-t border-line-hairline text-2xs font-num">
               <span className="text-ink-secondary">
                 已用 {diskUsedPct.toFixed(0)}% · 共{' '}
                 {overview ? formatBytes(overview.diskTotalBytes) : '—'}
@@ -530,7 +530,7 @@ export function OverviewView({
           </div>
 
           {/* Pillar 3: Security Checkup */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">安全检查</span>
@@ -539,12 +539,12 @@ export function OverviewView({
                 </span>
               </div>
 
-              <div className="mt-2.5 flex items-baseline gap-1 font-display">
+              <div className="mt-2 flex items-baseline gap-1 font-display">
                 <span className="text-xl font-semibold text-ink-primary">{score}</span>
                 <span className="text-xs text-ink-tertiary">/ 100</span>
               </div>
 
-              <div className="mt-3">
+              <div className="mt-2">
                 <TwoToneBar
                   primaryPercent={score}
                   secondaryPercent={Math.max(0, Math.min(100 - score, 12))}
@@ -552,7 +552,7 @@ export function OverviewView({
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between pt-3 border-t border-line-hairline text-2xs font-num">
+            <div className="mt-3 flex items-center justify-between pt-2.5 border-t border-line-hairline text-2xs font-num">
               <span className="text-ink-tertiary">
                 防火墙 {checkup?.firewallEnabled === true ? '已开' : '未检'} · FileVault{' '}
                 {checkup?.diskEncryptionEnabled === true ? '已开' : '未检'}
@@ -564,7 +564,7 @@ export function OverviewView({
           </div>
 
           {/* Pillar 4: Ports & Startups */}
-          <div className="mg-card-interactive p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">端口与启动项</span>
@@ -573,7 +573,7 @@ export function OverviewView({
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-3 gap-2 font-num">
+              <div className="mt-2 grid grid-cols-3 gap-1.5 font-num">
                 <div
                   data-composite-row="true"
                   onClick={onOpenPorts}
@@ -615,7 +615,7 @@ export function OverviewView({
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between pt-3 border-t border-line-hairline text-2xs font-num">
+            <div className="mt-3 flex items-center justify-between pt-2.5 border-t border-line-hairline text-2xs font-num">
               <span className="text-ink-secondary">
                 启动项 {overview?.startupItemCount ?? 0} · 未读 {unreadEventsCount}
               </span>
@@ -640,7 +640,7 @@ export function OverviewView({
             {actionableFindings.map((f) => (
               <div
                 key={f.id}
-                className="flex items-center justify-between gap-4 px-5 py-3 text-xs hover:bg-hover transition-colors"
+                className="flex items-center justify-between gap-3 px-4 py-2 text-xs hover:bg-hover transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <AlertTriangle

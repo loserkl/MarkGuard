@@ -144,8 +144,8 @@ export function NetworkView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-6 pt-5">
-          <div className="flex items-center justify-between gap-4">
+        <div className="shrink-0 px-4 pt-3.5">
+          <div className="flex items-center justify-between gap-3">
             <h1 className="font-display text-xl font-semibold text-ink-primary">联网监控</h1>
             <div className="flex items-center gap-3 text-xs font-num">
               <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
@@ -176,7 +176,7 @@ export function NetworkView({
           </div>
 
           <UnderlineTabs
-            className="mt-2.5"
+            className="mt-2"
             ariaLabel="筛选连接类型"
             value={filter}
             onChange={setFilter}
@@ -202,7 +202,7 @@ export function NetworkView({
             ]}
           />
 
-          <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="py-2 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative">
                 <Search
@@ -245,7 +245,7 @@ export function NetworkView({
         </div>
 
         {/* Live Network Area Chart */}
-        <div className="shrink-0 border-t border-line-hairline px-6 py-2">
+        <div className="shrink-0 border-t border-line-hairline px-4 py-1.5">
           <MercuryAreaChart
             primaryValues={downSeries}
             secondaryValues={upSeries}
@@ -253,7 +253,7 @@ export function NetworkView({
             primaryLabel="下载"
             secondaryLabel="上传"
             formatValue={(v) => formatRate(v)}
-            heightClass="h-28"
+            heightClass="h-24"
           />
         </div>
 
@@ -263,7 +263,7 @@ export function NetworkView({
           onMouseEnter={() => setHoveringList(true)}
           onMouseLeave={() => setHoveringList(false)}
         >
-          <div className="mg-grid-net h-8 shrink-0 border-y border-line bg-window pl-6 pr-8 text-2xs font-medium text-ink-tertiary select-none">
+          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-window pl-4 pr-6 text-2xs font-medium text-ink-tertiary select-none">
             <div className="flex items-center gap-2">
               <span>联网应用</span>
               {hoveringList && (
@@ -301,7 +301,7 @@ export function NetworkView({
                           key={app.appKey}
                           data-composite-row="true"
                           onClick={() => setSelectedKey(app.appKey)}
-                          className={`mg-grid-net h-14 cursor-pointer px-6 transition-colors ${
+                          className={`mg-grid-net h-11 cursor-pointer px-4 transition-colors ${
                             selected ? 'mg-row-selected' : 'hover:bg-hover'
                           }`}
                         >
@@ -356,14 +356,14 @@ export function NetworkView({
       <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-window">
         {activeApp ? (
           <>
-            <div className="px-6 pt-6 pb-2">
+            <div className="px-4 pt-4 pb-1.5">
               <AppGlyph
                 name={activeApp.displayName}
                 category="网络"
                 iconPath={activeApp.exePath}
                 size="md"
               />
-              <div className="mt-3 flex items-center gap-2">
+              <div className="mt-2.5 flex items-center gap-2">
                 <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                   {activeApp.displayName}
                 </h2>
@@ -375,7 +375,7 @@ export function NetworkView({
               </div>
 
               <UnderlineTabs
-                className="mt-4"
+                className="mt-3"
                 ariaLabel="切换联网详情页签"
                 value={drawerTab}
                 onChange={setDrawerTab}
@@ -395,9 +395,9 @@ export function NetworkView({
               />
             </div>
 
-            <div className="mg-scroll-pane flex-1 px-6 py-5">
+            <div className="mg-scroll-pane flex-1 px-4 py-3.5">
               {drawerTab === 'clusters' ? (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {providerClusters.map((cluster) => (
                     <div key={cluster.provider} className="space-y-2">
                       <div className="flex items-center justify-between text-xs">
@@ -428,7 +428,7 @@ export function NetworkView({
                   ))}
                 </div>
               ) : (
-                <div className="space-y-4 text-xs">
+                <div className="space-y-3 text-xs">
                   <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                     <span className="text-ink-tertiary">累计上传</span>
                     <span className="font-num font-semibold text-ink-primary">
@@ -457,7 +457,7 @@ export function NetworkView({
               )}
             </div>
 
-            <div className="flex h-14 shrink-0 items-center justify-end gap-2.5 border-t border-line bg-window px-6">
+            <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
               <Button
                 size="md"
                 variant="ghost"

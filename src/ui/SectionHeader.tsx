@@ -31,7 +31,7 @@ export function SectionHeader({
     <div
       data-composite-row="true"
       onClick={onToggle}
-      className={`flex h-8 items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 select-none ${
+      className={`flex h-7 items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-4 select-none ${
         onToggle ? 'cursor-pointer hover:bg-hover transition-colors' : ''
       }`}
     >

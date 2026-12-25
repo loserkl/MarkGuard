@@ -252,8 +252,8 @@ export function StartupView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-6 pt-5">
-          <div className="flex items-center justify-between gap-4">
+        <div className="shrink-0 px-4 pt-3.5">
+          <div className="flex items-center justify-between gap-3">
             <h1 className="font-display text-xl font-semibold text-ink-primary">应用与启动项</h1>
             <IconButton
               label={
@@ -278,7 +278,7 @@ export function StartupView({
           </div>
 
           <UnderlineTabs
-            className="mt-2.5"
+            className="mt-2"
             ariaLabel="切换应用卸载、开机启动与卸载残留"
             value={tab}
             onChange={(next) => {
@@ -308,7 +308,7 @@ export function StartupView({
             ]}
           />
 
-          <div className="flex flex-wrap items-center gap-2 py-3">
+          <div className="flex flex-wrap items-center gap-2 py-2">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary"
@@ -378,7 +378,7 @@ export function StartupView({
                       key={app.id}
                       data-composite-row="true"
                       onClick={() => setSelectedAppId(app.id)}
-                      className={`flex h-14 cursor-pointer items-center justify-between gap-3 px-6 transition-colors ${
+                      className={`flex h-11 cursor-pointer items-center justify-between gap-2.5 px-4 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -415,7 +415,7 @@ export function StartupView({
         {/* Tab 2: Startup Table */}
         {tab === 'startup' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-startup h-8 shrink-0 border-y border-line bg-window pl-6 pr-8 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-startup h-7 shrink-0 border-y border-line bg-window pl-4 pr-6 text-2xs font-medium text-ink-tertiary select-none">
               <div>启动项名称</div>
               <div>位置</div>
               <div className="text-right">状态</div>
@@ -452,7 +452,7 @@ export function StartupView({
                                 key={item.id}
                                 data-composite-row="true"
                                 onClick={() => setSelectedStartupId(item.id)}
-                                className={`mg-grid-startup h-14 cursor-pointer px-6 transition-colors ${
+                                className={`mg-grid-startup h-11 cursor-pointer px-4 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
@@ -524,7 +524,7 @@ export function StartupView({
                       key={group.id}
                       data-composite-row="true"
                       onClick={() => setSelectedResidueId(group.id)}
-                      className={`flex h-14 cursor-pointer items-center justify-between gap-3 px-6 transition-colors ${
+                      className={`flex h-11 cursor-pointer items-center justify-between gap-2.5 px-4 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -580,7 +580,7 @@ export function StartupView({
 
               return (
                 <>
-                  <div className="border-b border-line px-6 pt-6 pb-4 space-y-3">
+                  <div className="border-b border-line px-4 pt-4 pb-3 space-y-2.5">
                     <AppGlyph
                       name={activeInstalledApp.name}
                       category="应用"
@@ -625,9 +625,9 @@ export function StartupView({
                     </div>
                   </div>
 
-                  <div className="mg-scroll-pane flex-1 divide-y divide-line-hairline px-6 py-2">
+                  <div className="mg-scroll-pane flex-1 divide-y divide-line-hairline px-4 py-1.5">
                     {/* App Bundle Row */}
-                    <div className="flex items-start justify-between gap-2 py-3">
+                    <div className="flex items-start justify-between gap-2 py-2">
                       <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
                         <input
                           type="checkbox"
@@ -662,7 +662,7 @@ export function StartupView({
                       return (
                         <div
                           key={entry.path}
-                          className="flex items-start justify-between gap-2 py-3"
+                          className="flex items-start justify-between gap-2 py-2"
                         >
                           <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
                             <input
@@ -697,7 +697,7 @@ export function StartupView({
                     })}
                   </div>
 
-                  <div className="flex h-14 shrink-0 items-center justify-end gap-2.5 border-t border-line bg-window px-6">
+                  <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
                     <Button
                       size="md"
                       variant="ghost"
@@ -735,14 +735,14 @@ export function StartupView({
         ) : tab === 'startup' ? (
           activeStartup ? (
             <>
-              <div className="px-6 pt-6 pb-2">
+              <div className="px-4 pt-4 pb-1.5">
                 <AppGlyph
                   name={activeStartup.displayName}
                   category={activeStartup.isOrphan ? '系统' : '服务'}
                   iconPath={activeStartup.targetBinary}
                   size="md"
                 />
-                <h2 className="font-display mt-3 text-lg font-semibold text-ink-primary truncate">
+                <h2 className="font-display mt-2.5 text-lg font-semibold text-ink-primary truncate">
                   {activeStartup.displayName}
                 </h2>
                 <div className="mt-0.5 flex items-center gap-1">
@@ -762,7 +762,7 @@ export function StartupView({
                 </div>
 
                 <UnderlineTabs
-                  className="mt-4"
+                  className="mt-3"
                   ariaLabel="切换启动项详情页签"
                   value={drawerTab}
                   onChange={setDrawerTab}
@@ -781,12 +781,12 @@ export function StartupView({
                 />
               </div>
 
-              <div className="mg-scroll-pane flex-1 px-6 py-5">
+              <div className="mg-scroll-pane flex-1 px-4 py-3.5">
                 {drawerTab === 'about' ? (
-                  <div className="space-y-6">
+                  <div className="space-y-4">
                     <div>
-                      <h3 className="mb-3.5 text-sm font-semibold text-ink-primary">属性</h3>
-                      <div className="space-y-3.5 text-xs">
+                      <h3 className="mb-2.5 text-sm font-semibold text-ink-primary">属性</h3>
+                      <div className="space-y-2.5 text-xs">
                         <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                           <span className="flex items-center gap-2 text-ink-tertiary">
                             <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -859,8 +859,8 @@ export function StartupView({
                       </div>
                     </div>
 
-                    <div className="border-t border-line-hairline pt-5">
-                      <h3 className="mb-2 text-sm font-semibold text-ink-primary">说明</h3>
+                    <div className="border-t border-line-hairline pt-3.5">
+                      <h3 className="mb-1.5 text-sm font-semibold text-ink-primary">说明</h3>
                       <p className="text-xs leading-relaxed text-ink-secondary">
                         {activeStartup.riskReason}
                       </p>
@@ -974,7 +974,7 @@ export function StartupView({
                 )}
               </div>
 
-              <div className="flex h-14 shrink-0 items-center justify-end gap-2.5 border-t border-line bg-window px-6">
+              <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
                 <Button
                   size="md"
                   variant="ghost"
@@ -1023,7 +1023,7 @@ export function StartupView({
             const checkedBytes = checkedEntries.reduce((acc, e) => acc + e.sizeBytes, 0)
             return (
               <>
-                <div className="border-b border-line px-6 pt-6 pb-4">
+                <div className="border-b border-line px-4 pt-4 pb-3">
                   <AppGlyph
                     name={activeResidue.appName}
                     category={activeResidue.isOrphan ? '残留' : '应用'}
@@ -1041,11 +1041,11 @@ export function StartupView({
                   </div>
                 </div>
 
-                <div className="mg-scroll-pane flex-1 divide-y divide-line-hairline px-6 py-2">
+                <div className="mg-scroll-pane flex-1 divide-y divide-line-hairline px-4 py-1.5">
                   {activeResidue.entries.map((entry) => {
                     const checked = isPathChecked(entry.path, entry.defaultSelected)
                     return (
-                      <div key={entry.path} className="flex items-start justify-between gap-2 py-3">
+                      <div key={entry.path} className="flex items-start justify-between gap-2 py-2">
                         <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
                           <input
                             type="checkbox"
@@ -1073,7 +1073,7 @@ export function StartupView({
                   })}
                 </div>
 
-                <div className="flex h-14 shrink-0 items-center justify-end gap-2.5 border-t border-line bg-window px-6">
+                <div className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-4">
                   <Button
                     size="md"
                     variant="primary"
