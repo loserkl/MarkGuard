@@ -80,5 +80,8 @@ export const guardApi = {
       action,
       flag: flag ?? null,
       value: value ?? null
-    })
+    }),
+  blockAppFirewall: (exePath: string) => invoke<string>('block_app_firewall', { exePath }),
+  getLaunchAtLogin: () => invoke<boolean>('get_launch_at_login'),
+  setLaunchAtLogin: (enabled: boolean) => invoke<boolean>('set_launch_at_login', { enabled })
 }

@@ -877,8 +877,30 @@ impl GuardServices {
                     screenshot_format: None,
                 })
             }
+            "flush_dns" => {
+                self.platform.flush_dns_cache()?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: "已刷新本机 DNS 解析缓存".to_string(),
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                })
+            }
             _ => Err(GuardError::InvalidInput(format!("未知工具操作: {action}"))),
         }
+    }
+
+    pub fn block_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
+        self.platform.block_app_in_firewall(exe_path)
+    }
+
+    pub fn get_launch_at_login(&self) -> bool {
+        self.platform.get_launch_at_login()
+    }
+
+    pub fn set_launch_at_login(&self, enabled: bool) -> GuardResult<bool> {
+        self.platform.set_launch_at_login(enabled)
     }
 }
 

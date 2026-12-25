@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
 import { formatBytes, formatRate } from '../lib/format'
-import type { FirewallRuleSuggestion, NetworkRadarSnapshot, TelemetrySample } from '../lib/types'
+import type { NetworkRadarSnapshot, TelemetrySample } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -36,8 +36,7 @@ interface NetworkViewProps {
   onToggleLivePaused: () => void
   onRefresh: () => void
   onStopProcess: (pid: number, force: boolean) => Promise<void>
-  onRequestFirewallSuggestion: (appName: string, exePath: string) => Promise<FirewallRuleSuggestion>
-  onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
+  onBlockFirewall: (appName: string, exePath: string) => Promise<boolean>
 }
 
 export function NetworkView({
@@ -48,15 +47,17 @@ export function NetworkView({
   onToggleLivePaused,
   onRefresh,
   onStopProcess,
-  onRequestFirewallSuggestion,
-  onNotify
+  onBlockFirewall
 }: NetworkViewProps) {
   const [filter, setFilter] = useState<NetFilter>('all')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('clusters')
   const [query, setQuery] = useState('')
   const [hoveringList, setHoveringList] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const [firewallModal, setFirewallModal] = useState<FirewallRuleSuggestion | null>(null)
+  const [firewallTarget, setFirewallTarget] = useState<{ appName: string; exePath: string } | null>(
+    null
+  )
+  const [busyFirewall, setBusyFirewall] = useState(false)
   const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
   const frozenOrderRef = useRef<Map<string, number>>(new Map())
@@ -117,16 +118,15 @@ export function NetworkView({
     [activeApp]
   )
 
-  const openFirewallRule = async (appName: string, exePath: string) => {
-    const suggestion = await onRequestFirewallSuggestion(appName, exePath)
-    setFirewallModal(suggestion)
-  }
-
-  const copyCommand = async () => {
-    if (!firewallModal) return
-    await navigator.clipboard.writeText(firewallModal.command)
-    onNotify('ok', '防火墙阻断命令已复制到剪贴板')
-    setFirewallModal(null)
+  const confirmBlockFirewall = async () => {
+    if (!firewallTarget) return
+    setBusyFirewall(true)
+    try {
+      const ok = await onBlockFirewall(firewallTarget.appName, firewallTarget.exePath)
+      if (ok) setFirewallTarget(null)
+    } finally {
+      setBusyFirewall(false)
+    }
   }
 
   const confirmStop = async () => {
@@ -461,10 +461,16 @@ export function NetworkView({
               <Button
                 size="md"
                 variant="ghost"
-                onClick={() => openFirewallRule(activeApp.displayName, activeApp.exePath)}
+                disabled={!activeApp.exePath}
+                onClick={() =>
+                  setFirewallTarget({
+                    appName: activeApp.displayName,
+                    exePath: activeApp.exePath
+                  })
+                }
               >
                 <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
-                防火墙命令
+                防火墙拦截
               </Button>
               {!activeApp.isProtected && activeApp.pids[0] && (
                 <Button
@@ -489,13 +495,13 @@ export function NetworkView({
       </aside>
 
       <ConfirmDialog
-        open={!!firewallModal}
-        title={`防火墙阻断命令 · ${firewallModal?.appName ?? ''}`}
-        description={firewallModal?.explanation ?? ''}
-        detailCode={firewallModal?.command}
-        confirmLabel="复制命令"
-        onConfirm={copyCommand}
-        onCancel={() => setFirewallModal(null)}
+        open={!!firewallTarget}
+        title={`确认加入防火墙拦截 · ${firewallTarget?.appName ?? ''}`}
+        description="将弹出 macOS 触控 ID / 密码授权，自动开启系统防火墙并拦截该应用的入站连接；不会删除或卸载软件。"
+        confirmLabel="授权并拦截"
+        busy={busyFirewall}
+        onConfirm={confirmBlockFirewall}
+        onCancel={() => setFirewallTarget(null)}
       />
 
       <ConfirmDialog

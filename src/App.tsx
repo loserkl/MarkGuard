@@ -18,6 +18,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   Sun,
   Wrench
@@ -49,14 +50,16 @@ import type {
 import { AppGlyph } from './ui/AppGlyph'
 import { Badge } from './ui/Badge'
 import { Button } from './ui/Button'
+import { GlobalContextMenu } from './ui/ContextMenu'
 import { IconButton } from './ui/IconButton'
 import { ToastStack, type ToastMessage } from './ui/Toast'
-import { TooltipProvider } from './ui/Tooltip'
+import { Tooltip, TooltipProvider } from './ui/Tooltip'
 import { AuditSettingsView } from './views/AuditSettingsView'
 import { BatteryView } from './views/BatteryView'
 import { NetworkView } from './views/NetworkView'
 import { OverviewView } from './views/OverviewView'
 import { ProcessesView } from './views/ProcessesView'
+import { SettingsView } from './views/SettingsView'
 import { StartupView } from './views/StartupView'
 import { StorageView } from './views/StorageView'
 import { ToolboxView } from './views/ToolboxView'
@@ -75,10 +78,15 @@ const CLEANUP_NAV: { id: NavView; label: string; subtitle: string }[] = [
 
 const SYSTEM_NAV: { id: NavView; label: string; subtitle: string }[] = [
   { id: 'toolbox', label: '本机工具箱', subtitle: '本机硬件配置与日常快捷维护' },
-  { id: 'audit', label: '隔离箱与设置', subtitle: '恢复备份文件、变更记录与偏好' }
+  { id: 'audit', label: '隔离箱', subtitle: '恢复暂存文件与启动项变更记录' }
 ]
 
-const ALL_NAV = [...MONITOR_NAV, ...CLEANUP_NAV, ...SYSTEM_NAV]
+const ALL_NAV: { id: NavView; label: string; subtitle: string }[] = [
+  ...MONITOR_NAV,
+  ...CLEANUP_NAV,
+  ...SYSTEM_NAV,
+  { id: 'settings', label: '设置', subtitle: '外观、功耗、告警、开机自启与诊断' }
+]
 
 const DEFAULT_PREFS: AppPreferences = {
   theme: 'auto',
@@ -111,6 +119,8 @@ function NavIcon({ id, active }: { id: NavView; active?: boolean }) {
       return <Wrench className={cls} strokeWidth={1.75} />
     case 'audit':
       return <Archive className={cls} strokeWidth={1.75} />
+    case 'settings':
+      return <Settings className={cls} strokeWidth={1.75} />
   }
 }
 
@@ -125,7 +135,14 @@ function nowClockLabel(): string {
 
 export function App() {
   const [view, setView] = useState<NavView>('overview')
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mavltguard.railCollapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [launchAtLogin, setLaunchAtLogin] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
   const [livePaused, setLivePaused] = useState(false)
@@ -223,6 +240,18 @@ export function App() {
     }
   }, [])
 
+  const toggleRail = useCallback(() => {
+    setRailCollapsed((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('mavltguard.railCollapsed', next ? '1' : '0')
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next
+    })
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -231,11 +260,17 @@ export function App() {
           if (!open) setPaletteQuery('')
           return !open
         })
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault()
+        toggleRail()
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault()
+        setView('settings')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [toggleRail])
 
   const loadOverview = useCallback(
     async (includeNet = false) => {
@@ -474,6 +509,19 @@ export function App() {
     return () => window.clearTimeout(quickSecondSample)
   }, [loadOverview, loadProcesses, loadStartup, handleRunCheckup])
 
+  const loadSettingsMeta = useCallback(async () => {
+    try {
+      const [diag, login] = await Promise.all([
+        guardApi.getSelfDiagnostics(),
+        guardApi.getLaunchAtLogin()
+      ])
+      setDiagnostics(diag)
+      setLaunchAtLogin(login)
+    } catch {
+      // Non-fatal
+    }
+  }, [])
+
   useEffect(() => {
     if (view === 'processes' && !processesSnap) loadProcesses(false)
     else if (view === 'battery' && !batterySnap) loadBattery(false)
@@ -482,9 +530,9 @@ export function App() {
     else if (view === 'startup') {
       if (installedApps.length === 0) loadInstalledApps()
       if (startupItems.length === 0) loadStartup()
-    }
-    else if (view === 'network' && !networkSnap) loadNetwork(false)
+    } else if (view === 'network' && !networkSnap) loadNetwork(false)
     else if (view === 'audit') loadAudit()
+    else if (view === 'settings') void loadSettingsMeta()
   }, [
     view,
     processesSnap,
@@ -501,7 +549,8 @@ export function App() {
     loadInstalledApps,
     loadStartup,
     loadNetwork,
-    loadAudit
+    loadAudit,
+    loadSettingsMeta
   ])
 
   useEffect(() => {
@@ -604,26 +653,66 @@ export function App() {
     void loadStorage(nextScope, nextMinMb)
   }
 
-  const handleDisableStartup = async (itemId: string) => {
+  const handleDisableStartup = async (itemId: string): Promise<boolean> => {
     try {
       const rec = await guardApi.disableStartupItem(itemId)
       notify('ok', `已禁用「${rec.targetLabel}」并备份至隔离箱`)
       await loadStartup()
       await loadOverview()
+      return true
     } catch (err) {
       notify('danger', extractErrorMessage(err))
+      return false
     }
   }
 
-  const handleQuarantineResidues = async (appName: string, paths: string[]) => {
+  const handleQuarantineResidues = async (appName: string, paths: string[]): Promise<boolean> => {
     try {
       const recs = await guardApi.quarantineResidues(appName, paths)
       notify('ok', `已将「${appName}」的 ${recs.length} 项移入隔离箱，可随时恢复`)
       if (view === 'startup') await loadResidues()
       await loadOverview()
+      return true
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+      return false
+    }
+  }
+
+  const handleBlockFirewall = async (appName: string, exePath: string): Promise<boolean> => {
+    try {
+      const msg = await guardApi.blockAppFirewall(exePath)
+      notify('ok', msg || `已将「${appName}」加入防火墙拦截`)
+      return true
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+      return false
+    }
+  }
+
+  const handleToggleTrustedLabel = async (label: string) => {
+    const exists = prefs.trustedLabels.includes(label)
+    const nextLabels = exists
+      ? prefs.trustedLabels.filter((l) => l !== label)
+      : [...prefs.trustedLabels, label]
+    await handleSavePrefs({ ...prefs, trustedLabels: nextLabels })
+    notify('ok', exists ? '已移出可信启动项名单' : '已加入可信启动项名单，体检不再提醒')
+    void handleRunCheckup()
+  }
+
+  const handleToggleLaunchAtLogin = async (enabled: boolean) => {
+    try {
+      const actual = await guardApi.setLaunchAtLogin(enabled)
+      setLaunchAtLogin(actual)
+      notify('ok', actual ? '已开启登录时自动启动' : '已关闭登录时自动启动')
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
+  }
+
+  const handleResetPrefs = async () => {
+    await handleSavePrefs(DEFAULT_PREFS)
+    notify('ok', '已恢复默认设置')
   }
 
   const handleRollback = async (recordId: string) => {
@@ -705,8 +794,10 @@ export function App() {
       void loadStartup()
     } else if (view === 'network') {
       void loadNetwork(false)
-    } else {
+    } else if (view === 'audit') {
       void loadAudit()
+    } else {
+      void loadSettingsMeta()
     }
   }
 
@@ -791,15 +882,59 @@ export function App() {
 
   const unreadAlerts = overview?.unreadAlertCount ?? 0
 
+  const statusText = livePaused
+    ? '已暂停刷新'
+    : prefs.powerMode === 'eco' && !windowFocused
+      ? '节能休眠中'
+      : prefs.powerMode === 'eco'
+        ? '低功耗运行'
+        : '纯本地运行'
+
+  const statusDotClass = livePaused
+    ? 'bg-warn'
+    : prefs.powerMode === 'eco' && !windowFocused
+      ? 'bg-sky'
+      : 'bg-ok-dot'
+
   const renderNavSection = (
     title: string | null,
     items: { id: NavView; label: string; subtitle: string }[]
   ) => (
     <div className="space-y-0.5">
-      {title && <div className="px-2.5 pb-1 text-2xs font-medium text-ink-tertiary">{title}</div>}
+      {!railCollapsed && title && (
+        <div className="px-2.5 pb-1 text-2xs font-medium text-ink-tertiary">{title}</div>
+      )}
+      {railCollapsed && title && <div className="mx-2 my-1.5 h-px bg-line-hairline" />}
       {items.map((item) => {
         const active = view === item.id
         const badge = navBadgeText(item.id)
+        if (railCollapsed) {
+          return (
+            <Tooltip
+              key={item.id}
+              side="right"
+              content={badge ? `${item.label}（${badge}）` : item.label}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-label={item.label}
+                aria-selected={active}
+                onClick={() => setView(item.id)}
+                className={`relative mx-auto flex h-9 w-9 items-center justify-center rounded-md transition-colors mg-focus ${
+                  active
+                    ? 'bg-navActive text-ink-primary'
+                    : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
+                }`}
+              >
+                <NavIcon id={item.id} active={active} />
+                {item.id === 'audit' && unreadAlerts > 0 && (
+                  <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+                )}
+              </button>
+            </Tooltip>
+          )
+        }
         return (
           <button
             key={item.id}
@@ -837,119 +972,153 @@ export function App() {
   return (
     <TooltipProvider>
       <div className="flex h-screen w-screen overflow-hidden bg-window text-ink-primary">
-        {sidebarOpen && (
-          <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-sidebar select-none z-sidebar">
-            <div
-              data-tauri-drag-region
-              className="flex h-10 shrink-0 items-center justify-end px-2"
-            >
-              <IconButton label="收起侧边栏" onClick={() => setSidebarOpen(false)}>
-                <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
+        {/* MarkVault-style persistent collapsible navigation rail */}
+        <aside
+          className={`flex shrink-0 flex-col border-r border-line bg-sidebar select-none z-sidebar transition-[width] duration-200 ${
+            railCollapsed ? 'w-14' : 'w-52'
+          }`}
+        >
+          <div data-tauri-drag-region className="h-9 shrink-0" />
 
-            <div className="flex items-center gap-2 px-3 pb-2.5">
-              <img
-                src={appIconImg}
-                alt="MavltGuard"
-                draggable={false}
-                className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line select-none"
-              />
-              <span className="font-display truncate text-sm font-semibold text-ink-primary">
-                MavltGuard
-              </span>
-            </div>
+          <div
+            className={`flex items-center pb-2.5 ${
+              railCollapsed ? 'justify-center px-0' : 'gap-2 px-3'
+            }`}
+          >
+            {railCollapsed ? (
+              <Tooltip side="right" content="MavltGuard">
+                <img
+                  src={appIconImg}
+                  alt="MavltGuard"
+                  draggable={false}
+                  className="h-7 w-7 shrink-0 rounded-sm ring-1 ring-line select-none"
+                />
+              </Tooltip>
+            ) : (
+              <>
+                <img
+                  src={appIconImg}
+                  alt="MavltGuard"
+                  draggable={false}
+                  className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line select-none"
+                />
+                <span className="font-display truncate text-sm font-semibold text-ink-primary">
+                  MavltGuard
+                </span>
+              </>
+            )}
+          </div>
 
-            <nav className="flex-1 space-y-2.5 overflow-y-auto px-2.5" aria-label="主导航">
-              {renderNavSection(null, MONITOR_NAV)}
-              {renderNavSection('空间与应用', CLEANUP_NAV)}
-              {renderNavSection('维护与安全', SYSTEM_NAV)}
-            </nav>
+          <nav
+            className={`flex-1 space-y-2.5 overflow-y-auto ${railCollapsed ? 'px-1.5' : 'px-2.5'}`}
+            aria-label="主导航"
+          >
+            {renderNavSection(null, MONITOR_NAV)}
+            {renderNavSection('空间与应用', CLEANUP_NAV)}
+            {renderNavSection('维护与安全', SYSTEM_NAV)}
+          </nav>
 
-            <div className="mt-auto px-2.5 pb-2.5 pt-1.5 space-y-1.5">
-              <div className="rounded-md border border-line bg-card p-2.5 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-primary">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        livePaused
-                          ? 'bg-warn'
-                          : prefs.powerMode === 'eco' && !windowFocused
-                            ? 'bg-sky'
-                            : 'bg-ok-dot'
-                      }`}
-                    />
-                    {livePaused
-                      ? '已暂停刷新'
-                      : prefs.powerMode === 'eco' && !windowFocused
-                        ? '节能休眠中'
-                        : prefs.powerMode === 'eco'
-                          ? '低功耗运行'
-                          : '纯本地运行'}
+          {/* MarkVault-style footer: compact live status + Settings & collapse toggle row */}
+          <div
+            className={`mt-auto pb-2.5 pt-2 space-y-1.5 ${
+              railCollapsed ? 'flex flex-col items-center px-1.5' : 'px-2.5'
+            }`}
+          >
+            {railCollapsed ? (
+              <Tooltip
+                side="right"
+                content={`${statusText} · CPU ${overview ? formatPercent(overview.cpuPercent) : '—'} · 内存 ${overview ? formatBytes(overview.memoryUsedBytes) : '—'}`}
+              >
+                <div className="flex h-8 w-8 items-center justify-center rounded-sm border border-line bg-card">
+                  <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
+                </div>
+              </Tooltip>
+            ) : (
+              <div className="rounded-md border border-line bg-card px-2.5 py-2 space-y-1">
+                <div className="flex items-center justify-between text-2xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary">
+                    <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
+                    {statusText}
+                  </span>
+                  <span className="font-num text-ink-tertiary">
+                    {overview ? formatPercent(overview.cpuPercent) : '—'}
                   </span>
                 </div>
-                <div className="space-y-1 text-2xs text-ink-tertiary font-num">
-                  <div className="flex justify-between">
-                    <span>CPU</span>
-                    <span className="font-medium text-ink-primary">
-                      {overview ? formatPercent(overview.cpuPercent) : '—'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>物理内存</span>
-                    <span className="font-medium text-ink-primary">
-                      {overview ? formatBytes(overview.memoryUsedBytes) : '—'}
-                    </span>
-                  </div>
+                <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
+                  <span>物理内存</span>
+                  <span className="font-medium text-ink-secondary">
+                    {overview ? formatBytes(overview.memoryUsedBytes) : '—'}
+                  </span>
                 </div>
               </div>
+            )}
 
-              {/* MavltBackup-inspired crisp 3-segment theme toggle */}
-              <div
-                role="tablist"
-                aria-label="外观主题"
-                className="grid grid-cols-3 rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
-              >
-                {(
-                  [
-                    ['light', '浅色'],
-                    ['dark', '深色'],
-                    ['auto', '跟随']
-                  ] as const
-                ).map(([mode, label]) => (
+            <div className="h-px w-full bg-line-hairline" />
+
+            {railCollapsed ? (
+              <div className="flex flex-col items-center gap-1">
+                <Tooltip side="right" content="设置 (⌘,)">
                   <button
-                    key={mode}
                     type="button"
                     role="tab"
-                    aria-selected={prefs.theme === mode}
-                    onClick={() => void handleSavePrefs({ ...prefs, theme: mode })}
-                    className={`rounded-xs py-1 font-medium transition-colors mg-focus ${
-                      prefs.theme === mode
-                        ? 'bg-segActive text-ink-primary shadow-sm'
-                        : 'text-ink-tertiary hover:text-ink-primary'
+                    aria-label="设置"
+                    aria-selected={view === 'settings'}
+                    onClick={() => setView('settings')}
+                    className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors mg-focus ${
+                      view === 'settings'
+                        ? 'bg-navActive text-ink-primary'
+                        : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
                     }`}
                   >
-                    {label}
+                    <Settings
+                      className={`h-4 w-4 ${view === 'settings' ? 'text-accent' : 'text-ink-tertiary'}`}
+                      strokeWidth={1.75}
+                    />
                   </button>
-                ))}
+                </Tooltip>
+                <Tooltip side="right" content="展开导航栏 (⌘\)">
+                  <IconButton label="展开导航栏" onClick={toggleRail}>
+                    <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
+                  </IconButton>
+                </Tooltip>
               </div>
-            </div>
-          </aside>
-        )}
+            ) : (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'settings'}
+                  onClick={() => setView('settings')}
+                  className={`flex h-8 flex-1 items-center gap-2.5 rounded-sm px-2.5 text-xs transition-colors mg-focus ${
+                    view === 'settings'
+                      ? 'bg-navActive text-ink-primary font-semibold'
+                      : 'text-ink-secondary font-medium hover:bg-hover hover:text-ink-primary'
+                  }`}
+                >
+                  <Settings
+                    className={`h-4 w-4 shrink-0 ${view === 'settings' ? 'text-accent' : 'text-ink-tertiary'}`}
+                    strokeWidth={1.75}
+                  />
+                  <span>设置</span>
+                </button>
+                <Tooltip side="right" content="收起导航栏 (⌘\)">
+                  <IconButton label="收起导航栏" onClick={toggleRail}>
+                    <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+                  </IconButton>
+                </Tooltip>
+              </div>
+            )}
+          </div>
+        </aside>
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-window">
           <header
             data-tauri-drag-region
             className={`flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-window pr-3.5 z-topbar ${
-              sidebarOpen ? 'pl-4' : 'pl-20'
+              railCollapsed ? 'pl-7' : 'pl-4'
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              {!sidebarOpen && (
-                <IconButton label="展开侧边栏" onClick={() => setSidebarOpen(true)}>
-                  <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
-                </IconButton>
-              )}
 
               <div
                 data-composite-row="true"
@@ -1105,6 +1274,7 @@ export function App() {
                 installedApps={installedApps}
                 startupItems={startupItems}
                 residueGroups={residueGroups}
+                trustedLabels={prefs.trustedLabels}
                 loadingApps={loadingApps}
                 loadingStartup={loadingStartup}
                 loadingResidue={loadingResidue}
@@ -1121,6 +1291,7 @@ export function App() {
                 onScanResidues={loadResidues}
                 onDisableStartup={handleDisableStartup}
                 onQuarantineResidues={handleQuarantineResidues}
+                onToggleTrustedLabel={handleToggleTrustedLabel}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
               />
@@ -1134,21 +1305,32 @@ export function App() {
                 onToggleLivePaused={() => setLivePaused((v) => !v)}
                 onRefresh={() => void loadNetwork(false)}
                 onStopProcess={handleStopProcess}
-                onRequestFirewallSuggestion={guardApi.getFirewallBlockCommand}
-                onNotify={notify}
+                onBlockFirewall={handleBlockFirewall}
               />
             )}
             {view === 'audit' && (
               <AuditSettingsView
                 records={rollbackRecords}
                 events={events}
-                prefs={prefs}
                 diagnostics={diagnostics}
                 onRollback={handleRollback}
                 onPurgeRecord={handlePurgeRecord}
                 onPurgeAll={handlePurgeAllQuarantined}
                 onDismissEvent={handleDismissEvent}
+                onRevealPath={handleRevealPath}
+                onOpenSettings={() => setView('settings')}
+              />
+            )}
+            {view === 'settings' && (
+              <SettingsView
+                prefs={prefs}
+                diagnostics={diagnostics}
+                launchAtLogin={launchAtLogin}
                 onSavePrefs={handleSavePrefs}
+                onToggleLaunchAtLogin={handleToggleLaunchAtLogin}
+                onResetPrefs={handleResetPrefs}
+                onRevealPath={handleRevealPath}
+                onOpenAudit={() => setView('audit')}
               />
             )}
           </main>
@@ -1306,6 +1488,7 @@ export function App() {
           items={toasts}
           onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
         />
+        <GlobalContextMenu onRevealPath={handleRevealPath} onNotify={notify} />
       </div>
     </TooltipProvider>
   )

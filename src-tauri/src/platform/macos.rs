@@ -868,9 +868,12 @@ impl PlatformProbe for MacOsPlatform {
         } else {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(libc::EPERM) {
-                Err(GuardError::ElevationRequired(format!(
-                    "进程 {pid} 属于其他用户或系统权限，需管理员授权"
-                )))
+                let sig_flag = if force { "KILL" } else { "TERM" };
+                crate::quarantine::run_macos_elevated_shell(
+                    &format!("/bin/kill -{sig_flag} {pid}"),
+                    "已取消系统管理员授权，未终止该进程",
+                    "管理员授权结束进程失败",
+                )
             } else {
                 Err(GuardError::ProbeFailed(format!(
                     "发送停止信号至 PID {pid} 失败: {err}"
@@ -881,10 +884,9 @@ impl PlatformProbe for MacOsPlatform {
 
     fn unload_startup_item(&self, item: &StartupItem) -> GuardResult<()> {
         if item.requires_elevation {
-            return Err(GuardError::ElevationRequired(format!(
-                "系统级启动项 {} 位于 /Library，需在终端中使用管理员权限卸载（参考命令: sudo launchctl bootout system '{}'）",
-                item.label, item.plist_or_source_path
-            )));
+            return Err(GuardError::ElevationRequired(
+                "系统级启动项需要管理员授权后停用".to_string(),
+            ));
         }
         let uid = unsafe { libc::getuid() };
         let domain_target = format!("gui/{uid}");
@@ -1866,8 +1868,7 @@ impl PlatformProbe for MacOsPlatform {
             show_desktop_icons,
             screenshot_format,
             caffeinate_active: false,
-            dns_flush_command: "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"
-                .to_string(),
+            dns_flush_command: "需管理员授权刷新系统解析缓存".to_string(),
             volumes,
             peripherals,
         }
@@ -1962,6 +1963,118 @@ impl PlatformProbe for MacOsPlatform {
             .map_err(|e| GuardError::ProbeFailed(format!("清空剪贴板失败: {e}")))?;
         let _ = child.wait();
         Ok(())
+    }
+
+    fn flush_dns_cache(&self) -> GuardResult<()> {
+        crate::quarantine::run_macos_elevated_shell(
+            "/usr/bin/dscacheutil -flushcache && /usr/bin/killall -HUP mDNSResponder",
+            "已取消系统管理员授权，未刷新 DNS 缓存",
+            "刷新 DNS 缓存失败",
+        )
+    }
+
+    fn block_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
+        let trimmed = exe_path.trim();
+        if trimmed.is_empty() {
+            return Err(GuardError::InvalidInput(
+                "未获取到该应用的有效程序路径".to_string(),
+            ));
+        }
+        let target = resolve_app_bundle_root(trimmed).unwrap_or_else(|| PathBuf::from(trimmed));
+        if !target.exists() {
+            return Err(GuardError::NotFound(format!(
+                "目标程序不存在: {}",
+                target.display()
+            )));
+        }
+        let home = dirs::home_dir();
+        if is_protected_path(&target, home.as_deref()) {
+            return Err(GuardError::ProtectedResource(
+                "系统核心组件受保护，禁止加入防火墙拦截".to_string(),
+            ));
+        }
+        if target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.eq_ignore_ascii_case("MavltGuard.app"))
+            .unwrap_or(false)
+        {
+            return Err(GuardError::ProtectedResource(
+                "不能拦截 MavltGuard 自身".to_string(),
+            ));
+        }
+        let t = crate::quarantine::shell_quote(&target.to_string_lossy());
+        let cmd = format!(
+            "/usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on && /usr/libexec/ApplicationFirewall/socketfilterfw --add {t} && /usr/libexec/ApplicationFirewall/socketfilterfw --blockapp {t}"
+        );
+        crate::quarantine::run_macos_elevated_shell(
+            &cmd,
+            "已取消系统管理员授权，未修改防火墙规则",
+            "添加防火墙拦截失败",
+        )?;
+        let display_name = target
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该应用");
+        Ok(format!("已将「{display_name}」加入系统防火墙入站拦截列表"))
+    }
+
+    fn get_launch_at_login(&self) -> bool {
+        let Some(home) = dirs::home_dir() else {
+            return false;
+        };
+        home.join("Library/LaunchAgents/com.mavlt.guard.plist")
+            .exists()
+    }
+
+    fn set_launch_at_login(&self, enabled: bool) -> GuardResult<bool> {
+        let home = dirs::home_dir()
+            .ok_or_else(|| GuardError::ProbeFailed("无法定位当前用户主目录".to_string()))?;
+        let agents_dir = home.join("Library/LaunchAgents");
+        let plist_path = agents_dir.join("com.mavlt.guard.plist");
+        let uid = unsafe { libc::getuid() };
+        let domain_target = format!("gui/{uid}");
+
+        if !enabled {
+            if plist_path.exists() {
+                let _ = Command::new("/bin/launchctl")
+                    .args(["bootout", &domain_target, &plist_path.to_string_lossy()])
+                    .status();
+                fs::remove_file(&plist_path)?;
+            }
+            return Ok(false);
+        }
+
+        let exe_path = std::env::current_exe()
+            .map_err(|e| GuardError::ProbeFailed(format!("无法定位当前程序路径: {e}")))?;
+        let exe_str = exe_path.to_string_lossy();
+        let escaped_exe = exe_str
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;");
+
+        fs::create_dir_all(&agents_dir)?;
+        let plist_xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+    <key>Label</key>\n\
+    <string>com.mavlt.guard</string>\n\
+    <key>ProgramArguments</key>\n\
+    <array>\n\
+        <string>{escaped_exe}</string>\n\
+    </array>\n\
+    <key>RunAtLoad</key>\n\
+    <true/>\n\
+    <key>KeepAlive</key>\n\
+    <false/>\n\
+</dict>\n\
+</plist>\n"
+        );
+        fs::write(&plist_path, plist_xml)?;
+        Ok(true)
     }
 }
 

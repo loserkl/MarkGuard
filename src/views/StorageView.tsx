@@ -54,7 +54,7 @@ interface StorageViewProps {
   onInspectDir: (path?: string) => void
   onScanDevArtifacts: (customRoot?: string) => void
   onScanDuplicates: (scope?: string, minMb?: number) => void
-  onQuarantinePaths: (label: string, paths: string[]) => Promise<void>
+  onQuarantinePaths: (label: string, paths: string[]) => Promise<boolean>
   onRevealPath: (path: string) => void
 }
 
@@ -223,14 +223,16 @@ export function StorageView({
     if (!confirmBatch) return
     setBusy(true)
     try {
-      await onQuarantinePaths(confirmBatch.label, confirmBatch.paths)
+      const ok = await onQuarantinePaths(confirmBatch.label, confirmBatch.paths)
       const after = confirmBatch.after
       setConfirmBatch(null)
-      setCheckedLarge({})
-      onRefresh()
-      if (after === 'lens') onInspectDir(dirSnapshot?.currentPath)
-      else if (after === 'dev') onScanDevArtifacts(customDevRoot || undefined)
-      else if (after === 'dup') onScanDuplicates(largeScope, 5)
+      if (ok) {
+        setCheckedLarge({})
+        onRefresh()
+        if (after === 'lens') onInspectDir(dirSnapshot?.currentPath)
+        else if (after === 'dev') onScanDevArtifacts(customDevRoot || undefined)
+        else if (after === 'dup') onScanDuplicates(largeScope, 5)
+      }
     } finally {
       setBusy(false)
     }

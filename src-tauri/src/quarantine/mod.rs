@@ -223,6 +223,153 @@ impl QuarantineVault {
         }
     }
 
+    /// Unloads a system-level LaunchAgent / LaunchDaemon and moves its plist into quarantine
+    /// using a single macOS Touch ID / password authorization prompt.
+    pub fn disable_system_startup_elevated(
+        &self,
+        rollback_id: &str,
+        source: &Path,
+        is_daemon: bool,
+        home_dir: Option<&Path>,
+    ) -> GuardResult<QuarantinedArtifact> {
+        if is_protected_path(source, home_dir) {
+            return Err(GuardError::ProtectedResource(format!(
+                "路径受安全规则保护，禁止移入隔离区: {}",
+                source.display()
+            )));
+        }
+        if !source.exists() {
+            return Err(GuardError::NotFound(format!(
+                "目标文件不存在: {}",
+                source.display()
+            )));
+        }
+        let file_name = source
+            .file_name()
+            .ok_or_else(|| GuardError::UnsafePath("无法解析目标文件名".to_string()))?;
+
+        let slot_dir = self.root_dir.join(rollback_id);
+        fs::create_dir_all(&slot_dir)?;
+        let dest = slot_dir.join(file_name);
+
+        let size_bytes = fs::metadata(source).map(|m| m.len()).unwrap_or(0);
+        let sha256 = if source.is_file() && size_bytes <= MAX_HASH_FILE_BYTES {
+            compute_file_sha256(source).ok()
+        } else {
+            None
+        };
+
+        #[cfg(target_os = "macos")]
+        {
+            let uid = unsafe { libc::getuid() };
+            let gid = unsafe { libc::getgid() };
+            let domain = if is_daemon {
+                "system".to_string()
+            } else {
+                format!("gui/{uid}")
+            };
+            let s = shell_quote(&source.to_string_lossy());
+            let d = shell_quote(&dest.to_string_lossy());
+            let shell_cmd = format!(
+                "(/bin/launchctl bootout {domain} {s} 2>/dev/null || true) && mv -f {s} {d} && chown {uid}:{gid} {d}"
+            );
+            if let Err(err) = run_macos_elevated_shell(
+                &shell_cmd,
+                "已取消系统管理员授权，未做任何改动",
+                "管理员授权停用启动项失败",
+            ) {
+                let _ = fs::remove_dir(&slot_dir);
+                return Err(err);
+            }
+            if !dest.exists() {
+                let _ = fs::remove_dir(&slot_dir);
+                return Err(GuardError::QuarantineFailed(
+                    "启动项未能移入隔离箱，可能受系统保护限制".to_string(),
+                ));
+            }
+            Ok(QuarantinedArtifact {
+                quarantine_path: dest,
+                sha256,
+                size_bytes,
+            })
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (is_daemon, dest, sha256, size_bytes);
+            let _ = fs::remove_dir(&slot_dir);
+            Err(GuardError::ElevationRequired(
+                "当前操作需要管理员权限".to_string(),
+            ))
+        }
+    }
+
+    /// Restores a quarantined system-level LaunchAgent / LaunchDaemon plist with a single
+    /// macOS Touch ID / password authorization prompt and reloads it into launchd.
+    pub fn restore_system_startup_elevated(
+        &self,
+        quarantine_path: &Path,
+        original_path: &Path,
+        is_daemon: bool,
+    ) -> GuardResult<()> {
+        if !quarantine_path.starts_with(&self.root_dir) {
+            return Err(GuardError::UnsafePath(
+                "隔离路径不在 MavltGuard 隔离目录范围内".to_string(),
+            ));
+        }
+        if !quarantine_path.exists() {
+            return Err(GuardError::NotFound(format!(
+                "隔离区文件已不存在: {}",
+                quarantine_path.display()
+            )));
+        }
+        if original_path.exists() {
+            return Err(GuardError::QuarantineFailed(format!(
+                "原路径已存在同名文件，为避免覆盖已中止还原: {}",
+                original_path.display()
+            )));
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let uid = unsafe { libc::getuid() };
+            let domain = if is_daemon {
+                "system".to_string()
+            } else {
+                format!("gui/{uid}")
+            };
+            let q = shell_quote(&quarantine_path.to_string_lossy());
+            let orig = shell_quote(&original_path.to_string_lossy());
+            let shell_cmd = format!(
+                "mv -f {q} {orig} && chown root:wheel {orig} && chmod 644 {orig} && (/bin/launchctl bootstrap {domain} {orig} 2>/dev/null || true)"
+            );
+            run_macos_elevated_shell(
+                &shell_cmd,
+                "已取消系统管理员授权，未还原启动项",
+                "管理员授权还原启动项失败",
+            )?;
+            if !original_path.exists() {
+                return Err(GuardError::QuarantineFailed(
+                    "启动项未能还原到原路径，请检查目录权限".to_string(),
+                ));
+            }
+            if let Some(slot_dir) = quarantine_path.parent() {
+                if slot_dir.starts_with(&self.root_dir) && slot_dir != self.root_dir {
+                    let _ = fs::remove_dir(slot_dir);
+                }
+            }
+            Ok(())
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = is_daemon;
+            Err(GuardError::ElevationRequired(
+                "当前操作需要管理员权限".to_string(),
+            ))
+        }
+    }
+
     /// Restores a quarantined file or directory back to its exact original location.
     pub fn restore_path(
         &self,
@@ -336,34 +483,80 @@ pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn applescript_quote(s: &str) -> String {
+pub(crate) fn applescript_quote(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Returns true when moving `path` is likely to require macOS administrator elevation.
+pub fn path_likely_requires_elevation(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let uid = unsafe { libc::getuid() };
+        if let Ok(meta) = fs::metadata(path) {
+            if meta.uid() != uid {
+                return true;
+            }
+        }
+        if let Some(parent) = path.parent() {
+            if let Ok(pmeta) = fs::metadata(parent) {
+                if pmeta.uid() != uid && (pmeta.mode() & 0o002) == 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn run_macos_elevated_shell(
+    shell_cmd: &str,
+    cancel_msg: &str,
+    fail_prefix: &str,
+) -> GuardResult<()> {
+    let as_escaped = applescript_quote(shell_cmd);
+    let script = format!("do shell script \"{as_escaped}\" with administrator privileges");
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", &script])
+        .output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("-128") || lower.contains("user canceled") || lower.contains("canceled") {
+            return Err(GuardError::ElevationRequired(cancel_msg.to_string()));
+        }
+        return Err(GuardError::QuarantineFailed(format!(
+            "{fail_prefix}: {}",
+            stderr.trim()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn run_macos_elevated_shell(
+    _shell_cmd: &str,
+    cancel_msg: &str,
+    _fail_prefix: &str,
+) -> GuardResult<()> {
+    Err(GuardError::ElevationRequired(cancel_msg.to_string()))
 }
 
 #[cfg(target_os = "macos")]
 fn restore_entry_elevated(quarantine_path: &Path, original_path: &Path) -> GuardResult<()> {
     let q = shell_quote(&quarantine_path.to_string_lossy());
     let orig = shell_quote(&original_path.to_string_lossy());
-    let as_escaped = applescript_quote(&format!("mv -f {q} {orig}"));
-    let script = format!("do shell script \"{as_escaped}\" with administrator privileges");
-
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", &script])
-        .output()?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let lower = stderr.to_ascii_lowercase();
-        if lower.contains("-128") || lower.contains("user canceled") || lower.contains("canceled") {
-            return Err(GuardError::ElevationRequired(
-                "已取消系统管理员授权，未做任何改动".to_string(),
-            ));
-        }
-        return Err(GuardError::QuarantineFailed(format!(
-            "管理员授权还原失败: {}",
-            stderr.trim()
-        )));
-    }
+    run_macos_elevated_shell(
+        &format!("mv -f {q} {orig}"),
+        "已取消系统管理员授权，未做任何改动",
+        "管理员授权还原失败",
+    )?;
     if !original_path.exists() {
         return Err(GuardError::QuarantineFailed(
             "目标未能还原到原路径，请检查目录权限".to_string(),
@@ -528,5 +721,13 @@ mod tests {
         let err = vault.quarantine_path("rb-missing", &missing, Some(&home));
         assert!(err.is_err());
         assert!(!vault.root_dir().join("rb-missing").exists());
+    }
+
+    #[test]
+    fn user_owned_temp_path_does_not_require_elevation() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("sample.dat");
+        fs::write(&file, b"ok").unwrap();
+        assert!(!path_likely_requires_elevation(&file));
     }
 }

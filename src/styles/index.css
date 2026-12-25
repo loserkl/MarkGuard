@@ -27,8 +27,21 @@
     text-rendering: optimizeLegibility;
     background-color: var(--bg-window);
     color: var(--ink-primary);
+    user-select: none;
+    -webkit-user-select: none;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  .select-text,
+  .select-all,
+  pre,
+  code {
+    user-select: text;
+    -webkit-user-select: text;
   }
 }
 

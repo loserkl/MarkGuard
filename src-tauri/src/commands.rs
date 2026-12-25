@@ -118,8 +118,19 @@ pub fn get_rollback_journal(
 }
 
 #[tauri::command]
-pub fn stop_process(state: State<'_, Arc<GuardServices>>, pid: u32, force: bool) -> CmdResult<()> {
-    actions::stop_process(&state, pid, force).map_err(IpcErrorPayload::from)
+pub async fn stop_process(
+    state: State<'_, Arc<GuardServices>>,
+    pid: u32,
+    force: bool,
+) -> CmdResult<()> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || actions::stop_process(&svc, pid, force))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("退出进程任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
 }
 
 #[tauri::command]
@@ -270,19 +281,26 @@ pub async fn get_battery_power(
 }
 
 #[tauri::command]
-pub fn set_keep_awake(
+pub async fn set_keep_awake(
     app: AppHandle,
     state: State<'_, Arc<GuardServices>>,
     enabled: bool,
     duration_minutes: Option<u32>,
     mode: Option<String>,
 ) -> CmdResult<BatteryPowerSnapshot> {
-    let snap = state
-        .set_keep_awake(enabled, duration_minutes, mode.as_deref())
-        .map_err(IpcErrorPayload::from)?;
     let svc = Arc::clone(&state);
+    let snap = tokio::task::spawn_blocking(move || {
+        svc.set_keep_awake(enabled, duration_minutes, mode.as_deref())
+    })
+    .await
+    .map_err(|e| IpcErrorPayload {
+        code: "JOIN_ERROR",
+        message: format!("切换防休眠任务中断: {e}"),
+    })?
+    .map_err(IpcErrorPayload::from)?;
+    let tray_svc = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || {
-        let vitals = svc.get_tray_vitals();
+        let vitals = tray_svc.get_tray_vitals();
         crate::tray::update_tray_vitals(&app, &vitals);
     });
     Ok(snap)
@@ -380,22 +398,71 @@ pub async fn get_hardware_profile(
 }
 
 #[tauri::command]
-pub fn run_laptop_tool(
+pub async fn run_laptop_tool(
     app: AppHandle,
     state: State<'_, Arc<GuardServices>>,
     action: String,
     flag: Option<bool>,
     value: Option<String>,
 ) -> CmdResult<LaptopToolResult> {
-    let res = state
-        .run_laptop_tool(&action, flag, value.as_deref())
-        .map_err(IpcErrorPayload::from)?;
+    let svc = Arc::clone(&state);
+    let action_cloned = action.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        svc.run_laptop_tool(&action_cloned, flag, value.as_deref())
+    })
+    .await
+    .map_err(|e| IpcErrorPayload {
+        code: "JOIN_ERROR",
+        message: format!("工具操作任务中断: {e}"),
+    })?
+    .map_err(IpcErrorPayload::from)?;
     if action == "toggle_desktop_icons" {
-        let svc = Arc::clone(&state);
+        let tray_svc = Arc::clone(&state);
         tauri::async_runtime::spawn_blocking(move || {
-            let vitals = svc.get_tray_vitals();
+            let vitals = tray_svc.get_tray_vitals();
             crate::tray::update_tray_vitals(&app, &vitals);
         });
     }
     Ok(res)
+}
+
+#[tauri::command]
+pub async fn block_app_firewall(
+    state: State<'_, Arc<GuardServices>>,
+    exe_path: String,
+) -> CmdResult<String> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.block_app_in_firewall(&exe_path))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("防火墙拦截任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn get_launch_at_login(state: State<'_, Arc<GuardServices>>) -> CmdResult<bool> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.get_launch_at_login())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("读取开机启动状态中断: {e}"),
+        })
+}
+
+#[tauri::command]
+pub async fn set_launch_at_login(
+    state: State<'_, Arc<GuardServices>>,
+    enabled: bool,
+) -> CmdResult<bool> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.set_launch_at_login(enabled))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("更新开机启动设置中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
 }

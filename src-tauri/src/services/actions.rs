@@ -43,26 +43,46 @@ pub fn disable_startup_item(svc: &GuardServices, item_id: &str) -> GuardResult<R
         )));
     }
 
-    // L1: unload via OS mechanism (returns ElevationRequired cleanly for /Library system items)
-    svc.platform.unload_startup_item(&item)?;
-
     let rollback_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let source_path = Path::new(&item.plist_or_source_path);
     let home = dirs::home_dir();
+    let is_daemon = matches!(item.scope, StartupScope::SystemDaemon);
 
-    // Move plist into quarantine if file-backed (macOS LaunchAgent)
-    let (quarantine_path, sha256, size_bytes) = if source_path.exists() {
-        let art = svc
-            .quarantine
-            .quarantine_path(&rollback_id, source_path, home.as_deref())?;
-        (
-            art.quarantine_path.to_string_lossy().into_owned(),
-            art.sha256,
-            art.size_bytes,
-        )
+    // Move plist into quarantine (single elevated Touch ID prompt for system-level /Library items)
+    let (quarantine_path, sha256, size_bytes) = if item.requires_elevation {
+        if source_path.exists() {
+            let art = svc.quarantine.disable_system_startup_elevated(
+                &rollback_id,
+                source_path,
+                is_daemon,
+                home.as_deref(),
+            )?;
+            (
+                art.quarantine_path.to_string_lossy().into_owned(),
+                art.sha256,
+                art.size_bytes,
+            )
+        } else {
+            return Err(GuardError::NotFound(format!(
+                "启动项配置文件不存在: {}",
+                source_path.display()
+            )));
+        }
     } else {
-        (String::new(), None, 0)
+        svc.platform.unload_startup_item(&item)?;
+        if source_path.exists() {
+            let art = svc
+                .quarantine
+                .quarantine_path(&rollback_id, source_path, home.as_deref())?;
+            (
+                art.quarantine_path.to_string_lossy().into_owned(),
+                art.sha256,
+                art.size_bytes,
+            )
+        } else {
+            (String::new(), None, 0)
+        }
     };
 
     let is_system_scope = matches!(
@@ -80,6 +100,7 @@ pub fn disable_startup_item(svc: &GuardServices, item_id: &str) -> GuardResult<R
         metadata_json: json!({
             "label": item.label,
             "isSystemScope": is_system_scope,
+            "isDaemon": is_daemon,
         })
         .to_string(),
         status: RollbackStatus::Quarantined,
@@ -92,8 +113,8 @@ pub fn disable_startup_item(svc: &GuardServices, item_id: &str) -> GuardResult<R
 }
 
 /// Safely moves user-selected app residue paths into QuarantineVault (never silent rm -rf).
-/// Uses 2-pass batching: normal user-owned paths move immediately; admin-owned paths
-/// (such as Mac App Store `.app` bundles) share a single macOS Touch ID / password prompt.
+/// Uses atomic-first ordering: admin-owned paths prompt macOS Touch ID / password FIRST
+/// so canceling leaves user-owned caches untouched.
 pub fn quarantine_residue_paths(
     svc: &GuardServices,
     app_name: &str,
@@ -104,11 +125,39 @@ pub fn quarantine_residue_paths(
     }
     let home = dirs::home_dir();
     let mut created = Vec::new();
-    let mut elevated_queue = Vec::new();
+    let mut likely_elevated = Vec::new();
+    let mut normal_paths = Vec::new();
     let mut first_err: Option<GuardError> = None;
 
     for raw_path in paths {
+        let src = Path::new(&raw_path);
+        if !src.exists() {
+            continue;
+        }
         let rollback_id = Uuid::new_v4().to_string();
+        if crate::quarantine::path_likely_requires_elevation(src) {
+            likely_elevated.push((rollback_id, src.to_path_buf()));
+        } else {
+            normal_paths.push((rollback_id, raw_path));
+        }
+    }
+
+    // Pass 1: Prompt for elevated paths FIRST so canceling never partially moves user caches
+    if !likely_elevated.is_empty() {
+        let moved = svc
+            .quarantine
+            .quarantine_paths_elevated(&likely_elevated, home.as_deref())?;
+        for (rollback_id, src, art) in moved {
+            let raw_path = src.to_string_lossy().into_owned();
+            let record = build_residue_record(rollback_id, app_name, raw_path, art);
+            svc.db.insert_rollback_record(&record)?;
+            created.push(record);
+        }
+    }
+
+    // Pass 2: Move user-owned paths instantly; collect any unexpected elevation fallbacks
+    let mut retry_elevated = Vec::new();
+    for (rollback_id, raw_path) in normal_paths {
         let src = Path::new(&raw_path);
         match svc
             .quarantine
@@ -120,7 +169,7 @@ pub fn quarantine_residue_paths(
                 created.push(record);
             }
             Err(GuardError::ElevationRequired(_)) => {
-                elevated_queue.push((rollback_id, src.to_path_buf()));
+                retry_elevated.push((rollback_id, src.to_path_buf()));
             }
             Err(GuardError::NotFound(_)) => continue,
             Err(err) => {
@@ -131,10 +180,10 @@ pub fn quarantine_residue_paths(
         }
     }
 
-    if !elevated_queue.is_empty() {
+    if !retry_elevated.is_empty() {
         match svc
             .quarantine
-            .quarantine_paths_elevated(&elevated_queue, home.as_deref())
+            .quarantine_paths_elevated(&retry_elevated, home.as_deref())
         {
             Ok(moved) => {
                 for (rollback_id, src, art) in moved {
@@ -148,9 +197,11 @@ pub fn quarantine_residue_paths(
                 if created.is_empty() {
                     return Err(err);
                 }
-                if first_err.is_none() {
-                    first_err = Some(err);
-                }
+                return Err(GuardError::QuarantineFailed(format!(
+                    "已移入 {} 项，另有 {} 项未完成：{err}",
+                    created.len(),
+                    retry_elevated.len()
+                )));
             }
         }
     }
@@ -206,14 +257,6 @@ pub fn rollback_action(svc: &GuardServices, record_id: &str) -> GuardResult<Roll
         ));
     }
 
-    if !record.quarantine_path.is_empty() {
-        svc.quarantine.restore_path(
-            Path::new(&record.quarantine_path),
-            Path::new(&record.original_path),
-            record.sha256.as_deref(),
-        )?;
-    }
-
     if record.action_type == "disable_startup" {
         let meta: serde_json::Value =
             serde_json::from_str(&record.metadata_json).unwrap_or_default();
@@ -221,8 +264,34 @@ pub fn rollback_action(svc: &GuardServices, record_id: &str) -> GuardResult<Roll
             .get("isSystemScope")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
-        svc.platform
-            .reload_startup_item(Path::new(&record.original_path), is_system)?;
+        let is_daemon = meta
+            .get("isDaemon")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_else(|| record.original_path.starts_with("/Library/LaunchDaemons/"));
+
+        if is_system && !record.quarantine_path.is_empty() {
+            svc.quarantine.restore_system_startup_elevated(
+                Path::new(&record.quarantine_path),
+                Path::new(&record.original_path),
+                is_daemon,
+            )?;
+        } else {
+            if !record.quarantine_path.is_empty() {
+                svc.quarantine.restore_path(
+                    Path::new(&record.quarantine_path),
+                    Path::new(&record.original_path),
+                    record.sha256.as_deref(),
+                )?;
+            }
+            svc.platform
+                .reload_startup_item(Path::new(&record.original_path), is_system)?;
+        }
+    } else if !record.quarantine_path.is_empty() {
+        svc.quarantine.restore_path(
+            Path::new(&record.quarantine_path),
+            Path::new(&record.original_path),
+            record.sha256.as_deref(),
+        )?;
     }
 
     svc.db
@@ -253,24 +322,47 @@ pub fn purge_quarantine_record(svc: &GuardServices, record_id: &str) -> GuardRes
 }
 
 /// Permanently deletes all currently quarantined items after explicit user confirmation.
+/// Only marks a record as `Purged` when disk deletion succeeds (or file is already gone).
 pub fn purge_all_quarantined(svc: &GuardServices) -> GuardResult<(usize, u64)> {
     let records = svc.db.list_rollback_records(500)?;
     let mut purged_count = 0usize;
     let mut freed_bytes = 0u64;
+    let mut failed_count = 0usize;
+    let mut first_err: Option<GuardError> = None;
+
     for rec in records {
         if rec.status != RollbackStatus::Quarantined {
             continue;
         }
         if !rec.quarantine_path.is_empty() {
-            let _ = svc
-                .quarantine
-                .purge_quarantined(Path::new(&rec.quarantine_path));
+            let q_path = Path::new(&rec.quarantine_path);
+            if q_path.exists() {
+                if let Err(err) = svc.quarantine.purge_quarantined(q_path) {
+                    failed_count += 1;
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                    continue;
+                }
+            }
         }
         svc.db
             .update_rollback_status(&rec.id, RollbackStatus::Purged)?;
         purged_count += 1;
         freed_bytes = freed_bytes.saturating_add(rec.size_bytes);
     }
+
+    if failed_count > 0 {
+        if purged_count == 0 {
+            if let Some(err) = first_err {
+                return Err(err);
+            }
+        }
+        return Err(GuardError::QuarantineFailed(format!(
+            "已清理 {purged_count} 项，另有 {failed_count} 项未能删除，请检查文件权限"
+        )));
+    }
+
     Ok((purged_count, freed_bytes))
 }
 

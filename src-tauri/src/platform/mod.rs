@@ -233,6 +233,18 @@ pub trait PlatformProbe: Send + Sync {
     fn clear_clipboard(&self) -> GuardResult<()> {
         Ok(())
     }
+    fn flush_dns_cache(&self) -> GuardResult<()> {
+        Ok(())
+    }
+    fn block_app_in_firewall(&self, _exe_path: &str) -> GuardResult<String> {
+        Ok("当前平台暂不支持自动写入防火墙规则".to_string())
+    }
+    fn get_launch_at_login(&self) -> bool {
+        false
+    }
+    fn set_launch_at_login(&self, enabled: bool) -> GuardResult<bool> {
+        Ok(enabled)
+    }
 }
 
 pub fn create_platform_probe() -> Box<dyn PlatformProbe> {

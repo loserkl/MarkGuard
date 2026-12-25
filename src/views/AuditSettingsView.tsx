@@ -2,21 +2,18 @@ import { useState } from 'react'
 import {
   Archive,
   Bell,
-  CheckCircle2,
-  Database,
+  FolderOpen,
   RotateCcw,
+  Settings,
   ShieldCheck,
-  Sliders,
   Trash2
 } from 'lucide-react'
 import { formatBytes, formatTimeShort } from '../lib/format'
-import type { AppPreferences, RollbackRecord, SelfDiagnostics, SentinelEvent } from '../lib/types'
+import type { RollbackRecord, SelfDiagnostics, SentinelEvent } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
-import { Switch } from '../ui/Switch'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type AuditTab = 'rollback' | 'sentinel'
@@ -24,25 +21,25 @@ type AuditTab = 'rollback' | 'sentinel'
 interface AuditSettingsViewProps {
   records: RollbackRecord[]
   events: SentinelEvent[]
-  prefs: AppPreferences
   diagnostics: SelfDiagnostics | null
   onRollback: (recordId: string) => Promise<void>
   onPurgeRecord: (recordId: string) => Promise<void>
   onPurgeAll: () => Promise<void>
   onDismissEvent: (eventId: string) => Promise<void>
-  onSavePrefs: (next: AppPreferences) => Promise<void>
+  onRevealPath: (path: string) => void
+  onOpenSettings: () => void
 }
 
 export function AuditSettingsView({
   records,
   events,
-  prefs,
   diagnostics,
   onRollback,
   onPurgeRecord,
   onPurgeAll,
   onDismissEvent,
-  onSavePrefs
+  onRevealPath,
+  onOpenSettings
 }: AuditSettingsViewProps) {
   const [tab, setTab] = useState<AuditTab>('rollback')
   const [purgeTarget, setPurgeTarget] = useState<RollbackRecord | null>(null)
@@ -90,7 +87,7 @@ export function AuditSettingsView({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="shrink-0 px-4 pt-3.5">
           <div className="flex items-center justify-between gap-3">
-            <h1 className="font-display text-xl font-semibold text-ink-primary">隔离箱与设置</h1>
+            <h1 className="font-display text-xl font-semibold text-ink-primary">隔离箱</h1>
             <div className="flex items-center gap-2">
               <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="font-num">
                 {activeQuarantineCount} 项暂存
@@ -238,175 +235,54 @@ export function AuditSettingsView({
         </div>
       </div>
 
-      {/* Right Preferences & About Drawer */}
-      <aside className="mg-scroll-pane w-96 shrink-0 border-l border-line bg-inspector divide-y divide-line-hairline">
+      {/* Right Quarantine Summary & Safety Drawer */}
+      <aside className="mg-scroll-pane w-80 shrink-0 border-l border-line bg-inspector divide-y divide-line-hairline">
         <div className="px-4 py-4 space-y-3">
           <div className="flex items-center gap-2">
-            <Sliders className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
-            <h2 className="text-sm font-semibold text-ink-primary">偏好设置</h2>
+            <ShieldCheck className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
+            <h2 className="text-sm font-semibold text-ink-primary">安全隔离说明</h2>
           </div>
-
-          <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="font-medium text-ink-primary">外观主题</div>
-                <div className="text-2xs text-ink-tertiary">浅色、深色或跟随系统</div>
+          <p className="text-xs leading-relaxed text-ink-secondary">
+            MavltGuard 从不直接永久删除你的文件。禁用的启动项、卸载的应用本体与清理的缓存都会先安全移入本地隔离箱，确认无误后再由你手动清空。
+          </p>
+          <div className="grid grid-cols-2 gap-2.5 text-xs font-num">
+            <div className="rounded-sm border border-line-hairline bg-chrome px-3 py-2">
+              <div className="text-2xs text-ink-tertiary">当前暂存</div>
+              <div className="mt-0.5 text-base font-semibold text-ink-primary">
+                {activeQuarantineCount} 项
               </div>
-              <DropdownSelect
-                ariaLabel="切换界面主题"
-                value={prefs.theme}
-                options={[
-                  { value: 'auto', label: '跟随系统' },
-                  { value: 'light', label: '浅色' },
-                  { value: 'dark', label: '深色' }
-                ]}
-                onChange={(theme) => onSavePrefs({ ...prefs, theme })}
-              />
             </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="font-medium text-ink-primary">刷新频率</div>
-                <div className="text-2xs text-ink-tertiary">关闭窗口至菜单栏后自动暂停</div>
+            <div className="rounded-sm border border-line-hairline bg-chrome px-3 py-2">
+              <div className="text-2xs text-ink-tertiary">占用空间</div>
+              <div className="mt-0.5 text-base font-semibold text-ink-primary">
+                {formatBytes(activeQuarantineBytes)}
               </div>
-              <DropdownSelect
-                ariaLabel="选择刷新频率"
-                value={String(prefs.pollIntervalSec)}
-                options={[
-                  { value: '2', label: '每 2 秒' },
-                  { value: '3', label: '每 3 秒' },
-                  { value: '5', label: '每 5 秒' },
-                  { value: '10', label: '每 10 秒' }
-                ]}
-                onChange={(val) => onSavePrefs({ ...prefs, pollIntervalSec: Number(val) })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="font-medium text-ink-primary">功耗模式</div>
-                <div className="text-2xs text-ink-tertiary">节能模式在失焦或隐藏窗口时自动休眠停采</div>
-              </div>
-              <DropdownSelect
-                ariaLabel="选择功耗模式"
-                value={prefs.powerMode}
-                options={[
-                  { value: 'eco', label: '极致节能（推荐）' },
-                  { value: 'balanced', label: '均衡实时' }
-                ]}
-                onChange={(powerMode) => onSavePrefs({ ...prefs, powerMode })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="font-medium text-ink-primary">低磁盘空间告警阈值</div>
-                <div className="text-2xs text-ink-tertiary">低于该容量时在本地记录提醒（6 小时冷却）</div>
-              </div>
-              <DropdownSelect
-                ariaLabel="选择低磁盘空间提醒阈值"
-                value={String(prefs.lowDiskAlertGb)}
-                options={[
-                  { value: '10', label: '低于 10 GB' },
-                  { value: '15', label: '低于 15 GB' },
-                  { value: '25', label: '低于 25 GB' },
-                  { value: '50', label: '低于 50 GB' }
-                ]}
-                onChange={(val) => onSavePrefs({ ...prefs, lowDiskAlertGb: Number(val) })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <div>
-                <div className="font-medium text-ink-primary">菜单栏实时状态</div>
-                <div className="text-2xs text-ink-tertiary">在顶部菜单栏显示 CPU、内存与电量</div>
-              </div>
-              <Switch
-                label="切换菜单栏实时状态显示"
-                checked={prefs.showMenubarMetrics}
-                onChange={(showMenubarMetrics) => onSavePrefs({ ...prefs, showMenubarMetrics })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <div>
-                <div className="font-medium text-ink-primary">本机健康告警</div>
-                <div className="text-2xs text-ink-tertiary">磁盘不足、内存紧张或低电量时本地提醒</div>
-              </div>
-              <Switch
-                label="切换本机健康告警"
-                checked={prefs.healthAlertsEnabled}
-                onChange={(healthAlertsEnabled) =>
-                  onSavePrefs({ ...prefs, healthAlertsEnabled })
-                }
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <div>
-                <div className="font-medium text-ink-primary">启动项变更提醒</div>
-                <div className="text-2xs text-ink-tertiary">每分钟检查一次新增的开机启动项</div>
-              </div>
-              <Switch
-                label="切换启动项变更提醒"
-                checked={prefs.sentinelEnabled}
-                onChange={(sentinelEnabled) => onSavePrefs({ ...prefs, sentinelEnabled })}
-              />
             </div>
           </div>
         </div>
 
         <div className="px-4 py-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <Database className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
-            <h2 className="text-sm font-semibold text-ink-primary">关于本应用</h2>
-          </div>
-
-          {diagnostics && (
-            <div className="space-y-2 text-xs font-num">
-              <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                <span className="text-ink-tertiary">当前版本</span>
-                <span className="text-ink-primary">
-                  v{diagnostics.version} · {diagnostics.osInfo}
-                </span>
+          <div className="text-xs font-semibold text-ink-primary">快捷操作</div>
+          {diagnostics?.quarantineDir && (
+            <div className="space-y-2">
+              <div className="rounded-sm border border-line bg-subtle p-2.5 font-mono-code text-2xs text-ink-tertiary break-all select-all">
+                {diagnostics.quarantineDir}
               </div>
-              <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                <span className="text-ink-tertiary">自身占用</span>
-                <span className="text-ink-primary">
-                  PID <span className="font-mono-code">{diagnostics.selfPid}</span> ·{' '}
-                  {formatBytes(diagnostics.selfMemoryBytes)}
-                </span>
-              </div>
-              <div className="grid grid-cols-[92px_1fr] items-center gap-2 tabular-nums">
-                <span className="text-ink-tertiary">本地数据</span>
-                <span className="flex items-center gap-1.5 text-ink-primary">
-                  {diagnostics.dbIntegrityOk && (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
-                  )}
-                  {formatBytes(diagnostics.dbSizeBytes)}
-                </span>
-              </div>
-              <div className="grid grid-cols-[92px_1fr] items-center gap-2 tabular-nums">
-                <span className="text-ink-tertiary">隔离箱占用</span>
-                <span className="text-ink-primary">
-                  {diagnostics.quarantineCount} 项 · {formatBytes(diagnostics.quarantineSizeBytes)}
-                </span>
-              </div>
-              <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                <span className="text-ink-tertiary">采集引擎</span>
-                <span className="text-ok font-medium">原生 FFI（零子进程低功耗）</span>
-              </div>
-              <div className="grid grid-cols-[92px_1fr] items-center gap-2">
-                <span className="text-ink-tertiary">联网上报</span>
-                <span className="text-ok font-medium">无（纯本地运行）</span>
-              </div>
-              <div className="pt-2">
-                <div className="rounded-sm border border-line bg-subtle p-2.5 font-mono-code text-2xs text-ink-tertiary break-all select-all">
-                  {diagnostics.dbPath}
-                </div>
-              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="w-full"
+                onClick={() => onRevealPath(diagnostics.quarantineDir)}
+              >
+                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                在访达中打开隔离箱
+              </Button>
             </div>
           )}
+          <Button size="sm" variant="ghost" className="w-full" onClick={onOpenSettings}>
+            <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
+            前往偏好设置
+          </Button>
         </div>
       </aside>
 

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 
 use crate::domain::error::GuardResult;
@@ -10,6 +12,8 @@ pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
     let startups = svc.platform.list_startup_items().unwrap_or_default();
     let posture = svc.platform.os_security_posture();
     let unread_alerts = svc.db.unread_alert_count();
+    let prefs = svc.db.load_preferences().unwrap_or_default();
+    let trusted: HashSet<&str> = prefs.trusted_labels.iter().map(String::as_str).collect();
 
     let mut score: i32 = 100;
     let mut findings: Vec<CheckupFinding> = Vec::new();
@@ -67,7 +71,9 @@ pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
 
     let unsigned_startups: Vec<_> = startups
         .iter()
-        .filter(|s| s.is_signed == Some(false) && !s.is_orphan)
+        .filter(|s| {
+            s.is_signed == Some(false) && !s.is_orphan && !trusted.contains(s.label.as_str())
+        })
         .collect();
     if !unsigned_startups.is_empty() {
         score -= 12;
@@ -119,7 +125,7 @@ pub fn run_security_checkup(svc: &GuardServices) -> GuardResult<CheckupReport> {
             title: format!("{} 条未读的启动项变更提醒", unread_alerts),
             detail: "近期检测到新的开机启动配置，建议核对是否为本人操作。".to_string(),
             risk: RiskLevel::Warn,
-            action_hint: "可在「隔离箱与设置」查看记录".to_string(),
+            action_hint: "可在「隔离箱」查看记录".to_string(),
             target_view: "audit".to_string(),
         });
     }

@@ -13,7 +13,7 @@ import {
   LayoutGrid,
   MonitorOff,
   RefreshCw,
-  Terminal
+  Globe
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs } from '../lib/format'
 import type { HardwareProfile, NavView } from '../lib/types'
@@ -42,7 +42,6 @@ export function ToolboxView({
   onNotify
 }: ToolboxViewProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [copiedDns, setCopiedDns] = useState(false)
   const [copiedSpec, setCopiedSpec] = useState(false)
 
   const execTool = async (action: string, flag?: boolean, value?: string) => {
@@ -52,14 +51,6 @@ export function ToolboxView({
     } finally {
       setBusyAction(null)
     }
-  }
-
-  const copyDnsCommand = async () => {
-    if (!profile) return
-    await navigator.clipboard.writeText(profile.dnsFlushCommand)
-    setCopiedDns(true)
-    window.setTimeout(() => setCopiedDns(false), 1600)
-    onNotify('ok', '已复制刷新 DNS 缓存命令，在终端执行即可')
   }
 
   const copyHardwareSummary = async () => {
@@ -441,29 +432,27 @@ export function ToolboxView({
           </div>
 
           {/* Tool 8: Flush DNS Cache */}
-          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2">
+          <div className="mg-card-interactive p-3.5 flex flex-col justify-between gap-2.5">
             <div className="flex items-start gap-2.5">
               <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
-                <Terminal className="h-4 w-4" strokeWidth={1.75} />
+                <Globe className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-ink-primary">刷新本机 DNS 缓存</h3>
                 <p className="mt-0.5 text-2xs text-ink-tertiary">
-                  切换代理、修改 hosts 或域名解析异常时在终端执行。
+                  切换代理、修改域名解析或网页打不开时，一键授权刷新系统缓存。
                 </p>
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-sm border border-line bg-subtle px-2.5 py-1.5">
-              <span className="truncate font-mono-code text-2xs text-ink-secondary">
-                {profile?.dnsFlushCommand ?? 'sudo killall -HUP mDNSResponder'}
-              </span>
-              <IconButton label="复制 DNS 刷新命令" onClick={() => void copyDnsCommand()}>
-                {copiedDns ? (
-                  <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                )}
-              </IconButton>
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busyAction === 'flush_dns'}
+                onClick={() => void execTool('flush_dns')}
+              >
+                {busyAction === 'flush_dns' ? '刷新中…' : '授权刷新'}
+              </Button>
             </div>
           </div>
         </section>

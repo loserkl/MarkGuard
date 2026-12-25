@@ -16,8 +16,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  ShieldCheck,
-  Terminal
+  ShieldCheck
 } from 'lucide-react'
 import { buildStartupSections } from '../lib/classify'
 import { formatBytes, residueKindLabel, startupScopeLabel } from '../lib/format'
@@ -39,6 +38,7 @@ interface StartupViewProps {
   installedApps: InstalledAppSummary[]
   startupItems: StartupItem[]
   residueGroups: AppResidueGroup[]
+  trustedLabels: string[]
   loadingApps: boolean
   loadingStartup: boolean
   loadingResidue: boolean
@@ -49,25 +49,18 @@ interface StartupViewProps {
   onRefreshApps: () => void
   onRefreshStartup: () => void
   onScanResidues: () => void
-  onDisableStartup: (itemId: string) => Promise<void>
-  onQuarantineResidues: (appName: string, paths: string[]) => Promise<void>
+  onDisableStartup: (itemId: string) => Promise<boolean>
+  onQuarantineResidues: (appName: string, paths: string[]) => Promise<boolean>
+  onToggleTrustedLabel: (label: string) => Promise<void>
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
-}
-
-function buildSafeSystemCleanupCmd(item: StartupItem): string {
-  const escaped = item.plistOrSourcePath.replace(/"/g, '\\"')
-  const domain = item.scope === 'SystemDaemon' ? 'system' : 'gui/$(id -u)'
-  return [
-    `sudo launchctl bootout ${domain} "${escaped}" 2>/dev/null || true`,
-    `mkdir -p ~/.mavltguard/manual-backup && sudo mv "${escaped}" ~/.mavltguard/manual-backup/`
-  ].join('\n')
 }
 
 export function StartupView({
   installedApps,
   startupItems,
   residueGroups,
+  trustedLabels,
   loadingApps,
   loadingStartup,
   loadingResidue,
@@ -80,6 +73,7 @@ export function StartupView({
   onScanResidues,
   onDisableStartup,
   onQuarantineResidues,
+  onToggleTrustedLabel,
   onRevealPath,
   onNotify
 }: StartupViewProps) {
@@ -224,8 +218,8 @@ export function StartupView({
     if (!confirmStartup) return
     setBusy(true)
     try {
-      await onDisableStartup(confirmStartup.id)
-      setConfirmStartup(null)
+      const ok = await onDisableStartup(confirmStartup.id)
+      if (ok) setConfirmStartup(null)
     } finally {
       setBusy(false)
     }
@@ -235,16 +229,17 @@ export function StartupView({
     if (!confirmQuarantine) return
     setBusy(true)
     try {
-      await onQuarantineResidues(confirmQuarantine.appName, confirmQuarantine.paths)
+      const ok = await onQuarantineResidues(confirmQuarantine.appName, confirmQuarantine.paths)
       setConfirmQuarantine(null)
-      if (tab === 'apps') onRefreshApps()
-      else if (tab === 'residue') onScanResidues()
+      if (ok) {
+        if (tab === 'apps') onRefreshApps()
+        else if (tab === 'residue') onScanResidues()
+      }
     } finally {
       setBusy(false)
     }
   }
 
-  const systemCleanupCmd = activeStartup ? buildSafeSystemCleanupCmd(activeStartup) : ''
   const activeLoading =
     tab === 'apps' ? loadingApps : tab === 'startup' ? loadingStartup : loadingResidue
 
@@ -377,6 +372,9 @@ export function StartupView({
                     <div
                       key={app.id}
                       data-composite-row="true"
+                      data-ctx-copy={app.name}
+                      data-ctx-label="应用名称"
+                      data-ctx-path={app.appPath}
                       onClick={() => setSelectedAppId(app.id)}
                       className={`flex h-11 cursor-pointer items-center justify-between gap-2.5 px-4 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
@@ -451,6 +449,9 @@ export function StartupView({
                               <div
                                 key={item.id}
                                 data-composite-row="true"
+                                data-ctx-copy={item.label}
+                                data-ctx-label="服务标识"
+                                data-ctx-path={item.plistOrSourcePath}
                                 onClick={() => setSelectedStartupId(item.id)}
                                 className={`mg-grid-startup h-11 cursor-pointer px-4 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
@@ -865,35 +866,34 @@ export function StartupView({
                       </div>
                     </div>
 
-                    <div className="border-t border-line-hairline pt-3.5">
-                      <h3 className="mb-1.5 text-sm font-semibold text-ink-primary">说明</h3>
-                      <p className="text-xs leading-relaxed text-ink-secondary">
-                        {activeStartup.riskReason}
-                      </p>
+                    <div className="border-t border-line-hairline pt-3.5 space-y-2.5">
+                      <div>
+                        <h3 className="mb-1.5 text-sm font-semibold text-ink-primary">说明</h3>
+                        <p className="text-xs leading-relaxed text-ink-secondary">
+                          {activeStartup.riskReason}
+                        </p>
+                      </div>
 
                       {activeStartup.requiresElevation && (
-                        <div className="mt-4 space-y-2">
-                          <div className="flex items-center justify-between text-2xs font-medium text-ink-tertiary">
-                            <span className="flex items-center gap-1.5">
-                              <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              终端移除命令（先备份至本地目录）
-                            </span>
-                            <IconButton
-                              label="复制命令"
-                              onClick={() =>
-                                void copyText('syscmd', systemCleanupCmd, '已复制移除命令')
-                              }
-                            >
-                              {copiedKey === 'syscmd' ? (
-                                <Check className="h-3 w-3 text-ok" strokeWidth={2} />
-                              ) : (
-                                <Copy className="h-3 w-3" strokeWidth={1.75} />
-                              )}
-                            </IconButton>
-                          </div>
-                          <pre className="overflow-x-auto rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs leading-relaxed text-ink-primary select-all whitespace-pre-wrap break-all">
-                            {systemCleanupCmd}
-                          </pre>
+                        <div className="rounded-sm border border-line bg-subtle px-3 py-2 text-2xs leading-relaxed text-ink-secondary">
+                          该启动项属于系统级配置，禁用并移入隔离箱时会弹出 macOS 触控 ID / 密码授权，后续可随时在「隔离箱」恢复原位。
+                        </div>
+                      )}
+
+                      {activeStartup.isSigned === false && !activeStartup.isOrphan && (
+                        <div className="flex items-center justify-between gap-2 rounded-sm border border-line bg-subtle px-3 py-2 text-2xs">
+                          <span className="text-ink-secondary">
+                            {trustedLabels.includes(activeStartup.label)
+                              ? '已加入信任名单，体检不再提醒'
+                              : '若为本人自用脚本，可加入信任名单'}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void onToggleTrustedLabel(activeStartup.label)}
+                          >
+                            {trustedLabels.includes(activeStartup.label) ? '移出信任' : '加入信任'}
+                          </Button>
                         </div>
                       )}
                     </div>
@@ -988,30 +988,14 @@ export function StartupView({
                 >
                   在访达中显示
                 </Button>
-                {activeStartup.requiresElevation ? (
-                  <Button
-                    size="md"
-                    variant="primary"
-                    onClick={() =>
-                      void copyText(
-                        'syscmd',
-                        systemCleanupCmd,
-                        '已复制移除命令，在终端中粘贴执行即可'
-                      )
-                    }
-                  >
-                    {copiedKey === 'syscmd' ? '已复制命令' : '复制移除命令'}
-                  </Button>
-                ) : (
-                  <Button
-                    size="md"
-                    variant="primary"
-                    onClick={() => setConfirmStartup(activeStartup)}
-                  >
-                    <PowerOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    禁用并备份
-                  </Button>
-                )}
+                <Button
+                  size="md"
+                  variant="primary"
+                  onClick={() => setConfirmStartup(activeStartup)}
+                >
+                  <PowerOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {activeStartup.requiresElevation ? '授权禁用并备份' : '禁用并备份'}
+                </Button>
               </div>
             </>
           ) : (

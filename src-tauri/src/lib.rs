@@ -39,6 +39,50 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .manage(services)
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+                let app_menu = Submenu::with_items(
+                    app.handle(),
+                    "MavltGuard",
+                    true,
+                    &[
+                        &PredefinedMenuItem::about(app.handle(), Some("关于 MavltGuard"), None)?,
+                        &PredefinedMenuItem::separator(app.handle())?,
+                        &PredefinedMenuItem::hide(app.handle(), Some("隐藏 MavltGuard"))?,
+                        &PredefinedMenuItem::hide_others(app.handle(), Some("隐藏其他应用"))?,
+                        &PredefinedMenuItem::show_all(app.handle(), Some("显示全部"))?,
+                        &PredefinedMenuItem::separator(app.handle())?,
+                        &PredefinedMenuItem::quit(app.handle(), Some("退出 MavltGuard"))?,
+                    ],
+                )?;
+                let edit_menu = Submenu::with_items(
+                    app.handle(),
+                    "编辑",
+                    true,
+                    &[
+                        &PredefinedMenuItem::undo(app.handle(), Some("撤销"))?,
+                        &PredefinedMenuItem::redo(app.handle(), Some("重做"))?,
+                        &PredefinedMenuItem::separator(app.handle())?,
+                        &PredefinedMenuItem::cut(app.handle(), Some("剪切"))?,
+                        &PredefinedMenuItem::copy(app.handle(), Some("复制"))?,
+                        &PredefinedMenuItem::paste(app.handle(), Some("粘贴"))?,
+                        &PredefinedMenuItem::select_all(app.handle(), Some("全选"))?,
+                    ],
+                )?;
+                let window_menu = Submenu::with_items(
+                    app.handle(),
+                    "窗口",
+                    true,
+                    &[
+                        &PredefinedMenuItem::minimize(app.handle(), Some("最小化"))?,
+                        &PredefinedMenuItem::close_window(app.handle(), Some("关闭窗口"))?,
+                    ],
+                )?;
+                let menu = Menu::with_items(app.handle(), &[&app_menu, &edit_menu, &window_menu])?;
+                let _ = app.set_menu(menu);
+            }
+
             tray::setup_tray(app.handle())?;
 
             // Ultra-low-power adaptive menu bar updater:
@@ -141,6 +185,9 @@ pub fn run() {
             commands::list_installed_apps,
             commands::get_hardware_profile,
             commands::run_laptop_tool,
+            commands::block_app_firewall,
+            commands::get_launch_at_login,
+            commands::set_launch_at_login,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -744,9 +744,9 @@ export function ProcessesView({
                       {activeGroup.processes[0]?.command && (
                         <div className="border-t border-line-hairline pt-3.5 space-y-1.5">
                           <div className="flex items-center justify-between">
-                            <h3 className="text-sm font-semibold text-ink-primary">启动命令</h3>
+                            <h3 className="text-sm font-semibold text-ink-primary">进程参数</h3>
                             <IconButton
-                              label="复制启动命令"
+                              label="复制进程参数"
                               onClick={() =>
                                 copyValue('cmd', activeGroup.processes[0]?.command ?? '')
                               }
@@ -943,9 +943,10 @@ export function ProcessesView({
                     <Button
                       size="md"
                       variant="ghost"
-                      onClick={() => copyValue('port-kill', `kill -15 ${activePort.pid}`)}
+                      disabled={!activePort.exePath}
+                      onClick={() => activePort.exePath && onRevealPath(activePort.exePath)}
                     >
-                      {copiedKey === 'port-kill' ? '已复制命令' : '复制释放命令'}
+                      访达显示
                     </Button>
                     <Button
                       size="md"
