@@ -2,8 +2,9 @@ use std::path::Path;
 
 use crate::domain::error::GuardResult;
 use crate::domain::models::{
-    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile,
-    ListeningPort, ProcessEntry, SleepAssertion, StartupItem, StorageInsightSnapshot,
+    AppResidueGroup, BatteryPowerSnapshot, DirectoryUsageSnapshot, DiskVolumeInfo,
+    FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, ListeningPort, ProcessEntry,
+    SleepAssertion, StartupItem, StorageInsightSnapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -54,6 +55,20 @@ pub struct OsSecurityPosture {
     pub disk_encryption_enabled: Option<bool>,
 }
 
+#[derive(Debug, Clone)]
+pub struct MemoryPressureInfo {
+    pub swap_used_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub pressure_percent: u8,
+    pub pressure_level: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalNetworkSummary {
+    pub local_ip: String,
+    pub proxy_summary: Option<String>,
+}
+
 /// Platform abstraction boundary (L1).
 /// Implementations must strictly depend only on L0 domain types and OS facilities.
 pub trait PlatformProbe: Send + Sync {
@@ -93,8 +108,26 @@ pub trait PlatformProbe: Send + Sync {
             time_remaining_mins: None,
             thermal_status: "正常".to_string(),
             caffeinate_active: false,
+            caffeinate_mode: "off".to_string(),
             caffeinate_remaining_secs: None,
+            battery_display_sleep_mins: None,
+            ac_display_sleep_mins: None,
+            low_power_mode: None,
             sleep_assertions: Vec::new(),
+        }
+    }
+    fn get_memory_pressure(&self) -> MemoryPressureInfo {
+        MemoryPressureInfo {
+            swap_used_bytes: 0,
+            swap_total_bytes: 0,
+            pressure_percent: 0,
+            pressure_level: "正常".to_string(),
+        }
+    }
+    fn get_local_network_summary(&self) -> LocalNetworkSummary {
+        LocalNetworkSummary {
+            local_ip: "—".to_string(),
+            proxy_summary: None,
         }
     }
     fn get_disk_volume(&self) -> DiskVolumeInfo {
@@ -106,7 +139,11 @@ pub trait PlatformProbe: Send + Sync {
             used_percent: 0.0,
         }
     }
-    fn scan_storage_insights(&self) -> GuardResult<StorageInsightSnapshot> {
+    fn scan_storage_insights(
+        &self,
+        _min_large_mb: u64,
+        _large_scope: &str,
+    ) -> GuardResult<StorageInsightSnapshot> {
         Ok(StorageInsightSnapshot {
             volume: self.get_disk_volume(),
             categories: Vec::new(),
@@ -114,6 +151,18 @@ pub trait PlatformProbe: Send + Sync {
             total_cleanable_bytes: 0,
             captured_at: String::new(),
         })
+    }
+    fn inspect_directory_usage(&self, _path: Option<&str>) -> GuardResult<DirectoryUsageSnapshot> {
+        Ok(DirectoryUsageSnapshot {
+            current_path: String::new(),
+            parent_path: None,
+            display_name: "主目录".to_string(),
+            total_bytes: 0,
+            entries: Vec::new(),
+        })
+    }
+    fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {
+        Ok(Vec::new())
     }
     fn get_hardware_profile(&self) -> HardwareProfile {
         let hw = self.host_hardware();
@@ -123,17 +172,29 @@ pub trait PlatformProbe: Send + Sync {
             model_friendly: hw.host_name,
             cpu_cores: 0,
             memory_total_bytes: hw.memory_total_bytes,
+            swap_used_bytes: 0,
+            swap_total_bytes: 0,
+            memory_pressure_level: "正常".to_string(),
             os_version: hw.os_version,
             host_name: hw.os_name,
             uptime_secs: 0,
             local_ip: "—".to_string(),
+            proxy_summary: None,
             show_hidden_files: false,
+            show_desktop_icons: true,
+            screenshot_format: "png".to_string(),
             caffeinate_active: false,
             dns_flush_command: "ipconfig /flushdns".to_string(),
         }
     }
     fn toggle_hidden_files(&self, show: bool) -> GuardResult<bool> {
         Ok(show)
+    }
+    fn toggle_desktop_icons(&self, show: bool) -> GuardResult<bool> {
+        Ok(show)
+    }
+    fn set_screenshot_format(&self, format: &str) -> GuardResult<String> {
+        Ok(format.to_string())
     }
     fn restart_desktop_shell(&self, _target: &str) -> GuardResult<()> {
         Ok(())

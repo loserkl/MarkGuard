@@ -4,8 +4,10 @@ import type {
   AppResidueGroup,
   BatteryPowerSnapshot,
   CheckupReport,
+  DirectoryUsageSnapshot,
   FirewallRuleSuggestion,
   HardwareProfile,
+  InstalledAppSummary,
   LaptopToolResult,
   NetworkRadarSnapshot,
   ProcessesAndPortsSnapshot,
@@ -47,6 +49,7 @@ export const guardApi = {
   rollbackAction: (recordId: string) => invoke<RollbackRecord>('rollback_action', { recordId }),
   purgeQuarantineRecord: (recordId: string) =>
     invoke<void>('purge_quarantine_record', { recordId }),
+  purgeAllQuarantined: () => invoke<[number, number]>('purge_all_quarantined'),
   getFirewallBlockCommand: (appName: string, exePath: string) =>
     invoke<FirewallRuleSuggestion>('get_firewall_block_command', { appName, exePath }),
   getPrefs: () => invoke<AppPreferences>('get_prefs'),
@@ -55,10 +58,21 @@ export const guardApi = {
   revealInFileManager: (path: string) => invoke<void>('reveal_in_file_manager', { path }),
   getAppIcons: (paths: string[]) => invoke<Record<string, string>>('get_app_icons', { paths }),
   getBatteryPower: () => invoke<BatteryPowerSnapshot>('get_battery_power'),
-  setKeepAwake: (enabled: boolean, durationMinutes: number | null) =>
-    invoke<BatteryPowerSnapshot>('set_keep_awake', { enabled, durationMinutes }),
-  scanStorageInsights: () => invoke<StorageInsightSnapshot>('scan_storage_insights'),
+  setKeepAwake: (
+    enabled: boolean,
+    durationMinutes: number | null,
+    mode?: 'display' | 'system'
+  ) => invoke<BatteryPowerSnapshot>('set_keep_awake', { enabled, durationMinutes, mode: mode ?? 'display' }),
+  scanStorageInsights: (minLargeMb = 30, largeScope = 'downloads_desktop') =>
+    invoke<StorageInsightSnapshot>('scan_storage_insights', { minLargeMb, largeScope }),
+  inspectDirectoryUsage: (path?: string) =>
+    invoke<DirectoryUsageSnapshot>('inspect_directory_usage', { path: path ?? null }),
+  listInstalledApps: () => invoke<InstalledAppSummary[]>('list_installed_apps'),
   getHardwareProfile: () => invoke<HardwareProfile>('get_hardware_profile'),
-  runLaptopTool: (action: string, flag?: boolean) =>
-    invoke<LaptopToolResult>('run_laptop_tool', { action, flag: flag ?? null })
+  runLaptopTool: (action: string, flag?: boolean, value?: string) =>
+    invoke<LaptopToolResult>('run_laptop_tool', {
+      action,
+      flag: flag ?? null,
+      value: value ?? null
+    })
 }

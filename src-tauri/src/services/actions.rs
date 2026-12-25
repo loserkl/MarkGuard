@@ -192,6 +192,28 @@ pub fn purge_quarantine_record(svc: &GuardServices, record_id: &str) -> GuardRes
     Ok(())
 }
 
+/// Permanently deletes all currently quarantined items after explicit user confirmation.
+pub fn purge_all_quarantined(svc: &GuardServices) -> GuardResult<(usize, u64)> {
+    let records = svc.db.list_rollback_records(500)?;
+    let mut purged_count = 0usize;
+    let mut freed_bytes = 0u64;
+    for rec in records {
+        if rec.status != RollbackStatus::Quarantined {
+            continue;
+        }
+        if !rec.quarantine_path.is_empty() {
+            let _ = svc
+                .quarantine
+                .purge_quarantined(Path::new(&rec.quarantine_path));
+        }
+        svc.db
+            .update_rollback_status(&rec.id, RollbackStatus::Purged)?;
+        purged_count += 1;
+        freed_bytes = freed_bytes.saturating_add(rec.size_bytes);
+    }
+    Ok((purged_count, freed_bytes))
+}
+
 pub fn reveal_path(svc: &GuardServices, raw_path: &str) -> GuardResult<()> {
     svc.platform.reveal_in_file_manager(Path::new(raw_path))
 }

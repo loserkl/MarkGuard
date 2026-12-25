@@ -11,16 +11,17 @@ use sysinfo::{ProcessesToUpdate, System};
 use crate::domain::dictionary::describe_process;
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile,
-    LargeFileItem, ListeningPort, ProcessEntry, ResidueEntry, ResidueKind, RiskLevel,
-    SleepAssertion, StartupItem, StartupScope, StorageCleanCategory, StorageInsightSnapshot,
+    AppResidueGroup, BatteryPowerSnapshot, DirectoryUsageEntry, DirectoryUsageSnapshot,
+    DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, LargeFileItem,
+    ListeningPort, ProcessEntry, ResidueEntry, ResidueKind, RiskLevel, SleepAssertion, StartupItem,
+    StartupScope, StorageCleanCategory, StorageCleanItem, StorageInsightSnapshot,
 };
 use crate::domain::safety::{
     assess_port_risk, is_protected_path, is_protected_process, is_protected_startup_label,
 };
 use crate::platform::{
-    HostHardwareSnapshot, OsSecurityPosture, PlatformProbe, RawNetworkProcess, RawNetworkSnapshot,
-    RawSocketEntry,
+    HostHardwareSnapshot, LocalNetworkSummary, MemoryPressureInfo, OsSecurityPosture,
+    PlatformProbe, RawNetworkProcess, RawNetworkSnapshot, RawSocketEntry,
 };
 
 extern "C" {
@@ -846,7 +847,55 @@ impl PlatformProbe for MacOsPlatform {
         let ioreg_out = Self::run_cmd("/usr/sbin/ioreg", &["-rw0", "-c", "AppleSmartBattery"])
             .unwrap_or_default();
         let therm_out = Self::run_cmd("/usr/bin/pmset", &["-g", "therm"]).unwrap_or_default();
-        parse_macos_battery(&ioreg_out, &therm_out)
+        let policy_out = Self::run_cmd("/usr/bin/pmset", &["-g", "custom"]).unwrap_or_default();
+        let mut snap = parse_macos_battery(&ioreg_out, &therm_out);
+        let (bat_disp, ac_disp, low_power) = parse_pmset_power_policy(&policy_out);
+        snap.battery_display_sleep_mins = bat_disp;
+        snap.ac_display_sleep_mins = ac_disp;
+        snap.low_power_mode = low_power;
+        snap
+    }
+
+    fn get_memory_pressure(&self) -> MemoryPressureInfo {
+        let swap_out =
+            Self::run_cmd("/usr/sbin/sysctl", &["-n", "vm.swapusage"]).unwrap_or_default();
+        let (swap_used_bytes, swap_total_bytes) = parse_swap_usage(&swap_out);
+        let pressure_out = Self::run_cmd("/usr/bin/memory_pressure", &["-Q"]).unwrap_or_default();
+        let free_pct = parse_memory_pressure_free_pct(&pressure_out).unwrap_or(60);
+        let pressure_percent = 100u8.saturating_sub(free_pct.min(100));
+        let pressure_level = if free_pct >= 35 {
+            "正常"
+        } else if free_pct >= 18 {
+            "偏高"
+        } else {
+            "紧张"
+        }
+        .to_string();
+
+        MemoryPressureInfo {
+            swap_used_bytes,
+            swap_total_bytes,
+            pressure_percent,
+            pressure_level,
+        }
+    }
+
+    fn get_local_network_summary(&self) -> LocalNetworkSummary {
+        let local_ip = ["en0", "en1", "en2"]
+            .iter()
+            .find_map(|iface| {
+                Self::run_cmd("/usr/sbin/ipconfig", &["getifaddr", iface])
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "未连接局域网".to_string());
+        let proxy_out = Self::run_cmd("/usr/sbin/scutil", &["--proxy"]).unwrap_or_default();
+        let proxy_summary = parse_macos_proxy(&proxy_out);
+        LocalNetworkSummary {
+            local_ip,
+            proxy_summary,
+        }
     }
 
     fn get_disk_volume(&self) -> DiskVolumeInfo {
@@ -859,7 +908,11 @@ impl PlatformProbe for MacOsPlatform {
         parse_macos_df(&out, target)
     }
 
-    fn scan_storage_insights(&self) -> GuardResult<StorageInsightSnapshot> {
+    fn scan_storage_insights(
+        &self,
+        min_large_mb: u64,
+        large_scope: &str,
+    ) -> GuardResult<StorageInsightSnapshot> {
         let volume = self.get_disk_volume();
         let Some(home) = dirs::home_dir() else {
             return Ok(StorageInsightSnapshot {
@@ -894,17 +947,25 @@ impl PlatformProbe for MacOsPlatform {
             },
             CleanTargetSpec {
                 id: "app-logs",
-                name: "运行日志",
-                desc: "软件历史运行日志与崩溃诊断记录",
+                name: "运行日志与诊断记录",
+                desc: "软件历史运行日志与崩溃诊断文件",
                 rel: "Library/Logs",
                 safe_default: true,
                 caution: None,
             },
             CleanTargetSpec {
                 id: "xcode-derived",
-                name: "Xcode 编译缓存",
-                desc: "DerivedData 临时编译产物，常占数 GB 至数十 GB 空间",
+                name: "Xcode 编译产物",
+                desc: "DerivedData 临时编译缓存，常占数 GB 至数十 GB 空间",
                 rel: "Library/Developer/Xcode/DerivedData",
+                safe_default: true,
+                caution: None,
+            },
+            CleanTargetSpec {
+                id: "xcode-sim-caches",
+                name: "iOS 模拟器缓存",
+                desc: "CoreSimulator 运行缓存文件，不影响已安装的模拟器系统",
+                rel: "Library/Developer/CoreSimulator/Caches",
                 safe_default: true,
                 caution: None,
             },
@@ -923,17 +984,18 @@ impl PlatformProbe for MacOsPlatform {
             if !dir.is_dir() {
                 continue;
             }
-            let Ok(entries) = fs::read_dir(&dir) else {
+            let Ok(entries_iter) = fs::read_dir(&dir) else {
                 continue;
             };
-            let mut clean_paths = Vec::new();
+            let mut items = Vec::new();
             let mut total_size = 0u64;
-            for entry in entries.flatten() {
+            for entry in entries_iter.flatten() {
                 let p = entry.path();
                 if is_protected_path(&p, Some(&home)) {
                     continue;
                 }
-                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                let raw_name = entry.file_name().to_string_lossy().into_owned();
+                let fname = raw_name.to_ascii_lowercase();
                 if fname.starts_with("com.apple.")
                     || fname == "apple"
                     || fname == "cloudkit"
@@ -945,25 +1007,87 @@ impl PlatformProbe for MacOsPlatform {
                 let sz = bounded_dir_size(&p, 0);
                 if sz >= 128 * 1024 {
                     total_size = total_size.saturating_add(sz);
-                    clean_paths.push(p.to_string_lossy().into_owned());
+                    items.push(StorageCleanItem {
+                        name: raw_name,
+                        path: p.to_string_lossy().into_owned(),
+                        size_bytes: sz,
+                    });
                 }
             }
-            if total_size > 0 && !clean_paths.is_empty() {
+            if total_size > 0 && !items.is_empty() {
+                items.sort_by_key(|i| std::cmp::Reverse(i.size_bytes));
+                let clean_paths: Vec<String> = items.iter().map(|i| i.path.clone()).collect();
+                let item_count = items.len();
+                items.truncate(30);
                 categories.push(StorageCleanCategory {
                     id: spec.id.to_string(),
                     name: spec.name.to_string(),
                     description: spec.desc.to_string(),
                     path: dir.to_string_lossy().into_owned(),
                     size_bytes: total_size,
-                    item_count: clean_paths.len(),
+                    item_count,
                     safe_by_default: spec.safe_default,
                     caution_note: spec.caution.map(ToString::to_string),
                     clean_paths,
+                    entries: items,
                 });
             }
         }
 
-        // 2. Direct developer cache directories
+        // 2. Old installer images (.dmg / .pkg) lingering in ~/Downloads
+        let downloads_dir = home.join("Downloads");
+        if downloads_dir.is_dir() {
+            if let Ok(entries_iter) = fs::read_dir(&downloads_dir) {
+                let mut installer_items = Vec::new();
+                let mut total_size = 0u64;
+                for entry in entries_iter.flatten() {
+                    let p = entry.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let ext = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    if !matches!(ext.as_str(), "dmg" | "pkg" | "mpkg") {
+                        continue;
+                    }
+                    let sz = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    if sz >= 1024 * 1024 {
+                        total_size = total_size.saturating_add(sz);
+                        installer_items.push(StorageCleanItem {
+                            name: entry.file_name().to_string_lossy().into_owned(),
+                            path: p.to_string_lossy().into_owned(),
+                            size_bytes: sz,
+                        });
+                    }
+                }
+                if total_size > 0 && !installer_items.is_empty() {
+                    installer_items.sort_by_key(|i| std::cmp::Reverse(i.size_bytes));
+                    let clean_paths: Vec<String> =
+                        installer_items.iter().map(|i| i.path.clone()).collect();
+                    let item_count = installer_items.len();
+                    installer_items.truncate(30);
+                    categories.push(StorageCleanCategory {
+                        id: "old-installers".to_string(),
+                        name: "已下载安装包 (.dmg / .pkg)".to_string(),
+                        description: "软件安装完成后通常不再需要的磁盘映像与安装包".to_string(),
+                        path: downloads_dir.to_string_lossy().into_owned(),
+                        size_bytes: total_size,
+                        item_count,
+                        safe_by_default: true,
+                        caution_note: Some(
+                            "如需保留离线安装镜像，可展开取消勾选对应文件".to_string(),
+                        ),
+                        clean_paths,
+                        entries: installer_items,
+                    });
+                }
+            }
+        }
+
+        // 3. Direct developer & safe IM cache directories (never touching chat databases!)
         let direct_targets: &[CleanTargetSpec] = &[
             CleanTargetSpec {
                 id: "homebrew-cache",
@@ -978,6 +1102,22 @@ impl PlatformProbe for MacOsPlatform {
                 name: "npm 下载缓存",
                 desc: "Node.js 包管理器本地缓存，清理后按需重新拉取",
                 rel: ".npm/_cacache",
+                safe_default: true,
+                caution: None,
+            },
+            CleanTargetSpec {
+                id: "pnpm-store",
+                name: "pnpm 全局缓存仓库",
+                desc: "pnpm 本地共享包缓存，清理后下次 install 将重新拉取",
+                rel: "Library/pnpm/store",
+                safe_default: false,
+                caution: Some("清理后下次执行 pnpm install 需重新下载依赖"),
+            },
+            CleanTargetSpec {
+                id: "yarn-cache",
+                name: "Yarn 下载缓存",
+                desc: "Yarn 包管理器本地离线缓存",
+                rel: "Library/Caches/Yarn",
                 safe_default: true,
                 caution: None,
             },
@@ -997,6 +1137,22 @@ impl PlatformProbe for MacOsPlatform {
                 safe_default: true,
                 caution: None,
             },
+            CleanTargetSpec {
+                id: "gradle-cache",
+                name: "Gradle 构建缓存",
+                desc: "Java / Android 项目历史 Gradle 依赖缓存",
+                rel: ".gradle/caches",
+                safe_default: false,
+                caution: Some("清理后下次 Gradle 构建需重新下载依赖"),
+            },
+            CleanTargetSpec {
+                id: "wechat-cache",
+                name: "微信临时缓存",
+                desc: "微信沙盒临时缓存目录（仅清理 Caches，绝不触碰聊天记录）",
+                rel: "Library/Containers/com.tencent.xinWeChat/Data/Library/Caches",
+                safe_default: true,
+                caution: None,
+            },
         ];
 
         for spec in direct_targets {
@@ -1006,16 +1162,22 @@ impl PlatformProbe for MacOsPlatform {
             }
             let sz = bounded_dir_size(&dir, 0);
             if sz >= 1024 * 1024 {
+                let path_str = dir.to_string_lossy().into_owned();
                 categories.push(StorageCleanCategory {
                     id: spec.id.to_string(),
                     name: spec.name.to_string(),
                     description: spec.desc.to_string(),
-                    path: dir.to_string_lossy().into_owned(),
+                    path: path_str.clone(),
                     size_bytes: sz,
                     item_count: 1,
                     safe_by_default: spec.safe_default,
                     caution_note: spec.caution.map(ToString::to_string),
-                    clean_paths: vec![dir.to_string_lossy().into_owned()],
+                    clean_paths: vec![path_str.clone()],
+                    entries: vec![StorageCleanItem {
+                        name: spec.name.to_string(),
+                        path: path_str,
+                        size_bytes: sz,
+                    }],
                 });
             }
         }
@@ -1023,19 +1185,27 @@ impl PlatformProbe for MacOsPlatform {
         categories.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
         let total_cleanable_bytes = categories.iter().map(|c| c.size_bytes).sum();
 
-        // 3. Large files (>= 30 MB) in Downloads & Desktop
+        // 4. Large files filtered by user-selected scope & size threshold
+        let min_bytes = min_large_mb.clamp(10, 10_240).saturating_mul(1024 * 1024);
         let mut large_files = Vec::new();
-        for (rel, label) in [("Downloads", "下载"), ("Desktop", "桌面")] {
-            collect_large_files(
-                &home.join(rel),
-                label,
-                30 * 1024 * 1024,
-                0,
-                &mut large_files,
-            );
+        let search_roots: Vec<(&str, &str)> = match large_scope {
+            "documents" => vec![("Documents", "文稿")],
+            "home" => vec![
+                ("Downloads", "下载"),
+                ("Desktop", "桌面"),
+                ("Documents", "文稿"),
+                ("Movies", "影片"),
+                ("Music", "音乐"),
+                ("Pictures", "图片"),
+            ],
+            _ => vec![("Downloads", "下载"), ("Desktop", "桌面")],
+        };
+
+        for (rel, label) in search_roots {
+            collect_large_files(&home.join(rel), label, min_bytes, 0, &mut large_files);
         }
         large_files.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
-        large_files.truncate(25);
+        large_files.truncate(40);
 
         Ok(StorageInsightSnapshot {
             volume,
@@ -1046,8 +1216,268 @@ impl PlatformProbe for MacOsPlatform {
         })
     }
 
+    fn inspect_directory_usage(&self, path: Option<&str>) -> GuardResult<DirectoryUsageSnapshot> {
+        let Some(home) = dirs::home_dir() else {
+            return Err(GuardError::NotFound("无法定位当前用户主目录".to_string()));
+        };
+        let target = match path {
+            Some(p) if !p.trim().is_empty() => PathBuf::from(p),
+            _ => home.clone(),
+        };
+        let canonical = fs::canonicalize(&target).unwrap_or(target);
+        let allowed_home = fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
+        let allowed_apps = PathBuf::from("/Applications");
+        if !canonical.starts_with(&allowed_home) && !canonical.starts_with(&allowed_apps) {
+            return Err(GuardError::UnsafePath(
+                "仅支持透视当前用户主目录与应用程序目录内的空间占用".to_string(),
+            ));
+        }
+        if !canonical.is_dir() {
+            return Err(GuardError::NotFound(
+                canonical.to_string_lossy().into_owned(),
+            ));
+        }
+
+        let mut raw_entries: Vec<(String, PathBuf, u64, bool)> = Vec::new();
+        let Ok(read_dir) = fs::read_dir(&canonical) else {
+            return Err(GuardError::ProbeFailed(
+                "没有权限读取该目录（可在系统设置 → 隐私与安全性中授权）".to_string(),
+            ));
+        };
+
+        for entry in read_dir.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".DS_Store" || name == ".localized" {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let is_dir = meta.is_dir();
+            let sz = if is_dir {
+                bounded_dir_size(&p, 0)
+            } else {
+                meta.len()
+            };
+            if sz >= 64 * 1024 {
+                raw_entries.push((name, p, sz, is_dir));
+            }
+        }
+
+        raw_entries.sort_by_key(|item| std::cmp::Reverse(item.2));
+        let total_bytes: u64 = raw_entries.iter().map(|i| i.2).sum();
+        let entries = raw_entries
+            .into_iter()
+            .take(40)
+            .map(|(name, p, size_bytes, is_dir)| {
+                let share_percent = if total_bytes > 0 {
+                    (size_bytes as f64 / total_bytes as f64 * 100.0) as f32
+                } else {
+                    0.0
+                };
+                let protected = is_protected_path(&p, Some(&home));
+                DirectoryUsageEntry {
+                    name,
+                    path: p.to_string_lossy().into_owned(),
+                    size_bytes,
+                    share_percent,
+                    is_dir,
+                    is_protected: protected,
+                }
+            })
+            .collect();
+
+        let parent_path = if canonical == allowed_home || canonical == allowed_apps {
+            None
+        } else {
+            canonical.parent().map(|p| p.to_string_lossy().into_owned())
+        };
+        let display_name = if canonical == allowed_home {
+            "主目录 (~)".to_string()
+        } else {
+            canonical
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("目录")
+                .to_string()
+        };
+
+        Ok(DirectoryUsageSnapshot {
+            current_path: canonical.to_string_lossy().into_owned(),
+            parent_path,
+            display_name,
+            total_bytes,
+            entries,
+        })
+    }
+
+    fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {
+        let Some(home) = dirs::home_dir() else {
+            return Ok(Vec::new());
+        };
+
+        // Gather running app bundle roots from active processes
+        let mut running_bundles: HashSet<String> = HashSet::new();
+        if let Ok(mut sys) = self.lock_sys() {
+            sys.refresh_processes(ProcessesToUpdate::All, false);
+            for p in sys.processes().values() {
+                if let Some(exe) = p.exe() {
+                    if let Some(root) = resolve_app_bundle_root(&exe.to_string_lossy()) {
+                        running_bundles.insert(root.to_string_lossy().to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+
+        // Index user ~/Library subdirectories once for fast matching
+        let library_roots: Vec<(PathBuf, ResidueKind, bool, Option<&str>)> = vec![
+            (
+                home.join("Library/Application Support"),
+                ResidueKind::AppSupport,
+                false,
+                Some("可能包含账号数据或本地数据库，清理前请确认"),
+            ),
+            (home.join("Library/Caches"), ResidueKind::Caches, true, None),
+            (
+                home.join("Library/Preferences"),
+                ResidueKind::Preferences,
+                false,
+                Some("包含软件偏好设置"),
+            ),
+            (home.join("Library/Logs"), ResidueKind::Logs, true, None),
+            (
+                home.join("Library/Containers"),
+                ResidueKind::Containers,
+                false,
+                Some("沙盒容器目录，可能保存本地文件"),
+            ),
+            (
+                home.join("Library/Saved Application State"),
+                ResidueKind::SavedState,
+                true,
+                None,
+            ),
+            (
+                home.join("Library/LaunchAgents"),
+                ResidueKind::LaunchAgent,
+                true,
+                None,
+            ),
+        ];
+
+        let mut library_entries: Vec<(String, PathBuf, ResidueKind, bool, Option<String>)> =
+            Vec::new();
+        for (root, kind, default_sel, caution) in &library_roots {
+            if let Ok(read_dir) = fs::read_dir(root) {
+                for entry in read_dir.flatten() {
+                    let fname = entry.file_name().to_string_lossy().into_owned();
+                    library_entries.push((
+                        fname,
+                        entry.path(),
+                        *kind,
+                        *default_sel,
+                        caution.map(ToString::to_string),
+                    ));
+                }
+            }
+        }
+
+        let mut apps = Vec::new();
+        for dir in [PathBuf::from("/Applications"), home.join("Applications")] {
+            let Ok(read_dir) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in read_dir.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("app") {
+                    continue;
+                }
+                let fallback_name = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("App")
+                    .to_string();
+                let (plist_name, bundle_id, version) = read_app_plist_meta(&p);
+                let name = plist_name.unwrap_or(fallback_name);
+                if name.eq_ignore_ascii_case("MavltGuard") {
+                    continue;
+                }
+
+                let app_path_str = p.to_string_lossy().into_owned();
+                let is_running = running_bundles.contains(&app_path_str.to_ascii_lowercase());
+                let app_size_bytes = bounded_dir_size(&p, 0);
+
+                let name_lower = name.to_ascii_lowercase();
+                let stem_lower = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let bid_lower = bundle_id.as_deref().map(str::to_ascii_lowercase);
+
+                let mut related_entries = Vec::new();
+                for (fname, lpath, kind, default_sel, caution) in &library_entries {
+                    let fl = fname.to_ascii_lowercase();
+                    let matched = fl == name_lower
+                        || (!stem_lower.is_empty() && fl == stem_lower)
+                        || bid_lower
+                            .as_deref()
+                            .map(|b| {
+                                fl == b
+                                    || fl == format!("{b}.plist")
+                                    || fl == format!("{b}.savedstate")
+                            })
+                            .unwrap_or(false);
+                    if matched {
+                        let sz = bounded_dir_size(lpath, 0);
+                        if sz > 0 {
+                            related_entries.push(ResidueEntry {
+                                path: lpath.to_string_lossy().into_owned(),
+                                kind: *kind,
+                                size_bytes: sz,
+                                default_selected: *default_sel,
+                                caution_note: caution.clone(),
+                            });
+                        }
+                    }
+                }
+                related_entries.sort_by_key(|e| std::cmp::Reverse(e.size_bytes));
+                let data_size_bytes: u64 = related_entries.iter().map(|e| e.size_bytes).sum();
+                let total_size_bytes = app_size_bytes.saturating_add(data_size_bytes);
+                let can_uninstall = !is_protected_path(&p, Some(&home));
+
+                apps.push(InstalledAppSummary {
+                    id: format!(
+                        "installed:{}",
+                        bundle_id.as_deref().unwrap_or(&app_path_str)
+                    ),
+                    name,
+                    bundle_id,
+                    version,
+                    app_path: app_path_str,
+                    app_size_bytes,
+                    data_size_bytes,
+                    total_size_bytes,
+                    is_running,
+                    can_uninstall,
+                    related_entries,
+                });
+            }
+        }
+
+        apps.sort_by_key(|a| std::cmp::Reverse(a.total_size_bytes));
+        Ok(apps)
+    }
+
     fn get_hardware_profile(&self) -> HardwareProfile {
         let hw = self.host_hardware();
+        let mem = self.get_memory_pressure();
+        let net = self.get_local_network_summary();
+
         let chip_brand = Self::run_cmd("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"])
             .ok()
             .map(|s| s.trim().to_string())
@@ -1066,16 +1496,6 @@ impl PlatformProbe for MacOsPlatform {
             Self::run_cmd("/usr/sbin/sysctl", &["-n", "kern.boottime"]).unwrap_or_default();
         let uptime_secs = parse_boottime_uptime(&boottime_raw);
 
-        let local_ip = ["en0", "en1", "en2"]
-            .iter()
-            .find_map(|iface| {
-                Self::run_cmd("/usr/sbin/ipconfig", &["getifaddr", iface])
-                    .ok()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or_else(|| "未连接局域网".to_string());
-
         let show_hidden_files = Self::run_cmd(
             "/usr/bin/defaults",
             &["read", "com.apple.finder", "AppleShowAllFiles"],
@@ -1087,17 +1507,44 @@ impl PlatformProbe for MacOsPlatform {
         })
         .unwrap_or(false);
 
+        let show_desktop_icons = Self::run_cmd(
+            "/usr/bin/defaults",
+            &["read", "com.apple.finder", "CreateDesktop"],
+        )
+        .ok()
+        .map(|s| {
+            let t = s.trim().to_ascii_lowercase();
+            !(t == "0" || t == "false" || t == "no")
+        })
+        .unwrap_or(true);
+
+        let screenshot_format = Self::run_cmd(
+            "/usr/bin/defaults",
+            &["read", "com.apple.screencapture", "type"],
+        )
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "png" | "jpg" | "jpeg" | "webp"))
+        .map(|s| if s == "jpeg" { "jpg".to_string() } else { s })
+        .unwrap_or_else(|| "png".to_string());
+
         HardwareProfile {
             chip_brand: chip_brand.clone(),
             model_friendly: friendly_mac_model(&model_identifier, &chip_brand),
             model_identifier,
             cpu_cores,
             memory_total_bytes: hw.memory_total_bytes,
+            swap_used_bytes: mem.swap_used_bytes,
+            swap_total_bytes: mem.swap_total_bytes,
+            memory_pressure_level: mem.pressure_level,
             os_version: format!("macOS {}", hw.os_version),
             host_name: hw.host_name,
             uptime_secs,
-            local_ip,
+            local_ip: net.local_ip,
+            proxy_summary: net.proxy_summary,
             show_hidden_files,
+            show_desktop_icons,
+            screenshot_format,
             caffeinate_active: false,
             dns_flush_command: "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"
                 .to_string(),
@@ -1123,10 +1570,48 @@ impl PlatformProbe for MacOsPlatform {
         Ok(show)
     }
 
+    fn toggle_desktop_icons(&self, show: bool) -> GuardResult<bool> {
+        let val = if show { "true" } else { "false" };
+        let status = Command::new("/usr/bin/defaults")
+            .args(["write", "com.apple.finder", "CreateDesktop", "-bool", val])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换桌面图标失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("写入访达桌面配置失败".to_string()));
+        }
+        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        Ok(show)
+    }
+
+    fn set_screenshot_format(&self, format: &str) -> GuardResult<String> {
+        let normalized = match format.trim().to_ascii_lowercase().as_str() {
+            "png" => "png",
+            "jpg" | "jpeg" => "jpg",
+            "webp" => "webp",
+            other => {
+                return Err(GuardError::InvalidInput(format!(
+                    "不支持的截图格式: {other}"
+                )))
+            }
+        };
+        let status = Command::new("/usr/bin/defaults")
+            .args(["write", "com.apple.screencapture", "type", normalized])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("写入截图格式失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("写入系统截图配置失败".to_string()));
+        }
+        let _ = Command::new("/usr/bin/killall")
+            .arg("SystemUIServer")
+            .status();
+        Ok(normalized.to_string())
+    }
+
     fn restart_desktop_shell(&self, target: &str) -> GuardResult<()> {
         let proc_name = match target {
             "finder" => "Finder",
             "dock" => "Dock",
+            "menubar" => "SystemUIServer",
             _ => {
                 return Err(GuardError::InvalidInput(format!(
                     "不支持重启目标: {target}"
@@ -1301,9 +1786,162 @@ fn parse_macos_battery(ioreg_output: &str, therm_output: &str) -> BatteryPowerSn
         time_remaining_mins,
         thermal_status,
         caffeinate_active: false,
+        caffeinate_mode: "off".to_string(),
         caffeinate_remaining_secs: None,
+        battery_display_sleep_mins: None,
+        ac_display_sleep_mins: None,
+        low_power_mode: None,
         sleep_assertions: Vec::new(),
     }
+}
+
+fn parse_swap_usage(raw: &str) -> (u64, u64) {
+    let parse_field = |key: &str| -> u64 {
+        let Some(after) = raw.split(key).nth(1) else {
+            return 0;
+        };
+        let tok = after.split_whitespace().next().unwrap_or("");
+        if let Some(num) = tok.strip_suffix('G') {
+            (num.parse::<f64>().unwrap_or(0.0) * 1024.0 * 1024.0 * 1024.0) as u64
+        } else if let Some(num) = tok.strip_suffix('M') {
+            (num.parse::<f64>().unwrap_or(0.0) * 1024.0 * 1024.0) as u64
+        } else if let Some(num) = tok.strip_suffix('K') {
+            (num.parse::<f64>().unwrap_or(0.0) * 1024.0) as u64
+        } else {
+            0
+        }
+    };
+    (parse_field("used ="), parse_field("total ="))
+}
+
+fn parse_memory_pressure_free_pct(raw: &str) -> Option<u8> {
+    for line in raw.lines() {
+        if let Some((_, rhs)) = line.split_once("free percentage:") {
+            let digits: String = rhs
+                .trim()
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(v) = digits.parse::<u8>() {
+                return Some(v.min(100));
+            }
+        }
+    }
+    None
+}
+
+fn parse_macos_proxy(raw: &str) -> Option<String> {
+    let mut http_en = false;
+    let mut http_host = String::new();
+    let mut http_port = String::new();
+    let mut socks_en = false;
+    let mut socks_host = String::new();
+    let mut socks_port = String::new();
+
+    for line in raw.lines() {
+        let Some((lhs, rhs)) = line.split_once(':') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+        match key {
+            "HTTPEnable" => http_en = val == "1",
+            "HTTPProxy" => http_host = val.to_string(),
+            "HTTPPort" => http_port = val.to_string(),
+            "SOCKSEnable" => socks_en = val == "1",
+            "SOCKSProxy" => socks_host = val.to_string(),
+            "SOCKSPort" => socks_port = val.to_string(),
+            _ => {}
+        }
+    }
+
+    match (
+        http_en && !http_host.is_empty(),
+        socks_en && !socks_host.is_empty(),
+    ) {
+        (true, true) if http_host == socks_host && http_port == socks_port => {
+            Some(format!("{http_host}:{http_port} (HTTP/SOCKS)"))
+        }
+        (true, true) => Some(format!(
+            "HTTP {http_host}:{http_port} · SOCKS {socks_host}:{socks_port}"
+        )),
+        (true, false) => Some(format!("{http_host}:{http_port} (HTTP)")),
+        (false, true) => Some(format!("{socks_host}:{socks_port} (SOCKS)")),
+        (false, false) => None,
+    }
+}
+
+fn parse_pmset_power_policy(raw: &str) -> (Option<u32>, Option<u32>, Option<bool>) {
+    let mut section = "";
+    let mut bat_disp = None;
+    let mut ac_disp = None;
+    let mut low_power = None;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Battery Power") {
+            section = "battery";
+            continue;
+        }
+        if trimmed.starts_with("AC Power") {
+            section = "ac";
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(key) = parts.next() else {
+            continue;
+        };
+        let Some(val) = parts.next() else {
+            continue;
+        };
+        match key {
+            "displaysleep" => {
+                if let Ok(mins) = val.parse::<u32>() {
+                    if section == "battery" {
+                        bat_disp = Some(mins);
+                    } else if section == "ac" {
+                        ac_disp = Some(mins);
+                    }
+                }
+            }
+            "lowpowermode" if section == "battery" || low_power.is_none() => {
+                low_power = Some(val == "1");
+            }
+            _ => {}
+        }
+    }
+    (bat_disp, ac_disp, low_power)
+}
+
+fn read_app_plist_meta(app_bundle: &Path) -> (Option<String>, Option<String>, Option<String>) {
+    let plist_path = app_bundle.join("Contents/Info.plist");
+    let Ok(val) = plist::Value::from_file(&plist_path) else {
+        return (None, None, None);
+    };
+    let Some(dict) = val.as_dictionary() else {
+        return (None, None, None);
+    };
+    let display_name = dict
+        .get("CFBundleDisplayName")
+        .or_else(|| dict.get("CFBundleName"))
+        .and_then(plist::Value::as_string)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let bundle_id = dict
+        .get("CFBundleIdentifier")
+        .and_then(plist::Value::as_string)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let version = dict
+        .get("CFBundleShortVersionString")
+        .or_else(|| dict.get("CFBundleVersion"))
+        .and_then(plist::Value::as_string)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    (display_name, bundle_id, version)
 }
 
 fn parse_macos_df(output: &str, mount_point: &str) -> DiskVolumeInfo {
@@ -1904,5 +2542,27 @@ Listed by owning process:
         assert_eq!(vol.total_bytes, 482_797_652 * 1024);
         assert_eq!(vol.available_bytes, 37_787_200 * 1024);
         assert_eq!(vol.used_bytes, (482_797_652 - 37_787_200) * 1024);
+
+        let (swap_used, swap_total) =
+            parse_swap_usage("total = 5120.00M  used = 4302.31M  free = 817.69M  (encrypted)");
+        assert!(swap_total > 5_000_000_000);
+        assert!(swap_used > 4_000_000_000);
+
+        assert_eq!(
+            parse_memory_pressure_free_pct("System-wide memory free percentage: 65%"),
+            Some(65)
+        );
+
+        let proxy = parse_macos_proxy(
+            "HTTPEnable : 1\nHTTPPort : 7897\nHTTPProxy : 127.0.0.1\nSOCKSEnable : 1\nSOCKSPort : 7897\nSOCKSProxy : 127.0.0.1\n",
+        );
+        assert_eq!(proxy.as_deref(), Some("127.0.0.1:7897 (HTTP/SOCKS)"));
+
+        let (bat_disp, ac_disp, lpm) = parse_pmset_power_policy(
+            "Battery Power:\n lowpowermode 1\n displaysleep 5\nAC Power:\n displaysleep 15\n",
+        );
+        assert_eq!(bat_disp, Some(5));
+        assert_eq!(ac_disp, Some(15));
+        assert_eq!(lpm, Some(true));
     }
 }

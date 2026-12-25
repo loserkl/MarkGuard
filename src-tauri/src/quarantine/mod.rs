@@ -1,10 +1,14 @@
 use std::fs;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::safety::is_protected_path;
+
+/// Max file size for computing SHA-256 on quarantine (512 MB). Larger archives/DMGs move instantly via rename.
+const MAX_HASH_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Reversible quarantine storage (`~/.mavltguard/quarantine/<rollback_id>/`).
 /// Guarantees MavltGuard never performs silent destructive `rm -rf`.
@@ -57,10 +61,13 @@ impl QuarantineVault {
         let dest = slot_dir.join(file_name);
 
         let (sha256, size_bytes) = if source.is_file() {
-            let bytes = fs::read(source)?;
-            let mut hasher = Sha256::new();
-            hasher.update(&bytes);
-            (Some(hex::encode(hasher.finalize())), bytes.len() as u64)
+            let len = fs::metadata(source)?.len();
+            let digest = if len <= MAX_HASH_FILE_BYTES {
+                Some(compute_file_sha256(source)?)
+            } else {
+                None
+            };
+            (digest, len)
         } else {
             (None, dir_size_bytes(source))
         };
@@ -100,10 +107,7 @@ impl QuarantineVault {
         }
         if let Some(expected) = expected_sha256 {
             if quarantine_path.is_file() {
-                let bytes = fs::read(quarantine_path)?;
-                let mut hasher = Sha256::new();
-                hasher.update(&bytes);
-                let actual = hex::encode(hasher.finalize());
+                let actual = compute_file_sha256(quarantine_path)?;
                 if actual != expected {
                     return Err(GuardError::QuarantineFailed(
                         "隔离文件 SHA-256 校验不一致，已中止还原".to_string(),
@@ -155,6 +159,21 @@ impl QuarantineVault {
         }
         (count, size)
     }
+}
+
+fn compute_file_sha256(path: &Path) -> GuardResult<String> {
+    let file = fs::File::open(path)?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn move_entry_safely(src: &Path, dst: &Path) -> GuardResult<()> {

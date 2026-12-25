@@ -408,6 +408,7 @@ mod tests {
             sentinel_enabled: true,
             upload_alert_mb_per_min: 20,
             trusted_labels: vec!["com.example.trusted".into()],
+            show_menubar_metrics: true,
         };
         db.save_preferences(&prefs).unwrap();
         let loaded = db.load_preferences().unwrap();

@@ -101,7 +101,7 @@ pub fn is_protected_path(path: &Path, home_dir: Option<&Path>) -> bool {
         if path == home {
             return true;
         }
-        // Protect top-level Library folders themselves (only children inside may be targeted)
+        // Protect top-level Library and user home directories themselves (only children inside may be targeted)
         for direct_protected in [
             "Library",
             "Library/Application Support",
@@ -113,6 +113,10 @@ pub fn is_protected_path(path: &Path, home_dir: Option<&Path>) -> bool {
             "Desktop",
             "Documents",
             "Downloads",
+            "Applications",
+            "Movies",
+            "Music",
+            "Pictures",
         ] {
             if path == home.join(direct_protected) {
                 return true;
@@ -120,6 +124,14 @@ pub fn is_protected_path(path: &Path, home_dir: Option<&Path>) -> bool {
         }
     }
     let lower = raw.to_ascii_lowercase();
+    let trimmed = lower.trim_end_matches('/');
+    if trimmed == "/applications"
+        || trimmed == "/users"
+        || trimmed.starts_with("/system/applications")
+        || trimmed.ends_with("/mavltguard.app")
+    {
+        return true;
+    }
     PROTECTED_PATH_PREFIXES.iter().any(|p| lower.starts_with(p))
 }
 

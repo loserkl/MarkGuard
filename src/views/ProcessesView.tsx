@@ -39,6 +39,7 @@ import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'ports' | 'sleep'
 type BucketFilter = 'all' | ProcessBucketKey
+type PortFilter = 'all' | 'exposed' | 'local'
 type SortBy = 'memory' | 'cpu' | 'name'
 type DrawerTab = 'about' | 'children'
 
@@ -69,6 +70,7 @@ export function ProcessesView({
 }: ProcessesViewProps) {
   const [tab, setTab] = useState<SubTab>('apps')
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all')
+  const [portFilter, setPortFilter] = useState<PortFilter>('all')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [sortBy, setSortBy] = useState<SortBy>('memory')
   const [query, setQuery] = useState('')
@@ -159,17 +161,29 @@ export function ProcessesView({
     return filteredGroups.find((g) => g.groupId === selectedGroupId) ?? filteredGroups[0]
   }, [filteredGroups, selectedGroupId])
 
+  const portCounts = useMemo(() => {
+    const list = snapshot?.ports ?? []
+    return {
+      all: list.length,
+      exposed: list.filter((p) => p.risk === 'warn' || p.risk === 'danger').length,
+      local: list.filter((p) => p.risk === 'safe').length
+    }
+  }, [snapshot])
+
   const filteredPorts = useMemo(() => {
     const list = snapshot?.ports ?? []
-    if (!q) return list
-    return list.filter(
-      (p) =>
+    return list.filter((p) => {
+      if (portFilter === 'exposed' && p.risk !== 'warn' && p.risk !== 'danger') return false
+      if (portFilter === 'local' && p.risk !== 'safe') return false
+      if (!q) return true
+      return (
         String(p.port).includes(q) ||
         p.processName.toLowerCase().includes(q) ||
         p.bindAddress.toLowerCase().includes(q) ||
         String(p.pid).includes(q)
-    )
-  }, [snapshot, q])
+      )
+    })
+  }, [snapshot, portFilter, q])
 
   const portSections = useMemo(() => buildPortSections(filteredPorts), [filteredPorts])
 
@@ -323,6 +337,34 @@ export function ProcessesView({
                   </button>
                 )
               })}
+
+            {tab === 'ports' &&
+              (
+                [
+                  ['all', '全部端口', portCounts.all],
+                  ['exposed', '对外暴露', portCounts.exposed],
+                  ['local', '仅本机访问', portCounts.local]
+                ] as const
+              ).map(([key, label, count]) => {
+                const active = portFilter === key
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setPortFilter(key)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-colors mg-focus tabular-nums ${
+                      active
+                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                  </button>
+                )
+              })}
           </div>
         </div>
 
@@ -393,6 +435,9 @@ export function ProcessesView({
                                         {group.displayName}
                                       </span>
                                       <Badge tone="neutral">{group.category}</Badge>
+                                      {group.totalCpuPercent >= 35 && (
+                                        <Badge tone="warn">高负载</Badge>
+                                      )}
                                       {group.isProtected && (
                                         <Lock
                                           className="h-3 w-3 shrink-0 text-ink-tertiary"
@@ -695,6 +740,29 @@ export function ProcessesView({
                           </div>
                         </div>
                       )}
+
+                      {activeGroup.processes[0]?.command && (
+                        <div className="border-t border-line-hairline pt-5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-sm font-semibold text-ink-primary">启动命令</h3>
+                            <IconButton
+                              label="复制启动命令"
+                              onClick={() =>
+                                copyValue('cmd', activeGroup.processes[0]?.command ?? '')
+                              }
+                            >
+                              {copiedKey === 'cmd' ? (
+                                <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              )}
+                            </IconButton>
+                          </div>
+                          <div className="max-h-28 overflow-y-auto rounded-sm border border-line bg-subtle p-3 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
+                            {activeGroup.processes[0].command}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="divide-y divide-line-hairline">
@@ -763,7 +831,20 @@ export function ProcessesView({
                           if (p) onRevealPath(p)
                         }}
                       >
-                        在访达中显示
+                        访达显示
+                      </Button>
+                      <Button
+                        size="md"
+                        variant="danger"
+                        onClick={() =>
+                          setConfirmTarget({
+                            pid: activeGroup.processes[0]?.pid ?? 0,
+                            name: activeGroup.displayName,
+                            force: true
+                          })
+                        }
+                      >
+                        强制结束
                       </Button>
                       <Button
                         size="md"
@@ -886,9 +967,13 @@ export function ProcessesView({
 
       <ConfirmDialog
         open={!!confirmTarget}
-        title="确认退出进程"
-        description={`将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM）。请确认其中没有未保存的内容。`}
-        confirmLabel="退出进程"
+        title={confirmTarget?.force ? '确认强制结束进程' : '确认退出进程'}
+        description={
+          confirmTarget?.force
+            ? `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送强制终止信号（SIGKILL），适合软件彻底卡死无响应时使用，未保存内容将丢失。`
+            : `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM）。请确认其中没有未保存的内容。`
+        }
+        confirmLabel={confirmTarget?.force ? '强制结束' : '退出进程'}
         danger
         busy={busyStop}
         onConfirm={handleConfirmStop}

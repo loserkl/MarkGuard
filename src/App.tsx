@@ -30,7 +30,9 @@ import type {
   AppResidueGroup,
   BatteryPowerSnapshot,
   CheckupReport,
+  DirectoryUsageSnapshot,
   HardwareProfile,
+  InstalledAppSummary,
   NavView,
   NetworkRadarSnapshot,
   ProcessesAndPortsSnapshot,
@@ -65,12 +67,12 @@ const MONITOR_NAV: { id: NavView; label: string; subtitle: string }[] = [
 ]
 
 const CLEANUP_NAV: { id: NavView; label: string; subtitle: string }[] = [
-  { id: 'storage', label: '存储清理', subtitle: '软件缓存、开发产物与大文件清理' },
-  { id: 'startup', label: '启动项', subtitle: '开机启动管理与卸载残留清理' }
+  { id: 'storage', label: '空间清理', subtitle: '智能缓存清理、空间透视与大文件查找' },
+  { id: 'startup', label: '应用与启动项', subtitle: '应用完整卸载、开机启动与残留清理' }
 ]
 
 const SYSTEM_NAV: { id: NavView; label: string; subtitle: string }[] = [
-  { id: 'toolbox', label: '硬件与工具', subtitle: '本机硬件配置与常用快捷维护' },
+  { id: 'toolbox', label: '本机工具箱', subtitle: '本机硬件配置与日常快捷维护' },
   { id: 'audit', label: '隔离箱与设置', subtitle: '恢复备份文件、变更记录与偏好' }
 ]
 
@@ -81,7 +83,8 @@ const DEFAULT_PREFS: AppPreferences = {
   pollIntervalSec: 5,
   sentinelEnabled: true,
   uploadAlertMbPerMin: 10,
-  trustedLabels: []
+  trustedLabels: [],
+  showMenubarMetrics: true
 }
 
 function NavIcon({ id, active }: { id: NavView; active?: boolean }) {
@@ -125,6 +128,9 @@ export function App() {
 
   const [focusGroupId, setFocusGroupId] = useState<string | null>(null)
   const [focusProcessTab, setFocusProcessTab] = useState<'apps' | 'ports' | 'sleep' | null>(null)
+  const [focusStartupSubTab, setFocusStartupSubTab] = useState<'apps' | 'startup' | 'residue' | null>(
+    null
+  )
   const [focusStartupId, setFocusStartupId] = useState<string | null>(null)
   const [focusStartupFilter, setFocusStartupFilter] = useState<
     'all' | 'running' | 'orphan' | 'user' | null
@@ -136,7 +142,11 @@ export function App() {
   const [processesSnap, setProcessesSnap] = useState<ProcessesAndPortsSnapshot | null>(null)
   const [batterySnap, setBatterySnap] = useState<BatteryPowerSnapshot | null>(null)
   const [storageSnap, setStorageSnap] = useState<StorageInsightSnapshot | null>(null)
+  const [dirSnap, setDirSnap] = useState<DirectoryUsageSnapshot | null>(null)
+  const [largeScope, setLargeScope] = useState<string>('downloads_desktop')
+  const [minLargeMb, setMinLargeMb] = useState<number>(30)
   const [hardwareProfile, setHardwareProfile] = useState<HardwareProfile | null>(null)
+  const [installedApps, setInstalledApps] = useState<InstalledAppSummary[]>([])
   const [startupItems, setStartupItems] = useState<StartupItem[]>([])
   const [residueGroups, setResidueGroups] = useState<AppResidueGroup[]>([])
   const [networkSnap, setNetworkSnap] = useState<NetworkRadarSnapshot | null>(null)
@@ -147,7 +157,9 @@ export function App() {
   const [loadingProcesses, setLoadingProcesses] = useState(false)
   const [loadingBattery, setLoadingBattery] = useState(false)
   const [loadingStorage, setLoadingStorage] = useState(false)
+  const [loadingDir, setLoadingDir] = useState(false)
   const [loadingHardware, setLoadingHardware] = useState(false)
+  const [loadingApps, setLoadingApps] = useState(false)
   const [loadingStartup, setLoadingStartup] = useState(false)
   const [loadingResidue, setLoadingResidue] = useState(false)
   const [loadingNetwork, setLoadingNetwork] = useState(false)
@@ -257,15 +269,48 @@ export function App() {
     [notify]
   )
 
-  const loadStorage = useCallback(async () => {
-    setLoadingStorage(true)
+  const loadStorage = useCallback(
+    async (scopeOverride?: string, minMbOverride?: number) => {
+      setLoadingStorage(true)
+      try {
+        const snap = await guardApi.scanStorageInsights(
+          minMbOverride ?? minLargeMb,
+          scopeOverride ?? largeScope
+        )
+        setStorageSnap(snap)
+      } catch (err) {
+        notify('danger', extractErrorMessage(err))
+      } finally {
+        setLoadingStorage(false)
+      }
+    },
+    [notify, minLargeMb, largeScope]
+  )
+
+  const loadDirectoryUsage = useCallback(
+    async (path?: string) => {
+      setLoadingDir(true)
+      try {
+        const snap = await guardApi.inspectDirectoryUsage(path)
+        setDirSnap(snap)
+      } catch (err) {
+        notify('danger', extractErrorMessage(err))
+      } finally {
+        setLoadingDir(false)
+      }
+    },
+    [notify]
+  )
+
+  const loadInstalledApps = useCallback(async () => {
+    setLoadingApps(true)
     try {
-      const snap = await guardApi.scanStorageInsights()
-      setStorageSnap(snap)
+      const list = await guardApi.listInstalledApps()
+      setInstalledApps(list)
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     } finally {
-      setLoadingStorage(false)
+      setLoadingApps(false)
     }
   }, [notify])
 
@@ -377,7 +422,10 @@ export function App() {
     else if (view === 'battery' && !batterySnap) loadBattery(false)
     else if (view === 'storage' && !storageSnap) loadStorage()
     else if (view === 'toolbox' && !hardwareProfile) loadHardware()
-    else if (view === 'startup' && startupItems.length === 0) loadStartup()
+    else if (view === 'startup') {
+      if (installedApps.length === 0) loadInstalledApps()
+      if (startupItems.length === 0) loadStartup()
+    }
     else if (view === 'network' && !networkSnap) loadNetwork(false)
     else if (view === 'audit') loadAudit()
   }, [
@@ -386,12 +434,14 @@ export function App() {
     batterySnap,
     storageSnap,
     hardwareProfile,
+    installedApps.length,
     startupItems.length,
     networkSnap,
     loadProcesses,
     loadBattery,
     loadStorage,
     loadHardware,
+    loadInstalledApps,
     loadStartup,
     loadNetwork,
     loadAudit
@@ -409,7 +459,7 @@ export function App() {
         } else if (view === 'processes') {
           await loadProcesses(true)
         } else if (view === 'battery') {
-          await loadBattery(true)
+          await Promise.all([loadBattery(true), loadProcesses(true)])
         } else if (view === 'network') {
           await loadNetwork(true)
         }
@@ -434,19 +484,24 @@ export function App() {
     }
   }
 
-  const handleSetKeepAwake = async (enabled: boolean, durationMinutes: number | null) => {
+  const handleSetKeepAwake = async (
+    enabled: boolean,
+    durationMinutes: number | null,
+    mode: 'display' | 'system' = 'display'
+  ) => {
     try {
-      const snap = await guardApi.setKeepAwake(enabled, durationMinutes)
+      const snap = await guardApi.setKeepAwake(enabled, durationMinutes, mode)
       setBatterySnap(snap)
       if (hardwareProfile) {
         setHardwareProfile({ ...hardwareProfile, caffeinateActive: snap.caffeinateActive })
       }
+      const modeLabel = mode === 'system' ? '后台常驻防休眠' : '保持亮屏防休眠'
       notify(
         'ok',
         enabled
           ? durationMinutes
-            ? `已开启防休眠（${durationMinutes} 分钟）`
-            : '已开启持续防休眠'
+            ? `已开启${modeLabel}（${durationMinutes} 分钟）`
+            : `已开启持续${modeLabel}`
           : '已关闭防休眠'
       )
     } catch (err) {
@@ -454,16 +509,28 @@ export function App() {
     }
   }
 
-  const handleRunLaptopTool = async (action: string, flag?: boolean) => {
+  const handleRunLaptopTool = async (action: string, flag?: boolean, value?: string) => {
     try {
-      const res = await guardApi.runLaptopTool(action, flag)
+      const res = await guardApi.runLaptopTool(action, flag, value)
       notify('ok', res.message)
-      if (res.showHiddenFiles !== null && hardwareProfile) {
-        setHardwareProfile({ ...hardwareProfile, showHiddenFiles: res.showHiddenFiles })
-      }
+      setHardwareProfile((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          showHiddenFiles: res.showHiddenFiles ?? prev.showHiddenFiles,
+          showDesktopIcons: res.showDesktopIcons ?? prev.showDesktopIcons,
+          screenshotFormat: res.screenshotFormat ?? prev.screenshotFormat
+        }
+      })
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
+  }
+
+  const handleChangeLargeFilter = (nextScope: string, nextMinMb: number) => {
+    setLargeScope(nextScope)
+    setMinLargeMb(nextMinMb)
+    void loadStorage(nextScope, nextMinMb)
   }
 
   const handleDisableStartup = async (itemId: string) => {
@@ -509,6 +576,17 @@ export function App() {
     }
   }
 
+  const handlePurgeAllQuarantined = async () => {
+    try {
+      const [count, bytes] = await guardApi.purgeAllQuarantined()
+      notify('ok', `已永久清空 ${count} 项隔离记录，释放 ${formatBytes(bytes)} 空间`)
+      await loadAudit()
+      await loadOverview()
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
   const handleDismissEvent = async (eventId: string) => {
     try {
       await guardApi.dismissSentinelEvent(eventId)
@@ -546,11 +624,13 @@ export function App() {
       void loadProcesses(false)
     } else if (view === 'battery') {
       void loadBattery(false)
+      void loadProcesses(true)
     } else if (view === 'storage') {
       void loadStorage()
     } else if (view === 'toolbox') {
       void loadHardware()
     } else if (view === 'startup') {
+      void loadInstalledApps()
       void loadStartup()
     } else if (view === 'network') {
       void loadNetwork(false)
@@ -577,7 +657,13 @@ export function App() {
     setPaletteOpen(false)
   }
 
-  const jumpToStartup = (itemId?: string, filter?: 'all' | 'running' | 'orphan' | 'user') => {
+  const jumpToStartup = (
+    itemId?: string,
+    filter?: 'all' | 'running' | 'orphan' | 'user',
+    subTab?: 'apps' | 'startup' | 'residue'
+  ) => {
+    if (subTab) setFocusStartupSubTab(subTab)
+    else setFocusStartupSubTab('startup')
     if (itemId) setFocusStartupId(itemId)
     if (filter) setFocusStartupFilter(filter)
     setView('startup')
@@ -705,8 +791,8 @@ export function App() {
 
             <nav className="flex-1 space-y-4 overflow-y-auto px-3" aria-label="主导航">
               {renderNavSection(null, MONITOR_NAV)}
-              {renderNavSection('空间与启动', CLEANUP_NAV)}
-              {renderNavSection('工具与设置', SYSTEM_NAV)}
+              {renderNavSection('空间与应用', CLEANUP_NAV)}
+              {renderNavSection('维护与安全', SYSTEM_NAV)}
             </nav>
 
             <div className="mt-auto px-3 pb-3.5 pt-2">
@@ -839,7 +925,8 @@ export function App() {
                 onNavigate={setView}
                 onOpenApp={jumpToApp}
                 onOpenPorts={jumpToPorts}
-                onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan')}
+                onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
+                onOpenAppUninstaller={() => jumpToStartup(undefined, undefined, 'apps')}
               />
             )}
             {view === 'processes' && (
@@ -862,16 +949,24 @@ export function App() {
             {view === 'battery' && (
               <BatteryView
                 snapshot={batterySnap}
+                topAppGroups={processesSnap?.groups ?? []}
                 loading={loadingBattery}
                 onRefresh={() => void loadBattery(false)}
+                onOpenApp={jumpToApp}
                 onSetKeepAwake={handleSetKeepAwake}
               />
             )}
             {view === 'storage' && (
               <StorageView
                 snapshot={storageSnap}
+                dirSnapshot={dirSnap}
                 loading={loadingStorage}
-                onRefresh={loadStorage}
+                loadingDir={loadingDir}
+                largeScope={largeScope}
+                minLargeMb={minLargeMb}
+                onChangeLargeFilter={handleChangeLargeFilter}
+                onRefresh={() => void loadStorage()}
+                onInspectDir={(p) => void loadDirectoryUsage(p)}
                 onQuarantinePaths={handleQuarantineResidues}
                 onRevealPath={handleRevealPath}
               />
@@ -888,16 +983,21 @@ export function App() {
             )}
             {view === 'startup' && (
               <StartupView
+                installedApps={installedApps}
                 startupItems={startupItems}
                 residueGroups={residueGroups}
+                loadingApps={loadingApps}
                 loadingStartup={loadingStartup}
                 loadingResidue={loadingResidue}
+                initialSubTab={focusStartupSubTab}
                 initialStartupId={focusStartupId}
                 initialFilter={focusStartupFilter}
                 onClearInitialFocus={() => {
+                  setFocusStartupSubTab(null)
                   setFocusStartupId(null)
                   setFocusStartupFilter(null)
                 }}
+                onRefreshApps={loadInstalledApps}
                 onRefreshStartup={loadStartup}
                 onScanResidues={loadResidues}
                 onDisableStartup={handleDisableStartup}
@@ -927,6 +1027,7 @@ export function App() {
                 diagnostics={diagnostics}
                 onRollback={handleRollback}
                 onPurgeRecord={handlePurgeRecord}
+                onPurgeAll={handlePurgeAllQuarantined}
                 onDismissEvent={handleDismissEvent}
                 onSavePrefs={handleSavePrefs}
               />

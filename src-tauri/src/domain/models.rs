@@ -19,6 +19,10 @@ pub struct SystemOverview {
     pub memory_used_bytes: u64,
     pub memory_total_bytes: u64,
     pub memory_percent: f32,
+    pub swap_used_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub memory_pressure_percent: u8,
+    pub memory_pressure_level: String,
     pub process_count: usize,
     pub app_group_count: usize,
     pub listening_port_count: usize,
@@ -36,6 +40,7 @@ pub struct SystemOverview {
     pub disk_used_bytes: u64,
     pub disk_total_bytes: u64,
     pub disk_available_bytes: u64,
+    pub proxy_summary: Option<String>,
     pub captured_at: String,
 }
 
@@ -229,6 +234,8 @@ pub struct NetworkRadarSnapshot {
     pub proxy_connection_count: usize,
     pub byte_counters_available: bool,
     pub collector_note: String,
+    pub local_ip: String,
+    pub proxy_summary: Option<String>,
     pub apps: Vec<NetworkAppSummary>,
     pub captured_at: String,
 }
@@ -296,6 +303,10 @@ pub struct RollbackRecord {
     pub updated_at: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
@@ -304,6 +315,8 @@ pub struct AppPreferences {
     pub sentinel_enabled: bool,
     pub upload_alert_mb_per_min: u32,
     pub trusted_labels: Vec<String>,
+    #[serde(default = "default_true")]
+    pub show_menubar_metrics: bool,
 }
 
 impl Default for AppPreferences {
@@ -314,6 +327,7 @@ impl Default for AppPreferences {
             sentinel_enabled: true,
             upload_alert_mb_per_min: 10,
             trusted_labels: Vec::new(),
+            show_menubar_metrics: true,
         }
     }
 }
@@ -363,7 +377,11 @@ pub struct BatteryPowerSnapshot {
     pub time_remaining_mins: Option<u32>,
     pub thermal_status: String,
     pub caffeinate_active: bool,
+    pub caffeinate_mode: String,
     pub caffeinate_remaining_secs: Option<u64>,
+    pub battery_display_sleep_mins: Option<u32>,
+    pub ac_display_sleep_mins: Option<u32>,
+    pub low_power_mode: Option<bool>,
     pub sleep_assertions: Vec<SleepAssertion>,
 }
 
@@ -379,6 +397,14 @@ pub struct DiskVolumeInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct StorageCleanItem {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StorageCleanCategory {
     pub id: String,
     pub name: String,
@@ -389,6 +415,7 @@ pub struct StorageCleanCategory {
     pub safe_by_default: bool,
     pub caution_note: Option<String>,
     pub clean_paths: Vec<String>,
+    pub entries: Vec<StorageCleanItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -413,17 +440,60 @@ pub struct StorageInsightSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DirectoryUsageEntry {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub share_percent: f32,
+    pub is_dir: bool,
+    pub is_protected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryUsageSnapshot {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub display_name: String,
+    pub total_bytes: u64,
+    pub entries: Vec<DirectoryUsageEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledAppSummary {
+    pub id: String,
+    pub name: String,
+    pub bundle_id: Option<String>,
+    pub version: Option<String>,
+    pub app_path: String,
+    pub app_size_bytes: u64,
+    pub data_size_bytes: u64,
+    pub total_size_bytes: u64,
+    pub is_running: bool,
+    pub can_uninstall: bool,
+    pub related_entries: Vec<ResidueEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HardwareProfile {
     pub chip_brand: String,
     pub model_identifier: String,
     pub model_friendly: String,
     pub cpu_cores: usize,
     pub memory_total_bytes: u64,
+    pub swap_used_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub memory_pressure_level: String,
     pub os_version: String,
     pub host_name: String,
     pub uptime_secs: u64,
     pub local_ip: String,
+    pub proxy_summary: Option<String>,
     pub show_hidden_files: bool,
+    pub show_desktop_icons: bool,
+    pub screenshot_format: String,
     pub caffeinate_active: bool,
     pub dns_flush_command: String,
 }
@@ -434,4 +504,6 @@ pub struct LaptopToolResult {
     pub ok: bool,
     pub message: String,
     pub show_hidden_files: Option<bool>,
+    pub show_desktop_icons: Option<bool>,
+    pub screenshot_format: Option<String>,
 }

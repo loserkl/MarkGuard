@@ -11,6 +11,7 @@ import {
   Info,
   KeyRound,
   Layers,
+  Package,
   PowerOff,
   RefreshCw,
   Search,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react'
 import { buildStartupSections } from '../lib/classify'
 import { formatBytes, residueKindLabel, startupScopeLabel } from '../lib/format'
-import type { AppResidueGroup, StartupItem } from '../lib/types'
+import type { AppResidueGroup, InstalledAppSummary, StartupItem } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -30,18 +31,22 @@ import { IconButton } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type SubTab = 'startup' | 'residue'
+type SubTab = 'apps' | 'startup' | 'residue'
 type StartupFilter = 'all' | 'running' | 'orphan' | 'user'
 type DrawerTab = 'about' | 'files'
 
 interface StartupViewProps {
+  installedApps: InstalledAppSummary[]
   startupItems: StartupItem[]
   residueGroups: AppResidueGroup[]
+  loadingApps: boolean
   loadingStartup: boolean
   loadingResidue: boolean
+  initialSubTab?: SubTab | null
   initialStartupId?: string | null
   initialFilter?: StartupFilter | null
   onClearInitialFocus?: () => void
+  onRefreshApps: () => void
   onRefreshStartup: () => void
   onScanResidues: () => void
   onDisableStartup: (itemId: string) => Promise<void>
@@ -60,13 +65,17 @@ function buildSafeSystemCleanupCmd(item: StartupItem): string {
 }
 
 export function StartupView({
+  installedApps,
   startupItems,
   residueGroups,
+  loadingApps,
   loadingStartup,
   loadingResidue,
+  initialSubTab,
   initialStartupId,
   initialFilter,
   onClearInitialFocus,
+  onRefreshApps,
   onRefreshStartup,
   onScanResidues,
   onDisableStartup,
@@ -74,35 +83,67 @@ export function StartupView({
   onRevealPath,
   onNotify
 }: StartupViewProps) {
-  const [tab, setTab] = useState<SubTab>('startup')
+  const [tab, setTab] = useState<SubTab>('apps')
   const [filter, setFilter] = useState<StartupFilter>('all')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null)
   const [selectedStartupId, setSelectedStartupId] = useState<string | null>(null)
   const [selectedResidueId, setSelectedResidueId] = useState<string | null>(null)
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [confirmStartup, setConfirmStartup] = useState<StartupItem | null>(null)
-  const [confirmResidueGroup, setConfirmResidueGroup] = useState<{
+  const [confirmQuarantine, setConfirmQuarantine] = useState<{
     appName: string
     paths: string[]
     totalBytes: number
+    includesBundle?: boolean
   } | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!initialStartupId && !initialFilter) return
-    setTab('startup')
+    if (!initialSubTab && !initialStartupId && !initialFilter) return
+    if (initialSubTab) {
+      setTab(initialSubTab)
+      if (initialSubTab === 'apps' && installedApps.length === 0) onRefreshApps()
+      if (initialSubTab === 'residue' && residueGroups.length === 0) onScanResidues()
+    } else if (initialStartupId || initialFilter) {
+      setTab('startup')
+    }
     if (initialFilter) setFilter(initialFilter)
     if (initialStartupId) {
       setFilter('all')
       setSelectedStartupId(initialStartupId)
     }
     onClearInitialFocus?.()
-  }, [initialStartupId, initialFilter, onClearInitialFocus])
+  }, [
+    initialSubTab,
+    initialStartupId,
+    initialFilter,
+    installedApps.length,
+    residueGroups.length,
+    onRefreshApps,
+    onScanResidues,
+    onClearInitialFocus
+  ])
 
   const q = query.trim().toLowerCase()
+
+  const filteredApps = useMemo(() => {
+    if (!q) return installedApps
+    return installedApps.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        (a.bundleId?.toLowerCase().includes(q) ?? false) ||
+        a.appPath.toLowerCase().includes(q)
+    )
+  }, [installedApps, q])
+
+  const activeInstalledApp = useMemo(() => {
+    if (filteredApps.length === 0) return null
+    return filteredApps.find((a) => a.id === selectedAppId) ?? filteredApps[0]
+  }, [filteredApps, selectedAppId])
 
   const counts = useMemo(
     () => ({
@@ -161,6 +202,17 @@ export function StartupView({
     setSelectedPaths((prev) => ({ ...prev, [path]: !current }))
   }
 
+  const selectAppMode = (app: InstalledAppSummary, mode: 'full' | 'cache_only') => {
+    setSelectedPaths((prev) => {
+      const next = { ...prev }
+      next[app.appPath] = mode === 'full' && app.canUninstall
+      for (const e of app.relatedEntries) {
+        next[e.path] = mode === 'full' ? true : e.defaultSelected
+      }
+      return next
+    })
+  }
+
   const copyText = async (key: string, text: string, toastText?: string) => {
     await navigator.clipboard.writeText(text)
     setCopiedKey(key)
@@ -180,17 +232,21 @@ export function StartupView({
   }
 
   const handleConfirmQuarantine = async () => {
-    if (!confirmResidueGroup) return
+    if (!confirmQuarantine) return
     setBusy(true)
     try {
-      await onQuarantineResidues(confirmResidueGroup.appName, confirmResidueGroup.paths)
-      setConfirmResidueGroup(null)
+      await onQuarantineResidues(confirmQuarantine.appName, confirmQuarantine.paths)
+      setConfirmQuarantine(null)
+      if (tab === 'apps') onRefreshApps()
+      else if (tab === 'residue') onScanResidues()
     } finally {
       setBusy(false)
     }
   }
 
   const systemCleanupCmd = activeStartup ? buildSafeSystemCleanupCmd(activeStartup) : ''
+  const activeLoading =
+    tab === 'apps' ? loadingApps : tab === 'startup' ? loadingStartup : loadingResidue
 
   return (
     <div className="flex h-full overflow-hidden bg-window">
@@ -198,14 +254,24 @@ export function StartupView({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="shrink-0 px-6 pt-5">
           <div className="flex items-center justify-between gap-4">
-            <h1 className="font-display text-xl font-semibold text-ink-primary">启动项</h1>
+            <h1 className="font-display text-xl font-semibold text-ink-primary">应用与启动项</h1>
             <IconButton
-              label={tab === 'startup' ? '重新扫描启动项' : '重新扫描卸载残留'}
-              onClick={tab === 'startup' ? onRefreshStartup : onScanResidues}
-              disabled={tab === 'startup' ? loadingStartup : loadingResidue}
+              label={
+                tab === 'apps'
+                  ? '重新扫描已安装应用'
+                  : tab === 'startup'
+                    ? '重新扫描启动项'
+                    : '重新扫描卸载残留'
+              }
+              onClick={() => {
+                if (tab === 'apps') onRefreshApps()
+                else if (tab === 'startup') onRefreshStartup()
+                else onScanResidues()
+              }}
+              disabled={activeLoading}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${(tab === 'startup' ? loadingStartup : loadingResidue) ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 ${activeLoading ? 'animate-spin' : ''}`}
                 strokeWidth={1.75}
               />
             </IconButton>
@@ -213,13 +279,20 @@ export function StartupView({
 
           <UnderlineTabs
             className="mt-2.5"
-            ariaLabel="切换开机启动与卸载残留"
+            ariaLabel="切换应用卸载、开机启动与卸载残留"
             value={tab}
             onChange={(next) => {
               setTab(next)
+              if (next === 'apps' && installedApps.length === 0) onRefreshApps()
               if (next === 'residue' && residueGroups.length === 0) onScanResidues()
             }}
             options={[
+              {
+                value: 'apps',
+                label: '应用卸载',
+                count: installedApps.length,
+                icon: <Package className="h-3.5 w-3.5" strokeWidth={1.75} />
+              },
               {
                 value: 'startup',
                 label: '开机启动',
@@ -245,8 +318,10 @@ export function StartupView({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="筛选软件名或标识…"
-                className="h-8 w-52 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                placeholder={
+                  tab === 'apps' ? '筛选已安装应用名称或标识…' : '筛选软件名或服务标识…'
+                }
+                className="h-8 w-56 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
               />
             </div>
 
@@ -281,7 +356,63 @@ export function StartupView({
           </div>
         </div>
 
-        {/* Tab 1: Startup Table */}
+        {/* Tab 1: Full App Uninstaller */}
+        {tab === 'apps' && (
+          <div className="mg-scroll-pane flex-1 border-t border-line">
+            {loadingApps && installedApps.length === 0 ? (
+              <div className="py-16 text-center text-xs text-ink-tertiary">
+                正在扫描已安装应用及其关联配置、缓存目录…
+              </div>
+            ) : filteredApps.length === 0 ? (
+              <EmptyState
+                icon={<Package className="h-5 w-5" strokeWidth={1.75} />}
+                title="未找到匹配的已安装应用"
+                description="可清空搜索条件或点击右上角重新扫描。"
+              />
+            ) : (
+              <div className="divide-y divide-line-hairline">
+                {filteredApps.map((app) => {
+                  const selected = activeInstalledApp?.id === app.id
+                  return (
+                    <div
+                      key={app.id}
+                      data-composite-row="true"
+                      onClick={() => setSelectedAppId(app.id)}
+                      className={`flex h-14 cursor-pointer items-center justify-between gap-3 px-6 transition-colors ${
+                        selected ? 'mg-row-selected' : 'hover:bg-hover'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <AppGlyph name={app.name} category="应用" iconPath={app.appPath} size="sm" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-ink-primary">
+                              {app.name}
+                            </span>
+                            {app.version && <Badge tone="neutral">v{app.version}</Badge>}
+                            {app.isRunning && <Badge tone="safe">运行中</Badge>}
+                          </div>
+                          <div className="truncate text-2xs text-ink-tertiary font-num">
+                            本体 {formatBytes(app.appSizeBytes)}
+                            {app.relatedEntries.length > 0
+                              ? ` · 关联数据 ${formatBytes(app.dataSizeBytes)} (${app.relatedEntries.length} 项)`
+                              : ' · 无额外关联缓存'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <span className="shrink-0 font-num text-xs font-semibold text-ink-primary">
+                        {formatBytes(app.totalSizeBytes)}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 2: Startup Table */}
         {tab === 'startup' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="mg-grid-startup h-8 shrink-0 border-y border-line bg-window pl-6 pr-8 text-2xs font-medium text-ink-tertiary select-none">
@@ -371,12 +502,12 @@ export function StartupView({
           </div>
         )}
 
-        {/* Tab 2: App Residues */}
+        {/* Tab 3: App Residues */}
         {tab === 'residue' && (
           <div className="mg-scroll-pane flex-1 border-t border-line">
             {loadingResidue && residueGroups.length === 0 ? (
               <div className="p-8 text-center text-xs text-ink-tertiary">
-                正在扫描应用目录与卸载残留…
+                正在扫描资源库中的历史卸载残留…
               </div>
             ) : filteredResidues.length === 0 ? (
               <EmptyState
@@ -430,7 +561,178 @@ export function StartupView({
 
       {/* Pure-White Right Detail Drawer */}
       <aside className="flex w-96 shrink-0 flex-col border-l border-line bg-window">
-        {tab === 'startup' ? (
+        {tab === 'apps' ? (
+          activeInstalledApp ? (
+            (() => {
+              const bundleChecked =
+                activeInstalledApp.canUninstall &&
+                isPathChecked(activeInstalledApp.appPath, true)
+              const checkedRel = activeInstalledApp.relatedEntries.filter((e) =>
+                isPathChecked(e.path, e.defaultSelected)
+              )
+              const targetPaths = [
+                ...(bundleChecked ? [activeInstalledApp.appPath] : []),
+                ...checkedRel.map((e) => e.path)
+              ]
+              const targetBytes =
+                (bundleChecked ? activeInstalledApp.appSizeBytes : 0) +
+                checkedRel.reduce((sum, e) => sum + e.sizeBytes, 0)
+
+              return (
+                <>
+                  <div className="border-b border-line px-6 pt-6 pb-4 space-y-3">
+                    <AppGlyph
+                      name={activeInstalledApp.name}
+                      category="应用"
+                      iconPath={activeInstalledApp.appPath}
+                      size="md"
+                    />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
+                          {activeInstalledApp.name}
+                        </h2>
+                        {activeInstalledApp.version && (
+                          <Badge tone="neutral">v{activeInstalledApp.version}</Badge>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
+                        {activeInstalledApp.bundleId ?? activeInstalledApp.appPath}
+                      </div>
+                    </div>
+
+                    {activeInstalledApp.isRunning && (
+                      <div className="rounded-sm border border-warn-bd bg-warn-soft px-3 py-2 text-2xs text-warn">
+                        该应用当前正在运行，卸载前建议先退出主程序，避免配置回写。
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => selectAppMode(activeInstalledApp, 'full')}
+                      >
+                        全选（完整卸载）
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => selectAppMode(activeInstalledApp, 'cache_only')}
+                      >
+                        仅清缓存（保留软件）
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="mg-scroll-pane flex-1 divide-y divide-line-hairline px-6 py-2">
+                    {/* App Bundle Row */}
+                    <div className="flex items-start justify-between gap-2 py-3">
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          disabled={!activeInstalledApp.canUninstall}
+                          checked={bundleChecked}
+                          onChange={() => togglePath(activeInstalledApp.appPath, bundleChecked)}
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <Badge tone="info">应用程序本体</Badge>
+                            <span className="font-num text-xs font-semibold text-ink-primary">
+                              {formatBytes(activeInstalledApp.appSizeBytes)}
+                            </span>
+                          </div>
+                          <div className="mt-1 font-mono-code text-2xs text-ink-tertiary break-all">
+                            {activeInstalledApp.appPath}
+                          </div>
+                        </div>
+                      </label>
+                      <IconButton
+                        label="在访达中显示"
+                        onClick={() => onRevealPath(activeInstalledApp.appPath)}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    </div>
+
+                    {/* Related Library Entries */}
+                    {activeInstalledApp.relatedEntries.map((entry) => {
+                      const checked = isPathChecked(entry.path, entry.defaultSelected)
+                      return (
+                        <div
+                          key={entry.path}
+                          className="flex items-start justify-between gap-2 py-3"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => togglePath(entry.path, checked)}
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <Badge tone="neutral">{residueKindLabel(entry.kind)}</Badge>
+                                <span className="font-num text-xs font-semibold text-ink-primary">
+                                  {formatBytes(entry.sizeBytes)}
+                                </span>
+                              </div>
+                              <div className="mt-1 font-mono-code text-2xs text-ink-tertiary break-all">
+                                {entry.path}
+                              </div>
+                              {entry.cautionNote && (
+                                <div className="mt-0.5 text-2xs text-warn">{entry.cautionNote}</div>
+                              )}
+                            </div>
+                          </label>
+                          <IconButton
+                            label="在访达中显示"
+                            onClick={() => onRevealPath(entry.path)}
+                          >
+                            <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  <div className="flex h-14 shrink-0 items-center justify-end gap-2.5 border-t border-line bg-window px-6">
+                    <Button
+                      size="md"
+                      variant="ghost"
+                      onClick={() => onRevealPath(activeInstalledApp.appPath)}
+                    >
+                      访达显示
+                    </Button>
+                    <Button
+                      size="md"
+                      variant="primary"
+                      disabled={targetPaths.length === 0}
+                      onClick={() =>
+                        setConfirmQuarantine({
+                          appName: activeInstalledApp.name,
+                          paths: targetPaths,
+                          totalBytes: targetBytes,
+                          includesBundle: bundleChecked
+                        })
+                      }
+                    >
+                      {bundleChecked ? '卸载并移入隔离箱' : '清理选中项'} (
+                      {formatBytes(targetBytes)})
+                    </Button>
+                  </div>
+                </>
+              )
+            })()
+          ) : (
+            <EmptyState
+              icon={<Package className="h-5 w-5" strokeWidth={1.75} />}
+              title="选择左侧已安装应用"
+              description="查看应用本体与散落在资源库中的关联配置、缓存文件，一键完整卸载至隔离箱。"
+            />
+          )
+        ) : tab === 'startup' ? (
           activeStartup ? (
             <>
               <div className="px-6 pt-6 pb-2">
@@ -449,9 +751,7 @@ export function StartupView({
                   </span>
                   <IconButton
                     label="复制服务标识"
-                    onClick={() =>
-                      void copyText('label', activeStartup.label, '已复制服务标识')
-                    }
+                    onClick={() => void copyText('label', activeStartup.label, '已复制服务标识')}
                   >
                     {copiedKey === 'label' ? (
                       <Check className="h-3 w-3 text-ok" strokeWidth={2} />
@@ -779,7 +1079,7 @@ export function StartupView({
                     variant="primary"
                     disabled={checkedEntries.length === 0}
                     onClick={() =>
-                      setConfirmResidueGroup({
+                      setConfirmQuarantine({
                         appName: activeResidue.appName,
                         paths: checkedEntries.map((e) => e.path),
                         totalBytes: checkedBytes
@@ -795,8 +1095,8 @@ export function StartupView({
         ) : (
           <EmptyState
             icon={<Archive className="h-5 w-5" strokeWidth={1.75} />}
-            title="选择左侧应用"
-            description="查看应用在资源库中的缓存与数据目录。"
+            title="选择左侧残留项"
+            description="查看已卸载软件在资源库中的残留目录。"
           />
         )}
       </aside>
@@ -814,15 +1114,15 @@ export function StartupView({
       />
 
       <ConfirmDialog
-        open={!!confirmResidueGroup}
-        title="确认移入隔离箱"
-        description={`将把「${confirmResidueGroup?.appName ?? ''}」选中的 ${confirmResidueGroup?.paths.length ?? 0} 项（共 ${formatBytes(confirmResidueGroup?.totalBytes ?? 0)}）移入本地隔离箱，不会直接永久删除。`}
-        detailCode={confirmResidueGroup?.paths.join('\n')}
-        confirmLabel="移入隔离箱"
+        open={!!confirmQuarantine}
+        title={confirmQuarantine?.includesBundle ? '确认卸载并移入隔离箱' : '确认移入隔离箱'}
+        description={`将把「${confirmQuarantine?.appName ?? ''}」选中的 ${confirmQuarantine?.paths.length ?? 0} 项（共 ${formatBytes(confirmQuarantine?.totalBytes ?? 0)}）移入本地隔离箱，不会直接永久删除，后悔可随时恢复。`}
+        detailCode={confirmQuarantine?.paths.join('\n')}
+        confirmLabel={confirmQuarantine?.includesBundle ? '卸载并移入隔离箱' : '移入隔离箱'}
         danger
         busy={busy}
         onConfirm={handleConfirmQuarantine}
-        onCancel={() => setConfirmResidueGroup(null)}
+        onCancel={() => setConfirmQuarantine(null)}
       />
     </div>
   )

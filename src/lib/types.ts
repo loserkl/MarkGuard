@@ -25,6 +25,10 @@ export interface SystemOverview {
   memoryUsedBytes: number
   memoryTotalBytes: number
   memoryPercent: number
+  swapUsedBytes: number
+  swapTotalBytes: number
+  memoryPressurePercent: number
+  memoryPressureLevel: string
   processCount: number
   appGroupCount: number
   listeningPortCount: number
@@ -42,6 +46,7 @@ export interface SystemOverview {
   diskUsedBytes: number
   diskTotalBytes: number
   diskAvailableBytes: number
+  proxySummary: string | null
   capturedAt: string
 }
 
@@ -181,6 +186,8 @@ export interface NetworkRadarSnapshot {
   proxyConnectionCount: number
   byteCountersAvailable: boolean
   collectorNote: string
+  localIp: string
+  proxySummary: string | null
   apps: NetworkAppSummary[]
   capturedAt: string
 }
@@ -238,6 +245,7 @@ export interface AppPreferences {
   sentinelEnabled: boolean
   uploadAlertMbPerMin: number
   trustedLabels: string[]
+  showMenubarMetrics: boolean
 }
 
 export interface FirewallRuleSuggestion {
@@ -279,7 +287,11 @@ export interface BatteryPowerSnapshot {
   timeRemainingMins: number | null
   thermalStatus: string
   caffeinateActive: boolean
+  caffeinateMode: 'off' | 'display' | 'system'
   caffeinateRemainingSecs: number | null
+  batteryDisplaySleepMins: number | null
+  acDisplaySleepMins: number | null
+  lowPowerMode: boolean | null
   sleepAssertions: SleepAssertion[]
 }
 
@@ -289,6 +301,12 @@ export interface DiskVolumeInfo {
   usedBytes: number
   availableBytes: number
   usedPercent: number
+}
+
+export interface StorageCleanItem {
+  name: string
+  path: string
+  sizeBytes: number
 }
 
 export interface StorageCleanCategory {
@@ -301,6 +319,7 @@ export interface StorageCleanCategory {
   safeByDefault: boolean
   cautionNote: string | null
   cleanPaths: string[]
+  entries: StorageCleanItem[]
 }
 
 export interface LargeFileItem {
@@ -319,17 +338,54 @@ export interface StorageInsightSnapshot {
   capturedAt: string
 }
 
+export interface DirectoryUsageEntry {
+  name: string
+  path: string
+  sizeBytes: number
+  sharePercent: number
+  isDir: boolean
+  isProtected: boolean
+}
+
+export interface DirectoryUsageSnapshot {
+  currentPath: string
+  parentPath: string | null
+  displayName: string
+  totalBytes: number
+  entries: DirectoryUsageEntry[]
+}
+
+export interface InstalledAppSummary {
+  id: string
+  name: string
+  bundleId: string | null
+  version: string | null
+  appPath: string
+  appSizeBytes: number
+  dataSizeBytes: number
+  totalSizeBytes: number
+  isRunning: boolean
+  canUninstall: boolean
+  relatedEntries: ResidueEntry[]
+}
+
 export interface HardwareProfile {
   chipBrand: string
   modelIdentifier: string
   modelFriendly: string
   cpuCores: number
   memoryTotalBytes: number
+  swapUsedBytes: number
+  swapTotalBytes: number
+  memoryPressureLevel: string
   osVersion: string
   hostName: string
   uptimeSecs: number
   localIp: string
+  proxySummary: string | null
   showHiddenFiles: boolean
+  showDesktopIcons: boolean
+  screenshotFormat: string
   caffeinateActive: boolean
   dnsFlushCommand: string
 }
@@ -338,4 +394,6 @@ export interface LaptopToolResult {
   ok: boolean
   message: string
   showHiddenFiles: boolean | null
+  showDesktopIcons: boolean | null
+  screenshotFormat: string | null
 }

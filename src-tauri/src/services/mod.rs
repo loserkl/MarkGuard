@@ -13,10 +13,11 @@ use uuid::Uuid;
 use crate::domain::dictionary::{extract_app_bundle, group_processes_by_app};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, FirewallRuleSuggestion,
-    HardwareProfile, IpScope, LaptopToolResult, NetworkAppSummary, NetworkConnection,
-    NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics,
-    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
+    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DirectoryUsageSnapshot,
+    FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult,
+    NetworkAppSummary, NetworkConnection, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
+    RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
+    SystemOverview,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -45,6 +46,21 @@ impl NetRateTracker {
 struct KeepAwakeState {
     child: Option<Child>,
     expires_at: Option<Instant>,
+    mode: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct TrayVitals {
+    pub show_menubar_metrics: bool,
+    pub cpu_percent: f32,
+    pub memory_used_bytes: u64,
+    pub memory_pressure_level: String,
+    pub battery_percent: Option<u8>,
+    pub battery_charging: bool,
+    pub battery_power_watts: Option<f32>,
+    pub disk_available_bytes: u64,
+    pub caffeinate_active: bool,
+    pub show_desktop_icons: bool,
 }
 
 impl Drop for KeepAwakeState {
@@ -81,6 +97,7 @@ impl GuardServices {
             keep_awake: Mutex::new(KeepAwakeState {
                 child: None,
                 expires_at: None,
+                mode: "off".to_string(),
             }),
         })
     }
@@ -115,6 +132,8 @@ impl GuardServices {
 
         let batt = self.platform.get_battery_power();
         let disk = self.platform.get_disk_volume();
+        let mem_pressure = self.platform.get_memory_pressure();
+        let net_local = self.platform.get_local_network_summary();
 
         Ok(SystemOverview {
             os_name: hw.os_name,
@@ -124,6 +143,10 @@ impl GuardServices {
             memory_used_bytes: hw.memory_used_bytes,
             memory_total_bytes: hw.memory_total_bytes,
             memory_percent,
+            swap_used_bytes: mem_pressure.swap_used_bytes,
+            swap_total_bytes: mem_pressure.swap_total_bytes,
+            memory_pressure_percent: mem_pressure.pressure_percent,
+            memory_pressure_level: mem_pressure.pressure_level,
             process_count: processes.len(),
             app_group_count: groups.len(),
             listening_port_count: ports.len(),
@@ -141,6 +164,7 @@ impl GuardServices {
             disk_used_bytes: disk.used_bytes,
             disk_total_bytes: disk.total_bytes,
             disk_available_bytes: disk.available_bytes,
+            proxy_summary: net_local.proxy_summary,
             captured_at: Utc::now().to_rfc3339(),
         })
     }
@@ -331,6 +355,8 @@ impl GuardServices {
                 .then_with(|| b.connections.len().cmp(&a.connections.len()))
         });
 
+        let net_local = self.platform.get_local_network_summary();
+
         Ok(NetworkRadarSnapshot {
             total_upload_bytes_per_sec: total_up_bps,
             total_download_bytes_per_sec: total_down_bps,
@@ -339,6 +365,8 @@ impl GuardServices {
             proxy_connection_count: proxy_conn_count,
             byte_counters_available: raw.byte_counters_available,
             collector_note: raw.collector_note,
+            local_ip: net_local.local_ip,
+            proxy_summary: net_local.proxy_summary,
             apps,
             captured_at: Utc::now().to_rfc3339(),
         })
@@ -419,6 +447,7 @@ impl GuardServices {
             sentinel_enabled: prefs.sentinel_enabled,
             upload_alert_mb_per_min: prefs.upload_alert_mb_per_min.clamp(1, 1024),
             trusted_labels: prefs.trusted_labels,
+            show_menubar_metrics: prefs.show_menubar_metrics,
         };
         self.db.save_preferences(&clamped)
     }
@@ -462,17 +491,19 @@ impl GuardServices {
         out
     }
 
-    fn keep_awake_status(&self) -> (bool, Option<u64>) {
+    fn keep_awake_status(&self) -> (bool, String, Option<u64>) {
         let Ok(mut state) = self.keep_awake.lock() else {
-            return (false, None);
+            return (false, "off".to_string(), None);
         };
         let expires_at = state.expires_at;
+        let mode = state.mode.clone();
         if let Some(ref mut child) = state.child {
             match child.try_wait() {
                 Ok(Some(_)) | Err(_) => {
                     state.child = None;
                     state.expires_at = None;
-                    return (false, None);
+                    state.mode = "off".to_string();
+                    return (false, "off".to_string(), None);
                 }
                 Ok(None) => {
                     let rem = expires_at
@@ -482,19 +513,43 @@ impl GuardServices {
                         let _ = child.wait();
                         state.child = None;
                         state.expires_at = None;
-                        return (false, None);
+                        state.mode = "off".to_string();
+                        return (false, "off".to_string(), None);
                     }
-                    return (true, rem);
+                    return (true, mode, rem);
                 }
             }
         }
-        (false, None)
+        (false, "off".to_string(), None)
+    }
+
+    pub fn get_tray_vitals(&self) -> TrayVitals {
+        let prefs = self.db.load_preferences().unwrap_or_default();
+        let hw = self.platform.host_hardware();
+        let mem = self.platform.get_memory_pressure();
+        let batt = self.platform.get_battery_power();
+        let disk = self.platform.get_disk_volume();
+        let profile = self.platform.get_hardware_profile();
+        let (caffeinate_active, _, _) = self.keep_awake_status();
+        TrayVitals {
+            show_menubar_metrics: prefs.show_menubar_metrics,
+            cpu_percent: hw.cpu_percent,
+            memory_used_bytes: hw.memory_used_bytes,
+            memory_pressure_level: mem.pressure_level,
+            battery_percent: batt.present.then_some(batt.charge_percent),
+            battery_charging: batt.is_charging,
+            battery_power_watts: batt.present.then_some(batt.power_watts),
+            disk_available_bytes: disk.available_bytes,
+            caffeinate_active,
+            show_desktop_icons: profile.show_desktop_icons,
+        }
     }
 
     pub fn get_battery_power(&self) -> BatteryPowerSnapshot {
         let mut snap = self.platform.get_battery_power();
-        let (active, rem) = self.keep_awake_status();
+        let (active, mode, rem) = self.keep_awake_status();
         snap.caffeinate_active = active;
+        snap.caffeinate_mode = mode;
         snap.caffeinate_remaining_secs = rem;
         snap.sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
         snap
@@ -504,6 +559,7 @@ impl GuardServices {
         &self,
         enabled: bool,
         duration_minutes: Option<u32>,
+        mode: Option<&str>,
     ) -> GuardResult<BatteryPowerSnapshot> {
         {
             let mut state = self
@@ -516,14 +572,22 @@ impl GuardServices {
                 let _ = old.wait();
             }
             state.expires_at = None;
+            state.mode = "off".to_string();
 
             if enabled {
+                let chosen_mode = match mode.unwrap_or("display") {
+                    "system" => "system",
+                    _ => "display",
+                };
                 #[cfg(target_os = "macos")]
                 {
                     let mut cmd = Command::new("/usr/bin/caffeinate");
-                    cmd.args(["-d", "-i"])
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
+                    if chosen_mode == "system" {
+                        cmd.arg("-i");
+                    } else {
+                        cmd.args(["-d", "-i"]);
+                    }
+                    cmd.stdout(Stdio::null()).stderr(Stdio::null());
                     if let Some(mins) = duration_minutes {
                         let clamped = mins.clamp(5, 720);
                         let secs = u64::from(clamped) * 60;
@@ -534,10 +598,11 @@ impl GuardServices {
                         .spawn()
                         .map_err(|e| GuardError::ProbeFailed(format!("启动防休眠失败: {e}")))?;
                     state.child = Some(child);
+                    state.mode = chosen_mode.to_string();
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    let _ = duration_minutes;
+                    let _ = (duration_minutes, chosen_mode);
                     return Err(GuardError::ProbeFailed(
                         "当前平台暂不支持内置防休眠".to_string(),
                     ));
@@ -547,13 +612,31 @@ impl GuardServices {
         Ok(self.get_battery_power())
     }
 
-    pub fn scan_storage_insights(&self) -> GuardResult<StorageInsightSnapshot> {
-        self.platform.scan_storage_insights()
+    pub fn scan_storage_insights(
+        &self,
+        min_large_mb: Option<u64>,
+        large_scope: Option<&str>,
+    ) -> GuardResult<StorageInsightSnapshot> {
+        self.platform.scan_storage_insights(
+            min_large_mb.unwrap_or(30),
+            large_scope.unwrap_or("downloads_desktop"),
+        )
+    }
+
+    pub fn inspect_directory_usage(
+        &self,
+        path: Option<&str>,
+    ) -> GuardResult<DirectoryUsageSnapshot> {
+        self.platform.inspect_directory_usage(path)
+    }
+
+    pub fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {
+        self.platform.list_installed_apps()
     }
 
     pub fn get_hardware_profile(&self) -> HardwareProfile {
         let mut profile = self.platform.get_hardware_profile();
-        let (active, _) = self.keep_awake_status();
+        let (active, _, _) = self.keep_awake_status();
         profile.caffeinate_active = active;
         profile
     }
@@ -562,6 +645,7 @@ impl GuardServices {
         &self,
         action: &str,
         flag: Option<bool>,
+        value: Option<&str>,
     ) -> GuardResult<LaptopToolResult> {
         match action {
             "toggle_hidden_files" => {
@@ -575,6 +659,34 @@ impl GuardServices {
                         "已恢复隐藏系统文件，访达已刷新".to_string()
                     },
                     show_hidden_files: Some(updated),
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                })
+            }
+            "toggle_desktop_icons" => {
+                let next = flag.unwrap_or(true);
+                let updated = self.platform.toggle_desktop_icons(next)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: if updated {
+                        "已恢复显示桌面图标".to_string()
+                    } else {
+                        "已隐藏桌面图标，适合开会投屏或录屏".to_string()
+                    },
+                    show_hidden_files: None,
+                    show_desktop_icons: Some(updated),
+                    screenshot_format: None,
+                })
+            }
+            "set_screenshot_format" => {
+                let fmt = value.unwrap_or("png");
+                let updated = self.platform.set_screenshot_format(fmt)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: format!("系统截图格式已切换为 {}", updated.to_ascii_uppercase()),
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: Some(updated),
                 })
             }
             "restart_finder" => {
@@ -583,6 +695,8 @@ impl GuardServices {
                     ok: true,
                     message: "已重启访达 (Finder)".to_string(),
                     show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
                 })
             }
             "restart_dock" => {
@@ -591,6 +705,18 @@ impl GuardServices {
                     ok: true,
                     message: "已重启程序坞 (Dock)".to_string(),
                     show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                })
+            }
+            "restart_menubar" => {
+                self.platform.restart_desktop_shell("menubar")?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: "已重启系统菜单栏 (SystemUIServer)".to_string(),
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
                 })
             }
             "clear_clipboard" => {
@@ -599,6 +725,8 @@ impl GuardServices {
                     ok: true,
                     message: "已清空系统剪贴板".to_string(),
                     show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
                 })
             }
             _ => Err(GuardError::InvalidInput(format!("未知工具操作: {action}"))),

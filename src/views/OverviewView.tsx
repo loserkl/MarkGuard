@@ -6,9 +6,12 @@ import {
   BatteryCharging,
   BatteryMedium,
   ChevronRight,
+  Coffee,
   Database,
   HardDrive,
-  ShieldCheck
+  Package,
+  ShieldCheck,
+  Wrench
 } from 'lucide-react'
 import { formatBytes, formatPercent, formatRate, formatTimeShort } from '../lib/format'
 import type {
@@ -20,6 +23,7 @@ import type {
   TelemetrySample
 } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MercuryAreaChart, MicroBar, TwoToneBar } from '../ui/Charts'
 
@@ -36,6 +40,7 @@ interface OverviewViewProps {
   onOpenApp: (groupId: string) => void
   onOpenPorts: () => void
   onOpenOrphanStartups: () => void
+  onOpenAppUninstaller: () => void
 }
 
 function splitMetricParts(formatted: string): { whole: string; dec: string; unit: string } {
@@ -60,7 +65,8 @@ export function OverviewView({
   onNavigate,
   onOpenApp,
   onOpenPorts,
-  onOpenOrphanStartups
+  onOpenOrphanStartups,
+  onOpenAppUninstaller
 }: OverviewViewProps) {
   const [chartMode, setChartMode] = useState<'memory' | 'network'>('memory')
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
@@ -109,22 +115,41 @@ export function OverviewView({
     <div className="mg-scroll-pane h-full bg-window">
       {/* Full-Width Adaptive Canvas — fills 100% of any laptop or wide monitor cleanly */}
       <div className="w-full px-6 py-5 space-y-5">
-        <div className="flex items-end justify-between gap-4">
+        <div className="space-y-3">
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">概览</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary font-num">
               {overview
-                ? `${overview.hostName} · ${overview.osName} ${overview.osVersion} · ${overview.processCount} 个进程 · ${
-                    livePaused ? '已暂停' : '实时更新'
-                  }`
+                ? `${overview.hostName} · ${overview.osName} ${overview.osVersion} · ${overview.processCount} 个进程${
+                    overview.proxySummary ? ` · 代理 ${overview.proxySummary}` : ''
+                  } · ${livePaused ? '已暂停' : '实时更新'}`
                 : '正在读取本机状态…'}
             </p>
           </div>
 
-          <Button size="md" variant="accent" disabled={runningCheckup} onClick={onRunCheckup}>
-            <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-            {runningCheckup ? '正在检查…' : '系统检查'}
-          </Button>
+          {/* Mercury-inspired quick launch strip (crisp architectural rectangular buttons, zero pills) */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="md" variant="accent" disabled={runningCheckup} onClick={onRunCheckup}>
+              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {runningCheckup ? '正在检查…' : '系统检查'}
+            </Button>
+            <Button size="md" variant="soft" onClick={() => onNavigate('storage')}>
+              <Database className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={1.75} />
+              空间清理
+            </Button>
+            <Button size="md" variant="soft" onClick={onOpenAppUninstaller}>
+              <Package className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={1.75} />
+              应用卸载
+            </Button>
+            <Button size="md" variant="soft" onClick={() => onNavigate('battery')}>
+              <Coffee className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={1.75} />
+              电池与防休眠
+            </Button>
+            <Button size="md" variant="soft" onClick={() => onNavigate('toolbox')}>
+              <Wrench className="h-3.5 w-3.5 text-ink-secondary" strokeWidth={1.75} />
+              本机工具箱
+            </Button>
+          </div>
         </div>
 
         {/* Row 1: Fluid Full-Width Hero Cards (Memory/Network Scope + Top Apps) */}
@@ -133,8 +158,21 @@ export function OverviewView({
             <div>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium text-ink-secondary">
-                    {chartMode === 'memory' ? '物理内存' : '实时网络流量'}
+                  <div className="flex items-center gap-2 text-xs font-medium text-ink-secondary">
+                    <span>{chartMode === 'memory' ? '物理内存' : '实时网络流量'}</span>
+                    {chartMode === 'memory' && overview && (
+                      <Badge
+                        tone={
+                          overview.memoryPressureLevel === '紧张'
+                            ? 'danger'
+                            : overview.memoryPressureLevel === '偏高'
+                              ? 'warn'
+                              : 'safe'
+                        }
+                      >
+                        压力{overview.memoryPressureLevel}
+                      </Badge>
+                    )}
                   </div>
 
                   <div className="mt-1.5 flex items-baseline font-display">
@@ -189,7 +227,11 @@ export function OverviewView({
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs font-num">
                 <span className="text-ink-tertiary">
                   {chartMode === 'memory'
-                    ? `总内存 ${overview ? formatBytes(overview.memoryTotalBytes) : '—'} · 移动光标查看时间点`
+                    ? `总内存 ${overview ? formatBytes(overview.memoryTotalBytes) : '—'}${
+                        overview && overview.swapUsedBytes > 0
+                          ? ` · Swap ${formatBytes(overview.swapUsedBytes)}`
+                          : ''
+                      } · 移动光标查看时间点`
                     : '基于系统原生接口统计 · 移动光标查看速率'}
                 </span>
 

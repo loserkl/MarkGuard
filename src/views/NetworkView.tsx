@@ -203,18 +203,33 @@ export function NetworkView({
           />
 
           <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary"
-                strokeWidth={1.75}
-              />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="筛选应用、IP 或服务商…"
-                className="h-8 w-56 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-              />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-tertiary"
+                  strokeWidth={1.75}
+                />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="筛选应用、IP 或服务商…"
+                  className="h-8 w-56 rounded-sm border border-line bg-window pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                />
+              </div>
+              {snapshot && (
+                <div className="flex items-center gap-2 text-2xs text-ink-tertiary">
+                  <span>
+                    本机 <span className="font-mono-code text-ink-secondary">{snapshot.localIp}</span>
+                  </span>
+                  <span>·</span>
+                  {snapshot.proxySummary ? (
+                    <Badge tone="info">代理 {snapshot.proxySummary}</Badge>
+                  ) : (
+                    <Badge tone="neutral">直连（未开系统代理）</Badge>
+                  )}
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-3 text-2xs text-ink-tertiary">
               <span className="inline-flex items-center gap-1.5">

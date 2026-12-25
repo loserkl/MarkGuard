@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::domain::error::IpcErrorPayload;
 use crate::domain::models::{
-    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, FirewallRuleSuggestion,
-    HardwareProfile, LaptopToolResult, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
-    RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
-    SystemOverview,
+    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DirectoryUsageSnapshot,
+    FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, LaptopToolResult,
+    NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RollbackRecord, SelfDiagnostics,
+    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
 };
 use crate::services::{actions, GuardServices};
 
@@ -155,6 +155,11 @@ pub fn purge_quarantine_record(
 }
 
 #[tauri::command]
+pub fn purge_all_quarantined(state: State<'_, Arc<GuardServices>>) -> CmdResult<(usize, u64)> {
+    actions::purge_all_quarantined(&state).map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
 pub fn get_firewall_block_command(
     state: State<'_, Arc<GuardServices>>,
     app_name: String,
@@ -169,8 +174,20 @@ pub fn get_prefs(state: State<'_, Arc<GuardServices>>) -> CmdResult<AppPreferenc
 }
 
 #[tauri::command]
-pub fn save_prefs(state: State<'_, Arc<GuardServices>>, prefs: AppPreferences) -> CmdResult<()> {
-    state.save_preferences(prefs).map_err(IpcErrorPayload::from)
+pub fn save_prefs(
+    app: AppHandle,
+    state: State<'_, Arc<GuardServices>>,
+    prefs: AppPreferences,
+) -> CmdResult<()> {
+    state
+        .save_preferences(prefs)
+        .map_err(IpcErrorPayload::from)?;
+    let svc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let vitals = svc.get_tray_vitals();
+        crate::tray::update_tray_vitals(&app, &vitals);
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -212,25 +229,66 @@ pub async fn get_battery_power(
 
 #[tauri::command]
 pub fn set_keep_awake(
+    app: AppHandle,
     state: State<'_, Arc<GuardServices>>,
     enabled: bool,
     duration_minutes: Option<u32>,
+    mode: Option<String>,
 ) -> CmdResult<BatteryPowerSnapshot> {
-    state
-        .set_keep_awake(enabled, duration_minutes)
-        .map_err(IpcErrorPayload::from)
+    let snap = state
+        .set_keep_awake(enabled, duration_minutes, mode.as_deref())
+        .map_err(IpcErrorPayload::from)?;
+    let svc = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let vitals = svc.get_tray_vitals();
+        crate::tray::update_tray_vitals(&app, &vitals);
+    });
+    Ok(snap)
 }
 
 #[tauri::command]
 pub async fn scan_storage_insights(
     state: State<'_, Arc<GuardServices>>,
+    min_large_mb: Option<u64>,
+    large_scope: Option<String>,
 ) -> CmdResult<StorageInsightSnapshot> {
     let svc = Arc::clone(&state);
-    tokio::task::spawn_blocking(move || svc.scan_storage_insights())
+    tokio::task::spawn_blocking(move || {
+        svc.scan_storage_insights(min_large_mb, large_scope.as_deref())
+    })
+    .await
+    .map_err(|e| IpcErrorPayload {
+        code: "JOIN_ERROR",
+        message: format!("存储空间扫描中断: {e}"),
+    })?
+    .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn inspect_directory_usage(
+    state: State<'_, Arc<GuardServices>>,
+    path: Option<String>,
+) -> CmdResult<DirectoryUsageSnapshot> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.inspect_directory_usage(path.as_deref()))
         .await
         .map_err(|e| IpcErrorPayload {
             code: "JOIN_ERROR",
-            message: format!("存储空间扫描中断: {e}"),
+            message: format!("目录空间透视中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn list_installed_apps(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<Vec<InstalledAppSummary>> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.list_installed_apps())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("已安装应用扫描中断: {e}"),
         })?
         .map_err(IpcErrorPayload::from)
 }
@@ -250,11 +308,21 @@ pub async fn get_hardware_profile(
 
 #[tauri::command]
 pub fn run_laptop_tool(
+    app: AppHandle,
     state: State<'_, Arc<GuardServices>>,
     action: String,
     flag: Option<bool>,
+    value: Option<String>,
 ) -> CmdResult<LaptopToolResult> {
-    state
-        .run_laptop_tool(&action, flag)
-        .map_err(IpcErrorPayload::from)
+    let res = state
+        .run_laptop_tool(&action, flag, value.as_deref())
+        .map_err(IpcErrorPayload::from)?;
+    if action == "toggle_desktop_icons" {
+        let svc = Arc::clone(&state);
+        tauri::async_runtime::spawn_blocking(move || {
+            let vitals = svc.get_tray_vitals();
+            crate::tray::update_tray_vitals(&app, &vitals);
+        });
+    }
+    Ok(res)
 }

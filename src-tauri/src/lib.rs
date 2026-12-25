@@ -33,11 +33,28 @@ pub fn run() {
     };
 
     let sentinel_svc = Arc::clone(&services);
+    let tray_svc = Arc::clone(&services);
 
     let builder = tauri::Builder::default()
         .manage(services)
         .setup(move |app| {
             tray::setup_tray(app.handle())?;
+
+            // Spawn lightweight live menu bar vitals updater (every 8s)
+            let tray_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                loop {
+                    let svc = Arc::clone(&tray_svc);
+                    let handle = tray_handle.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let vitals = svc.get_tray_vitals();
+                        tray::update_tray_vitals(&handle, &vitals);
+                    })
+                    .await;
+                    tokio::time::sleep(Duration::from_secs(8)).await;
+                }
+            });
 
             // Spawn low-overhead 60s background Sentinel watcher (startup diff)
             tauri::async_runtime::spawn(async move {
@@ -80,6 +97,7 @@ pub fn run() {
             commands::quarantine_residues,
             commands::rollback_action,
             commands::purge_quarantine_record,
+            commands::purge_all_quarantined,
             commands::get_firewall_block_command,
             commands::get_prefs,
             commands::save_prefs,
@@ -89,6 +107,8 @@ pub fn run() {
             commands::get_battery_power,
             commands::set_keep_awake,
             commands::scan_storage_insights,
+            commands::inspect_directory_usage,
+            commands::list_installed_apps,
             commands::get_hardware_profile,
             commands::run_laptop_tool,
         ]);

@@ -28,6 +28,7 @@ interface AuditSettingsViewProps {
   diagnostics: SelfDiagnostics | null
   onRollback: (recordId: string) => Promise<void>
   onPurgeRecord: (recordId: string) => Promise<void>
+  onPurgeAll: () => Promise<void>
   onDismissEvent: (eventId: string) => Promise<void>
   onSavePrefs: (next: AppPreferences) => Promise<void>
 }
@@ -39,12 +40,15 @@ export function AuditSettingsView({
   diagnostics,
   onRollback,
   onPurgeRecord,
+  onPurgeAll,
   onDismissEvent,
   onSavePrefs
 }: AuditSettingsViewProps) {
   const [tab, setTab] = useState<AuditTab>('rollback')
   const [purgeTarget, setPurgeTarget] = useState<RollbackRecord | null>(null)
+  const [confirmPurgeAll, setConfirmPurgeAll] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [busyAll, setBusyAll] = useState(false)
 
   const handleRestore = async (id: string) => {
     setBusyId(id)
@@ -66,7 +70,19 @@ export function AuditSettingsView({
     }
   }
 
-  const activeQuarantineCount = records.filter((r) => r.status === 'quarantined').length
+  const handleConfirmPurgeAll = async () => {
+    setBusyAll(true)
+    try {
+      await onPurgeAll()
+      setConfirmPurgeAll(false)
+    } finally {
+      setBusyAll(false)
+    }
+  }
+
+  const activeQuarantineRecords = records.filter((r) => r.status === 'quarantined')
+  const activeQuarantineCount = activeQuarantineRecords.length
+  const activeQuarantineBytes = activeQuarantineRecords.reduce((sum, r) => sum + r.sizeBytes, 0)
 
   return (
     <div className="flex h-full overflow-hidden bg-window">
@@ -75,9 +91,23 @@ export function AuditSettingsView({
         <div className="shrink-0 px-6 pt-5">
           <div className="flex items-center justify-between gap-4">
             <h1 className="font-display text-xl font-semibold text-ink-primary">隔离箱与设置</h1>
-            <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="font-num">
-              {activeQuarantineCount} 项暂存
-            </Badge>
+            <div className="flex items-center gap-2">
+              <Badge tone={activeQuarantineCount > 0 ? 'warn' : 'safe'} className="font-num">
+                {activeQuarantineCount} 项暂存
+                {activeQuarantineBytes > 0 ? ` · ${formatBytes(activeQuarantineBytes)}` : ''}
+              </Badge>
+              {activeQuarantineCount > 0 && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busyAll}
+                  onClick={() => setConfirmPurgeAll(true)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  清空隔离箱
+                </Button>
+              )}
+            </div>
           </div>
 
           <UnderlineTabs
@@ -254,6 +284,18 @@ export function AuditSettingsView({
 
             <div className="flex items-center justify-between gap-3 pt-1">
               <div>
+                <div className="font-medium text-ink-primary">菜单栏实时状态</div>
+                <div className="text-2xs text-ink-tertiary">在顶部菜单栏显示 CPU、内存与电量</div>
+              </div>
+              <Switch
+                label="切换菜单栏实时状态显示"
+                checked={prefs.showMenubarMetrics}
+                onChange={(showMenubarMetrics) => onSavePrefs({ ...prefs, showMenubarMetrics })}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div>
                 <div className="font-medium text-ink-primary">启动项变更提醒</div>
                 <div className="text-2xs text-ink-tertiary">每分钟检查一次新增的开机启动项</div>
               </div>
@@ -326,6 +368,17 @@ export function AuditSettingsView({
         busy={!!busyId}
         onConfirm={handleConfirmPurge}
         onCancel={() => setPurgeTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmPurgeAll}
+        title="确认清空全部隔离箱文件"
+        description={`将永久删除当前暂存的 ${activeQuarantineCount} 个项目并释放 ${formatBytes(activeQuarantineBytes)} 真实磁盘空间。清空后这些项目将无法再恢复。`}
+        confirmLabel={`永久清空 (${formatBytes(activeQuarantineBytes)})`}
+        danger
+        busy={busyAll}
+        onConfirm={handleConfirmPurgeAll}
+        onCancel={() => setConfirmPurgeAll(false)}
       />
     </div>
   )
