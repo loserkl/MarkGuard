@@ -264,7 +264,6 @@ export function NetworkView({
                   <SectionHeader
                     title={sec.title}
                     count={sec.apps.length}
-                    subtitle={sec.subtitle}
                   />
                   <div className="divide-y divide-line-hairline border-b border-line-hairline">
                     {sec.apps.slice(0, 60).map((app) => {
@@ -275,30 +274,27 @@ export function NetworkView({
                           key={app.appKey}
                           data-composite-row="true"
                           onClick={() => setSelectedKey(app.appKey)}
-                          className={`mg-grid-net h-10 cursor-pointer px-3.5 transition-colors ${
+                          className={`mg-grid-net h-9 cursor-pointer px-3.5 transition-colors ${
                             selected ? 'mg-row-selected' : 'hover:bg-hover'
                           }`}
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <AppGlyph
                               name={app.displayName}
                               category="网络"
                               iconPath={app.exePath}
                             />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-xs font-medium text-ink-primary">
-                                  {app.displayName}
-                                </span>
-                                <Badge tone="neutral">{app.connections.length} 连接</Badge>
-                              </div>
-                              <div className="truncate text-2xs text-ink-tertiary">
-                                {app.riskReason}
-                              </div>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="truncate text-xs font-medium text-ink-primary">
+                                {app.displayName}
+                              </span>
+                              <span className="shrink-0 font-num text-2xs text-ink-tertiary">
+                                {app.connections.length} 连接
+                              </span>
                             </div>
                           </div>
 
-                          <div className="space-y-1">
+                          <div className="space-y-0.5">
                             <div className="flex justify-between font-num text-2xs text-ink-secondary">
                               <span>↑ {formatBytes(app.bytesOutTotal)}</span>
                               <span>↓ {formatBytes(app.bytesInTotal)}</span>

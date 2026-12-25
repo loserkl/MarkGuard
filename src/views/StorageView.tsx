@@ -493,9 +493,6 @@ export function StorageView({
                                 )}
                               </div>
                               <p className="mt-0.5 text-xs text-ink-secondary">{cat.description}</p>
-                              <div className="mt-1 truncate font-mono-code text-2xs text-ink-tertiary">
-                                {cat.path}
-                              </div>
                             </div>
                           </div>
 

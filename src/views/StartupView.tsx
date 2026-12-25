@@ -345,32 +345,35 @@ export function StartupView({
                       data-ctx-label="应用名称"
                       data-ctx-path={app.appPath}
                       onClick={() => setSelectedAppId(app.id)}
-                      className={`flex h-10 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <AppGlyph name={app.name} category="应用" iconPath={app.appPath} size="sm" />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-medium text-ink-primary">
-                              {app.name}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-xs font-medium text-ink-primary">
+                            {app.name}
+                          </span>
+                          {app.version && (
+                            <span className="shrink-0 font-num text-2xs text-ink-tertiary">
+                              v{app.version}
                             </span>
-                            {app.version && <Badge tone="neutral">v{app.version}</Badge>}
-                            {app.isRunning && <Badge tone="safe">运行中</Badge>}
-                          </div>
-                          <div className="truncate text-2xs text-ink-tertiary font-num">
-                            本体 {formatBytes(app.appSizeBytes)}
-                            {app.relatedEntries.length > 0
-                              ? ` · 关联数据 ${formatBytes(app.dataSizeBytes)} (${app.relatedEntries.length} 项)`
-                              : ' · 无额外关联缓存'}
-                          </div>
+                          )}
+                          {app.isRunning && <Badge tone="safe">运行中</Badge>}
                         </div>
                       </div>
 
-                      <span className="shrink-0 font-num text-xs font-semibold text-ink-primary">
-                        {formatBytes(app.totalSizeBytes)}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5 font-num">
+                        {app.relatedEntries.length > 0 && (
+                          <span className="text-2xs text-ink-tertiary">
+                            {app.relatedEntries.length} 项关联 ·
+                          </span>
+                        )}
+                        <span className="text-xs font-semibold text-ink-primary">
+                          {formatBytes(app.totalSizeBytes)}
+                        </span>
+                      </div>
                     </div>
                   )
                 })}
@@ -403,7 +406,6 @@ export function StartupView({
                       <SectionHeader
                         title={sec.title}
                         count={sec.items.length}
-                        subtitle={sec.subtitle}
                         tone={sec.key === 'attention' ? 'warn' : 'default'}
                         collapsed={isCol}
                         onToggle={() =>
@@ -422,25 +424,20 @@ export function StartupView({
                                 data-ctx-label="服务标识"
                                 data-ctx-path={item.plistOrSourcePath}
                                 onClick={() => setSelectedStartupId(item.id)}
-                                className={`mg-grid-startup h-10 cursor-pointer px-3.5 transition-colors ${
+                                className={`mg-grid-startup h-9 cursor-pointer px-3.5 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
-                                <div className="flex items-center gap-3 min-w-0">
+                                <div className="flex items-center gap-2.5 min-w-0">
                                   <AppGlyph
                                     name={item.displayName}
                                     category={item.isOrphan ? '系统' : '服务'}
                                     iconPath={item.targetBinary}
                                     size="sm"
                                   />
-                                  <div className="min-w-0">
-                                    <div className="truncate text-xs font-medium text-ink-primary">
-                                      {item.displayName}
-                                    </div>
-                                    <div className="truncate font-mono-code text-2xs text-ink-tertiary">
-                                      {item.label}
-                                    </div>
-                                  </div>
+                                  <span className="truncate text-xs font-medium text-ink-primary">
+                                    {item.displayName}
+                                  </span>
                                 </div>
 
                                 <div className="truncate text-xs text-ink-secondary">
@@ -494,30 +491,28 @@ export function StartupView({
                       key={group.id}
                       data-composite-row="true"
                       onClick={() => setSelectedResidueId(group.id)}
-                      className={`flex h-10 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <AppGlyph
                           name={group.appName}
                           category={group.isOrphan ? '残留' : '应用'}
                           iconPath={group.appPath}
                           size="sm"
                         />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-xs font-medium text-ink-primary">
-                              {group.appName}
-                            </span>
-                            {group.isOrphan && <Badge tone="warn">疑似已卸载</Badge>}
-                          </div>
-                          <div className="truncate font-mono-code text-2xs text-ink-tertiary">
-                            {group.bundleId ?? `${group.entries.length} 个目录`}
-                          </div>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="truncate text-xs font-medium text-ink-primary">
+                            {group.appName}
+                          </span>
+                          {group.isOrphan && <Badge tone="warn">疑似已卸载</Badge>}
                         </div>
                       </div>
                       <span className="shrink-0 font-num text-xs font-semibold text-ink-primary">
+                        <span className="mr-1.5 text-2xs font-normal text-ink-tertiary">
+                          {group.entries.length} 项 ·
+                        </span>
                         {formatBytes(group.totalSizeBytes)}
                       </span>
                     </div>

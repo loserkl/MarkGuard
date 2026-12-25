@@ -352,7 +352,7 @@ export function ProcessesView({
           >
             <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-window pl-4 pr-6 text-2xs font-medium text-ink-tertiary select-none">
               <div className="flex items-center gap-2">
-                <span>应用与说明</span>
+                <span>应用</span>
                 {hoveringList && (
                   <span className="rounded-xs bg-subtle px-1.5 py-0.5 text-2xs text-ink-tertiary">
                     已暂停排序
@@ -379,7 +379,6 @@ export function ProcessesView({
                       <SectionHeader
                         title={section.title}
                         count={section.groups.length}
-                        subtitle={section.subtitle}
                         rightMeta={`合计 ${formatBytes(section.totalMemoryBytes)}`}
                         collapsed={collapsed}
                         onToggle={() => toggleSection(section.key, collapsed)}
@@ -394,45 +393,39 @@ export function ProcessesView({
                                 key={group.groupId}
                                 data-composite-row="true"
                                 onClick={() => setSelectedGroupId(group.groupId)}
-                                className={`mg-grid-proc h-10 cursor-pointer px-3.5 transition-colors ${
+                                className={`mg-grid-proc h-9 cursor-pointer px-3.5 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
-                                <div className="flex items-center gap-3 min-w-0">
+                                <div className="flex items-center gap-2.5 min-w-0">
                                   <AppGlyph
                                     name={group.displayName}
                                     category={group.category}
                                     iconPath={group.bundlePath || group.processes[0]?.exePath}
                                   />
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="truncate text-xs font-medium text-ink-primary">
-                                        {group.displayName}
-                                      </span>
-                                      <Badge tone="neutral">{group.category}</Badge>
-                                      {group.totalCpuPercent >= 35 && (
-                                        <Badge tone="warn">高负载</Badge>
-                                      )}
-                                      {group.isProtected && (
-                                        <Lock
-                                          className="h-3 w-3 shrink-0 text-ink-tertiary"
-                                          strokeWidth={1.75}
-                                        />
-                                      )}
-                                      {group.preventsSleep && (
-                                        <Moon
-                                          className="h-3 w-3 shrink-0 text-warn"
-                                          strokeWidth={2}
-                                        />
-                                      )}
-                                    </div>
-                                    <p className="truncate text-2xs text-ink-tertiary">
-                                      {group.humanDescription}
-                                    </p>
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="truncate text-xs font-medium text-ink-primary">
+                                      {group.displayName}
+                                    </span>
+                                    {group.totalCpuPercent >= 35 && (
+                                      <Badge tone="warn">高负载</Badge>
+                                    )}
+                                    {group.isProtected && (
+                                      <Lock
+                                        className="h-3 w-3 shrink-0 text-ink-tertiary"
+                                        strokeWidth={1.75}
+                                      />
+                                    )}
+                                    {group.preventsSleep && (
+                                      <Moon
+                                        className="h-3 w-3 shrink-0 text-warn"
+                                        strokeWidth={2}
+                                      />
+                                    )}
                                   </div>
                                 </div>
 
-                                <div className="space-y-1">
+                                <div className="space-y-0.5">
                                   <div className="font-num text-xs font-semibold text-ink-primary">
                                     {formatBytes(group.totalMemoryBytes)}
                                   </div>
@@ -488,7 +481,6 @@ export function ProcessesView({
                     <SectionHeader
                       title={sec.title}
                       count={sec.ports.length}
-                      subtitle={sec.subtitle}
                       tone={sec.key === 'exposed' ? 'warn' : 'default'}
                     />
                     <div className="divide-y divide-line-hairline border-b border-line-hairline">
