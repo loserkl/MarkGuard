@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, Monitor, Moon, Pause, Play, RefreshCw, Search, Sun } from 'lucide-react'
 import { CommandPalette } from './components/CommandPalette'
-import { Sidebar } from './components/Sidebar'
+import { ALL_NAV, Sidebar } from './components/Sidebar'
 import { extractErrorMessage, guardApi } from './lib/api'
 import { formatBytes } from './lib/format'
 import type {
@@ -12,6 +12,7 @@ import type {
   DevArtifactItem,
   DirectoryUsageSnapshot,
   DuplicateScanSnapshot,
+  FirewallBlockedApp,
   HardwareProfile,
   InstalledAppSummary,
   NavView,
@@ -103,6 +104,7 @@ export function App() {
   const [startupItems, setStartupItems] = useState<StartupItem[]>([])
   const [residueGroups, setResidueGroups] = useState<AppResidueGroup[]>([])
   const [networkSnap, setNetworkSnap] = useState<NetworkRadarSnapshot | null>(null)
+  const [firewallApps, setFirewallApps] = useState<FirewallBlockedApp[]>([])
   const [events, setEvents] = useState<SentinelEvent[]>([])
   const [rollbackRecords, setRollbackRecords] = useState<RollbackRecord[]>([])
   const [diagnostics, setDiagnostics] = useState<SelfDiagnostics | null>(null)
@@ -233,11 +235,17 @@ export function App() {
           if (next) void loadSettingsMeta()
           return next
         })
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        const idx = Number(e.key) - 1
+        if (idx >= 0 && idx < ALL_NAV.length && /^[1-8]$/.test(e.key)) {
+          e.preventDefault()
+          navigateTo(ALL_NAV[idx].id)
+        }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggleRail, loadSettingsMeta])
+  }, [toggleRail, loadSettingsMeta, navigateTo])
 
   const loadOverview = useCallback(
     async (includeNet = false) => {
@@ -409,6 +417,15 @@ export function App() {
     }
   }, [notify])
 
+  const loadFirewallApps = useCallback(async () => {
+    try {
+      const list = await guardApi.listFirewallApps()
+      setFirewallApps(list)
+    } catch {
+      // Non-fatal on unsupported platforms
+    }
+  }, [])
+
   const loadNetwork = useCallback(
     async (silent = false) => {
       if (!silent) setLoadingNetwork(true)
@@ -490,8 +507,10 @@ export function App() {
     else if (view === 'startup') {
       if (installedApps.length === 0) void loadInstalledApps()
       if (startupItems.length === 0) void loadStartup()
-    } else if (view === 'network' && !networkSnap) void loadNetwork(false)
-    else if (view === 'audit') void loadAudit()
+    } else if (view === 'network') {
+      if (!networkSnap) void loadNetwork(false)
+      void loadFirewallApps()
+    } else if (view === 'audit') void loadAudit()
   }, [
     view,
     processesSnap,
@@ -508,6 +527,7 @@ export function App() {
     loadInstalledApps,
     loadStartup,
     loadNetwork,
+    loadFirewallApps,
     loadAudit
   ])
 
@@ -555,7 +575,43 @@ export function App() {
       await guardApi.stopProcess(pid, force)
       notify('ok', `已向 PID ${pid} 发送退出信号`)
       if (view === 'processes') await loadProcesses(true)
+      if (view === 'battery') await Promise.all([loadBattery(true), loadProcesses(true)])
       if (view === 'network') await loadNetwork(true)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleStopAppGroup = async (appName: string, pids: number[], force: boolean) => {
+    try {
+      const [stopped, skipped] = await guardApi.stopAppGroup(pids, force)
+      notify(
+        'ok',
+        skipped > 0
+          ? `已退出「${appName}」的 ${stopped} 个进程（跳过 ${skipped} 个系统保护进程）`
+          : `已退出「${appName}」的全部 ${stopped} 个进程`
+      )
+      await loadProcesses(true)
+      if (view === 'overview') await loadOverview(false)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleOpenLocalPort = async (port: number) => {
+    try {
+      await guardApi.openLocalPort(port)
+      notify('ok', `已在浏览器打开本机端口 :${port}`)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleSetLowPowerMode = async (enabled: boolean) => {
+    try {
+      const snap = await guardApi.setLowPowerMode(enabled)
+      setBatterySnap(snap)
+      notify('ok', enabled ? '已开启系统低电量模式' : '已关闭系统低电量模式')
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -597,7 +653,10 @@ export function App() {
           showHiddenFiles: res.showHiddenFiles ?? prev.showHiddenFiles,
           showDesktopIcons: res.showDesktopIcons ?? prev.showDesktopIcons,
           screenshotFormat: res.screenshotFormat ?? prev.screenshotFormat,
-          systemDarkMode: res.systemDarkMode ?? prev.systemDarkMode
+          systemDarkMode: res.systemDarkMode ?? prev.systemDarkMode,
+          showFileExtensions: res.showFileExtensions ?? prev.showFileExtensions,
+          disableScreenshotShadow: res.disableScreenshotShadow ?? prev.disableScreenshotShadow,
+          wifiEnabled: res.wifiEnabled ?? prev.wifiEnabled
         }
       })
       if (action === 'eject_volume') {
@@ -606,6 +665,46 @@ export function App() {
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
+  }
+
+  const handleOpenSystemPane = async (pane: string) => {
+    try {
+      await guardApi.runLaptopTool('open_system_pane', undefined, pane)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleExecuteQuickAction = async (actionId: string) => {
+    if (actionId === 'run_checkup') {
+      navigateTo('overview')
+      await handleRunCheckup()
+      return
+    }
+    if (
+      actionId === 'toggle_desktop_icons' ||
+      actionId === 'toggle_hidden_files' ||
+      actionId === 'toggle_system_dark_mode'
+    ) {
+      let current = hardwareProfile
+      if (!current) {
+        try {
+          current = await guardApi.getHardwareProfile()
+          setHardwareProfile(current)
+        } catch {
+          return
+        }
+      }
+      if (actionId === 'toggle_desktop_icons') {
+        await handleRunLaptopTool('toggle_desktop_icons', !current.showDesktopIcons)
+      } else if (actionId === 'toggle_hidden_files') {
+        await handleRunLaptopTool('toggle_hidden_files', !current.showHiddenFiles)
+      } else {
+        await handleRunLaptopTool('toggle_system_dark_mode', !current.systemDarkMode)
+      }
+      return
+    }
+    await handleRunLaptopTool(actionId)
   }
 
   const handleChangeLargeFilter = (nextScope: string, nextMinMb: number) => {
@@ -640,10 +739,48 @@ export function App() {
     }
   }
 
+  const handleDisableOrphanStartups = async (itemIds: string[]) => {
+    let okCount = 0
+    let failCount = 0
+    for (const id of itemIds) {
+      try {
+        await guardApi.disableStartupItem(id)
+        okCount += 1
+      } catch {
+        failCount += 1
+      }
+    }
+    await loadStartup()
+    await loadOverview()
+    if (okCount > 0) {
+      notify(
+        failCount > 0 ? 'info' : 'ok',
+        failCount > 0
+          ? `已禁用并备份 ${okCount} 个失效启动项（${failCount} 项跳过）`
+          : `已全部禁用并备份 ${okCount} 个失效启动项至隔离箱`
+      )
+    } else if (failCount > 0) {
+      notify('danger', '未能禁用失效启动项，可能需要管理员授权')
+    }
+  }
+
   const handleBlockFirewall = async (appName: string, exePath: string): Promise<boolean> => {
     try {
       const msg = await guardApi.blockAppFirewall(exePath)
       notify('ok', msg || `已将「${appName}」加入防火墙拦截`)
+      await loadFirewallApps()
+      return true
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+      return false
+    }
+  }
+
+  const handleUnblockFirewall = async (appName: string, exePath: string): Promise<boolean> => {
+    try {
+      const msg = await guardApi.unblockAppFirewall(exePath)
+      notify('ok', msg || `已解除「${appName}」的防火墙拦截`)
+      await loadFirewallApps()
       return true
     } catch (err) {
       notify('danger', extractErrorMessage(err))
@@ -755,6 +892,7 @@ export function App() {
       void loadStartup()
     } else if (view === 'network') {
       void loadNetwork(false)
+      void loadFirewallApps()
     } else {
       void loadAudit()
     }
@@ -919,6 +1057,7 @@ export function App() {
                 onOpenApp={jumpToApp}
                 onOpenPorts={jumpToPorts}
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
+                onOpenSystemPane={handleOpenSystemPane}
               />
             )}
             {view === 'processes' && (
@@ -935,6 +1074,8 @@ export function App() {
                 onToggleLivePaused={() => setLivePaused((v) => !v)}
                 onRefresh={() => void loadProcesses(false)}
                 onStopProcess={handleStopProcess}
+                onStopAppGroup={handleStopAppGroup}
+                onOpenLocalPort={handleOpenLocalPort}
                 onRevealPath={handleRevealPath}
               />
             )}
@@ -946,6 +1087,8 @@ export function App() {
                 onRefresh={() => void loadBattery(false)}
                 onOpenApp={jumpToApp}
                 onSetKeepAwake={handleSetKeepAwake}
+                onSetLowPowerMode={handleSetLowPowerMode}
+                onStopProcess={handleStopProcess}
               />
             )}
             {view === 'storage' && (
@@ -998,6 +1141,7 @@ export function App() {
                 onRefreshStartup={loadStartup}
                 onScanResidues={loadResidues}
                 onDisableStartup={handleDisableStartup}
+                onDisableOrphanStartups={handleDisableOrphanStartups}
                 onQuarantineResidues={handleQuarantineResidues}
                 onToggleTrustedLabel={handleToggleTrustedLabel}
                 onRevealPath={handleRevealPath}
@@ -1007,13 +1151,18 @@ export function App() {
             {view === 'network' && (
               <NetworkView
                 snapshot={networkSnap}
+                firewallApps={firewallApps}
                 telemetry={telemetry}
                 loading={loadingNetwork}
                 livePaused={livePaused}
                 onToggleLivePaused={() => setLivePaused((v) => !v)}
-                onRefresh={() => void loadNetwork(false)}
+                onRefresh={() => {
+                  void loadNetwork(false)
+                  void loadFirewallApps()
+                }}
                 onStopProcess={handleStopProcess}
                 onBlockFirewall={handleBlockFirewall}
+                onUnblockFirewall={handleUnblockFirewall}
               />
             )}
             {view === 'audit' && (
@@ -1047,6 +1196,7 @@ export function App() {
           onOpenPorts={jumpToPorts}
           onOpenStartup={(id) => jumpToStartup(id)}
           onOpenSettings={openSettingsModal}
+          onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
         />
 
         <SettingsModal

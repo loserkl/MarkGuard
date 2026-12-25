@@ -50,6 +50,8 @@ interface ProcessesViewProps {
   onToggleLivePaused: () => void
   onRefresh: () => void
   onStopProcess: (pid: number, force: boolean) => Promise<void>
+  onStopAppGroup: (appName: string, pids: number[], force: boolean) => Promise<void>
+  onOpenLocalPort: (port: number) => Promise<void>
   onRevealPath: (path: string) => void
 }
 
@@ -59,6 +61,8 @@ export function ProcessesView({
   initialTab,
   onClearInitialFocus,
   onStopProcess,
+  onStopAppGroup,
+  onOpenLocalPort,
   onRevealPath
 }: ProcessesViewProps) {
   const [tab, setTab] = useState<SubTab>('apps')
@@ -76,6 +80,7 @@ export function ProcessesView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [confirmTarget, setConfirmTarget] = useState<{
     pid: number
+    pids?: number[]
     name: string
     force: boolean
   } | null>(null)
@@ -201,7 +206,11 @@ export function ProcessesView({
     if (!confirmTarget) return
     setBusyStop(true)
     try {
-      await onStopProcess(confirmTarget.pid, confirmTarget.force)
+      if (confirmTarget.pids && confirmTarget.pids.length > 1) {
+        await onStopAppGroup(confirmTarget.name, confirmTarget.pids, confirmTarget.force)
+      } else {
+        await onStopProcess(confirmTarget.pid, confirmTarget.force)
+      }
       setConfirmTarget(null)
     } finally {
       setBusyStop(false)
@@ -544,28 +553,60 @@ export function ProcessesView({
               />
             ) : (
               <div className="divide-y divide-line-hairline">
-                {sleepList.map((s) => (
-                  <div
-                    key={`${s.pid}-${s.assertionType}-${s.reason}`}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-ink-primary">
-                          {s.processName}
-                        </span>
-                        <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
-                          PID {s.pid}
-                        </span>
-                        <Badge tone="warn">{s.assertionType}</Badge>
+                {sleepList.map((s) => {
+                  const matchedGroup = allGroups.find((g) => g.pids.includes(s.pid))
+                  const isProt = s.pid <= 1 || (matchedGroup?.isProtected ?? false)
+                  return (
+                    <div
+                      key={`${s.pid}-${s.assertionType}-${s.reason}`}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-hover transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-ink-primary">
+                            {s.processName}
+                          </span>
+                          <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                            PID {s.pid}
+                          </span>
+                          <Badge tone="warn">{s.assertionType}</Badge>
+                        </div>
+                        <p className="mt-0.5 truncate text-2xs text-ink-secondary">{s.reason}</p>
                       </div>
-                      <p className="mt-1 text-2xs text-ink-secondary">{s.reason}</p>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="font-num text-2xs text-ink-tertiary">{s.duration}</span>
+                        {matchedGroup && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setTab('apps')
+                              setBucketFilter('all')
+                              setSelectedGroupId(matchedGroup.groupId)
+                            }}
+                          >
+                            定位
+                          </Button>
+                        )}
+                        {!isProt && (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() =>
+                              setConfirmTarget({
+                                pid: s.pid,
+                                name: s.processName,
+                                force: false
+                              })
+                            }
+                          >
+                            退出
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <span className="shrink-0 font-num text-2xs text-ink-tertiary">
-                      已持续 {s.duration}
-                    </span>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>
@@ -806,6 +847,7 @@ export function ProcessesView({
                         onClick={() =>
                           setConfirmTarget({
                             pid: activeGroup.processes[0]?.pid ?? 0,
+                            pids: activeGroup.pids,
                             name: activeGroup.displayName,
                             force: true
                           })
@@ -819,12 +861,15 @@ export function ProcessesView({
                         onClick={() =>
                           setConfirmTarget({
                             pid: activeGroup.processes[0]?.pid ?? 0,
+                            pids: activeGroup.pids,
                             name: activeGroup.displayName,
                             force: false
                           })
                         }
                       >
-                        退出进程
+                        {activeGroup.processCount > 1
+                          ? `退出全部 (${activeGroup.processCount})`
+                          : '退出进程'}
                       </Button>
                     </>
                   )}
@@ -860,7 +905,27 @@ export function ProcessesView({
 
               <div className="mg-scroll-pane flex-1 space-y-2.5 p-3 text-xs">
                 <div className="mg-inset-card p-3 space-y-2">
-                  <h3 className="text-xs font-semibold text-ink-primary">监听信息</h3>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-ink-primary">监听信息</h3>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          void copyValue('port-addr', `http://127.0.0.1:${activePort.port}`)
+                        }
+                      >
+                        {copiedKey === 'port-addr' ? '已复制' : '复制地址'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void onOpenLocalPort(activePort.port)}
+                      >
+                        浏览器打开
+                      </Button>
+                    </div>
+                  </div>
                   <div className="grid grid-cols-[84px_1fr] items-center gap-2">
                     <span className="text-ink-tertiary">监听地址</span>
                     <span className="font-mono-code font-medium text-ink-primary">
@@ -946,9 +1011,13 @@ export function ProcessesView({
         open={!!confirmTarget}
         title={confirmTarget?.force ? '确认强制结束进程' : '确认退出进程'}
         description={
-          confirmTarget?.force
-            ? `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送强制终止信号（SIGKILL），适合软件彻底卡死无响应时使用，未保存内容将丢失。`
-            : `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM）。请确认其中没有未保存的内容。`
+          confirmTarget?.pids && confirmTarget.pids.length > 1
+            ? confirmTarget.force
+              ? `将强制终止「${confirmTarget.name}」的全部 ${confirmTarget.pids.length} 个进程（SIGKILL），未保存内容将丢失。`
+              : `将向「${confirmTarget.name}」的全部 ${confirmTarget.pids.length} 个进程发送常规退出信号（SIGTERM），请确认没有未保存的内容。`
+            : confirmTarget?.force
+              ? `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送强制终止信号（SIGKILL），适合软件彻底卡死无响应时使用，未保存内容将丢失。`
+              : `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM）。请确认其中没有未保存的内容。`
         }
         confirmLabel={confirmTarget?.force ? '强制结束' : '退出进程'}
         danger

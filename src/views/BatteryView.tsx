@@ -17,7 +17,9 @@ import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MicroBar, TwoToneBar } from '../ui/Charts'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { EmptyState } from '../ui/EmptyState'
+import { Switch } from '../ui/Switch'
 
 interface BatteryViewProps {
   snapshot: BatteryPowerSnapshot | null
@@ -30,16 +32,43 @@ interface BatteryViewProps {
     durationMinutes: number | null,
     mode: 'display' | 'system'
   ) => Promise<void>
+  onSetLowPowerMode: (enabled: boolean) => Promise<void>
+  onStopProcess: (pid: number, force: boolean) => Promise<void>
 }
 
 export function BatteryView({
   snapshot,
   topAppGroups,
   onOpenApp,
-  onSetKeepAwake
+  onSetKeepAwake,
+  onSetLowPowerMode,
+  onStopProcess
 }: BatteryViewProps) {
   const [busyAwake, setBusyAwake] = useState(false)
+  const [busyLpm, setBusyLpm] = useState(false)
   const [awakeMode, setAwakeMode] = useState<'display' | 'system'>('display')
+  const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
+  const [busyStop, setBusyStop] = useState(false)
+
+  const handleLowPowerToggle = async (enabled: boolean) => {
+    setBusyLpm(true)
+    try {
+      await onSetLowPowerMode(enabled)
+    } finally {
+      setBusyLpm(false)
+    }
+  }
+
+  const findGroupIdByPid = (pid: number): string | null => {
+    const match = topAppGroups.find((g) => g.pids.includes(pid))
+    return match ? match.groupId : null
+  }
+
+  const isPidProtected = (pid: number): boolean => {
+    if (pid <= 1) return true
+    const match = topAppGroups.find((g) => g.pids.includes(pid))
+    return match ? match.isProtected : false
+  }
 
   const handleKeepAwake = async (enabled: boolean, mins: number | null) => {
     setBusyAwake(true)
@@ -179,7 +208,10 @@ export function BatteryView({
             <div className="pt-1.5 border-t border-line-hairline flex items-center justify-between text-2xs text-ink-tertiary font-num">
               <span>温度 {snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'}</span>
               <span className="font-medium text-ink-secondary">
-                {snapshot?.thermalStatus ?? '正常'}
+                {snapshot?.batteryDisplaySleepMins !== null &&
+                snapshot?.batteryDisplaySleepMins !== undefined
+                  ? `息屏 ${snapshot.batteryDisplaySleepMins}/${snapshot.acDisplaySleepMins ?? '—'}m`
+                  : snapshot?.thermalStatus ?? '正常'}
               </span>
             </div>
           </div>
@@ -261,17 +293,17 @@ export function BatteryView({
 
             <div className="space-y-1.5">
               <div className="text-2xs font-medium text-ink-tertiary">选择时长</div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-5 gap-1.5">
                 <Button
-                  size="md"
+                  size="sm"
                   variant="secondary"
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(true, 30)}
                 >
-                  30 分钟
+                  30 分
                 </Button>
                 <Button
-                  size="md"
+                  size="sm"
                   variant="secondary"
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(true, 60)}
@@ -279,7 +311,7 @@ export function BatteryView({
                   1 小时
                 </Button>
                 <Button
-                  size="md"
+                  size="sm"
                   variant="secondary"
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(true, 120)}
@@ -287,15 +319,38 @@ export function BatteryView({
                   2 小时
                 </Button>
                 <Button
-                  size="md"
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAwake}
+                  onClick={() => void handleKeepAwake(true, 240)}
+                >
+                  4 小时
+                </Button>
+                <Button
+                  size="sm"
                   variant={snapshot?.caffeinateActive ? 'primary' : 'accent'}
                   disabled={busyAwake}
                   onClick={() => void handleKeepAwake(!snapshot?.caffeinateActive, null)}
                 >
-                  {snapshot?.caffeinateActive ? '关闭' : '持续保持'}
+                  {snapshot?.caffeinateActive ? '关闭' : '持续'}
                 </Button>
               </div>
             </div>
+
+            {snapshot?.lowPowerMode !== null && snapshot?.lowPowerMode !== undefined && (
+              <div className="mg-subtile flex items-center justify-between gap-2 px-2.5 py-2">
+                <div>
+                  <div className="text-xs font-medium text-ink-primary">系统低电量模式</div>
+                  <div className="text-2xs text-ink-tertiary">需授权切换电源功耗策略</div>
+                </div>
+                <Switch
+                  label="切换系统低电量模式"
+                  checked={snapshot.lowPowerMode}
+                  disabled={busyLpm}
+                  onChange={(enabled) => void handleLowPowerToggle(enabled)}
+                />
+              </div>
+            )}
           </div>
 
           {/* Right: Live High-CPU / High-Energy Culprits */}
@@ -384,30 +439,70 @@ export function BatteryView({
                 description="电脑可正常息屏与休眠"
               />
             ) : (
-              snapshot.sleepAssertions.map((s) => (
-                <div
-                  key={`${s.pid}-${s.assertionType}-${s.reason}`}
-                  className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-hover transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-ink-primary">{s.processName}</span>
-                      <span className="font-mono-code text-2xs text-ink-tertiary">
-                        PID {s.pid}
-                      </span>
-                      <Badge tone="warn">{s.assertionType}</Badge>
+              snapshot.sleepAssertions.map((s) => {
+                const groupId = findGroupIdByPid(s.pid)
+                const prot = isPidProtected(s.pid)
+                return (
+                  <div
+                    key={`${s.pid}-${s.assertionType}-${s.reason}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-hover transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-ink-primary">{s.processName}</span>
+                        <span className="font-mono-code text-2xs text-ink-tertiary">
+                          PID {s.pid}
+                        </span>
+                        <Badge tone="warn">{s.assertionType}</Badge>
+                      </div>
+                      <p className="mt-0.5 truncate text-2xs text-ink-secondary">{s.reason}</p>
                     </div>
-                    <p className="mt-1 truncate text-2xs text-ink-secondary">{s.reason}</p>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-num text-2xs text-ink-tertiary">
+                        {s.duration}
+                      </span>
+                      {groupId && (
+                        <Button size="sm" variant="ghost" onClick={() => onOpenApp(groupId)}>
+                          定位
+                        </Button>
+                      )}
+                      {!prot && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => setStopTarget({ pid: s.pid, name: s.processName })}
+                        >
+                          退出
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <span className="shrink-0 font-num text-2xs text-ink-tertiary">
-                    已持续 {s.duration}
-                  </span>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </section>
       </div>
+
+      <ConfirmDialog
+        open={!!stopTarget}
+        title="确认退出阻止休眠的进程"
+        description={`将向「${stopTarget?.name ?? ''}」(PID ${stopTarget?.pid ?? 0}) 发送常规退出信号以释放休眠锁。`}
+        confirmLabel="退出进程"
+        danger
+        busy={busyStop}
+        onConfirm={async () => {
+          if (!stopTarget) return
+          setBusyStop(true)
+          try {
+            await onStopProcess(stopTarget.pid, false)
+            setStopTarget(null)
+          } finally {
+            setBusyStop(false)
+          }
+        }}
+        onCancel={() => setStopTarget(null)}
+      />
     </div>
   )
 }

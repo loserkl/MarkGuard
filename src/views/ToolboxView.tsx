@@ -6,13 +6,17 @@ import {
   ClipboardX,
   Copy,
   Eye,
+  FileCode2,
   Globe,
   HardDrive,
   Laptop,
   Monitor,
   MonitorOff,
   Moon,
-  RotateCcw
+  RotateCcw,
+  Scissors,
+  SlidersHorizontal,
+  Wifi
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs } from '../lib/format'
 import type { HardwareProfile } from '../lib/types'
@@ -254,7 +258,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
           )}
         </section>
 
-        {/* Crisp 2×4 Daily Mac Management Toolbox */}
+        {/* Symmetric 3×4 Daily Mac Management Toolbox */}
         <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {/* 1. Pure Desktop */}
           <div
@@ -276,7 +280,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
                 onChange={(hide) => void execTool('toggle_desktop_icons', !hide)}
               />
             </div>
-            <p className="text-2xs text-ink-tertiary">隐藏桌面图标，适合投屏录屏</p>
+            <p className="text-2xs text-ink-tertiary">隐藏桌面图标，适合投屏</p>
           </div>
 
           {/* 2. Hidden Files */}
@@ -302,7 +306,30 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             <p className="text-2xs text-ink-tertiary">访达显示隐藏配置文件</p>
           </div>
 
-          {/* 3. System Dark Mode */}
+          {/* 3. File Extensions */}
+          <div
+            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+              profile?.showFileExtensions ? 'border-accent-bd' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                  <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </span>
+                <h3 className="text-xs font-semibold text-ink-primary truncate">文件扩展名</h3>
+              </div>
+              <Switch
+                label="切换显示文件扩展名"
+                checked={profile?.showFileExtensions ?? false}
+                disabled={busyAction === 'toggle_file_extensions'}
+                onChange={(checked) => void execTool('toggle_file_extensions', checked)}
+              />
+            </div>
+            <p className="text-2xs text-ink-tertiary">访达始终显示完整后缀</p>
+          </div>
+
+          {/* 4. System Dark Mode */}
           <div
             className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
               profile?.systemDarkMode ? 'border-accent-bd' : ''
@@ -325,7 +352,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             <p className="text-2xs text-ink-tertiary">切换系统浅色 / 深色外观</p>
           </div>
 
-          {/* 4. Screenshot Format */}
+          {/* 5. Screenshot Format */}
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -348,7 +375,30 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             <p className="text-2xs text-ink-tertiary">切换默认截图保存格式</p>
           </div>
 
-          {/* 5. Clear Clipboard */}
+          {/* 6. Screenshot Shadow */}
+          <div
+            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+              profile?.disableScreenshotShadow ? 'border-accent-bd' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                  <Scissors className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </span>
+                <h3 className="text-xs font-semibold text-ink-primary truncate">截图去阴影</h3>
+              </div>
+              <Switch
+                label="切换去除窗口截图阴影"
+                checked={profile?.disableScreenshotShadow ?? false}
+                disabled={busyAction === 'toggle_screenshot_shadow'}
+                onChange={(checked) => void execTool('toggle_screenshot_shadow', checked)}
+              />
+            </div>
+            <p className="text-2xs text-ink-tertiary">去除窗口截图外圈阴影</p>
+          </div>
+
+          {/* 7. Clear Clipboard */}
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -369,7 +419,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             <p className="text-2xs text-ink-tertiary">清除已复制的密码与隐私</p>
           </div>
 
-          {/* 6. Sleep Display Now */}
+          {/* 8. Sleep Display Now */}
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -390,7 +440,38 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             <p className="text-2xs text-ink-tertiary">离开座位一键息屏锁机</p>
           </div>
 
-          {/* 7. Flush DNS */}
+          {/* 9. Wi-Fi Switch */}
+          <div
+            className={`mg-card-interactive p-3 flex flex-col justify-between gap-2 ${
+              profile?.wifiEnabled ? 'border-accent-bd' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                  <Wifi className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </span>
+                <h3 className="text-xs font-semibold text-ink-primary truncate">Wi-Fi 开关</h3>
+              </div>
+              <Switch
+                label="切换 Wi-Fi 开关"
+                checked={profile?.wifiEnabled ?? false}
+                disabled={
+                  profile?.wifiEnabled === null ||
+                  profile?.wifiEnabled === undefined ||
+                  busyAction === 'toggle_wifi'
+                }
+                onChange={(checked) => void execTool('toggle_wifi', checked)}
+              />
+            </div>
+            <p className="text-2xs text-ink-tertiary">
+              {profile?.wifiEnabled === null
+                ? '未检测到 Wi-Fi 硬件'
+                : '快速开启或关闭无线网络'}
+            </p>
+          </div>
+
+          {/* 10. Flush DNS */}
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -411,7 +492,7 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
             <p className="text-2xs text-ink-tertiary">切换代理或解析异常时重置</p>
           </div>
 
-          {/* 8. Reset Shell UI (Finder / Dock / Menubar) */}
+          {/* 11. Reset Shell UI (Finder / Dock / Menubar) */}
           <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
@@ -446,6 +527,50 @@ export function ToolboxView({ profile, loading, onRunTool, onNotify }: ToolboxVi
                 onClick={() => void execTool('restart_menubar')}
               >
                 菜单栏
+              </Button>
+            </div>
+          </div>
+
+          {/* 12. System Settings Quick Jump */}
+          <div className="mg-card-interactive p-3 flex flex-col justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </span>
+              <h3 className="text-xs font-semibold text-ink-primary truncate">系统设置</h3>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="secondary"
+                className="flex-1 px-1"
+                onClick={() => void execTool('open_system_pane', undefined, 'network')}
+              >
+                网络
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="flex-1 px-1"
+                onClick={() => void execTool('open_system_pane', undefined, 'privacy')}
+              >
+                隐私
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="flex-1 px-1"
+                onClick={() => void execTool('open_system_pane', undefined, 'bluetooth')}
+              >
+                蓝牙
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="flex-1 px-1"
+                onClick={() => void execTool('open_system_pane', undefined, 'storage')}
+              >
+                存储
               </Button>
             </div>
           </div>

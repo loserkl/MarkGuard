@@ -24,6 +24,7 @@ import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
@@ -31,6 +32,7 @@ import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'startup' | 'residue'
 type StartupFilter = 'all' | 'running' | 'orphan' | 'user'
+type AppSort = 'size' | 'name' | 'running'
 type DrawerTab = 'about' | 'files'
 
 interface StartupViewProps {
@@ -49,6 +51,7 @@ interface StartupViewProps {
   onRefreshStartup: () => void
   onScanResidues: () => void
   onDisableStartup: (itemId: string) => Promise<boolean>
+  onDisableOrphanStartups: (itemIds: string[]) => Promise<void>
   onQuarantineResidues: (appName: string, paths: string[]) => Promise<boolean>
   onToggleTrustedLabel: (label: string) => Promise<void>
   onRevealPath: (path: string) => void
@@ -69,6 +72,7 @@ export function StartupView({
   onRefreshApps,
   onScanResidues,
   onDisableStartup,
+  onDisableOrphanStartups,
   onQuarantineResidues,
   onToggleTrustedLabel,
   onRevealPath,
@@ -76,6 +80,7 @@ export function StartupView({
 }: StartupViewProps) {
   const [tab, setTab] = useState<SubTab>('apps')
   const [filter, setFilter] = useState<StartupFilter>('all')
+  const [appSort, setAppSort] = useState<AppSort>('size')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
@@ -85,6 +90,7 @@ export function StartupView({
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [confirmStartup, setConfirmStartup] = useState<StartupItem | null>(null)
+  const [confirmCleanOrphans, setConfirmCleanOrphans] = useState(false)
   const [confirmQuarantine, setConfirmQuarantine] = useState<{
     appName: string
     paths: string[]
@@ -122,14 +128,27 @@ export function StartupView({
   const q = query.trim().toLowerCase()
 
   const filteredApps = useMemo(() => {
-    if (!q) return installedApps
-    return installedApps.filter(
-      (a) =>
-        a.name.toLowerCase().includes(q) ||
-        (a.bundleId?.toLowerCase().includes(q) ?? false) ||
-        a.appPath.toLowerCase().includes(q)
-    )
-  }, [installedApps, q])
+    const base = !q
+      ? installedApps
+      : installedApps.filter(
+          (a) =>
+            a.name.toLowerCase().includes(q) ||
+            (a.bundleId?.toLowerCase().includes(q) ?? false) ||
+            a.appPath.toLowerCase().includes(q)
+        )
+    return [...base].sort((a, b) => {
+      if (appSort === 'name') return a.name.localeCompare(b.name)
+      if (appSort === 'running') {
+        return Number(b.isRunning) - Number(a.isRunning) || b.totalSizeBytes - a.totalSizeBytes
+      }
+      return b.totalSizeBytes - a.totalSizeBytes
+    })
+  }, [installedApps, q, appSort])
+
+  const orphanIds = useMemo(
+    () => startupItems.filter((i) => i.isOrphan).map((i) => i.id),
+    [startupItems]
+  )
 
   const activeInstalledApp = useMemo(() => {
     if (filteredApps.length === 0) return null
@@ -289,6 +308,19 @@ export function StartupView({
               />
             </div>
 
+            {tab === 'apps' && (
+              <DropdownSelect
+                ariaLabel="应用排序方式"
+                value={appSort}
+                options={[
+                  { value: 'size', label: '按总占用 ↓' },
+                  { value: 'name', label: '按名称 A-Z' },
+                  { value: 'running', label: '运行中优先' }
+                ]}
+                onChange={setAppSort}
+              />
+            )}
+
             {tab === 'startup' &&
               (
                 [
@@ -317,6 +349,17 @@ export function StartupView({
                   </button>
                 )
               })}
+
+            {tab === 'startup' && counts.orphan > 0 && (
+              <Button
+                size="sm"
+                variant="danger"
+                className="ml-auto"
+                onClick={() => setConfirmCleanOrphans(true)}
+              >
+                清理全部失效项 ({counts.orphan})
+              </Button>
+            )}
           </div>
         </div>
 
@@ -1065,6 +1108,25 @@ export function StartupView({
         busy={busy}
         onConfirm={handleConfirmDisableStartup}
         onCancel={() => setConfirmStartup(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmCleanOrphans}
+        title={`确认批量清理 ${orphanIds.length} 个失效启动项`}
+        description="这些启动项指向的程序文件已不存在。清理后将全部备份至本地隔离箱，随时可恢复原位。"
+        confirmLabel={`全部备份清理 (${orphanIds.length})`}
+        danger
+        busy={busy}
+        onConfirm={async () => {
+          setBusy(true)
+          try {
+            await onDisableOrphanStartups(orphanIds)
+            setConfirmCleanOrphans(false)
+          } finally {
+            setBusy(false)
+          }
+        }}
+        onCancel={() => setConfirmCleanOrphans(false)}
       />
 
       <ConfirmDialog

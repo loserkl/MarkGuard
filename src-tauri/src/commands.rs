@@ -6,10 +6,10 @@ use tauri::{AppHandle, State};
 use crate::domain::error::IpcErrorPayload;
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
-    DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, LaptopToolResult, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
-    RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
-    SystemOverview,
+    DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
+    HardwareProfile, InstalledAppSummary, LaptopToolResult, NetworkRadarSnapshot,
+    ProcessesAndPortsSnapshot, RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem,
+    StorageInsightSnapshot, SystemOverview,
 };
 use crate::services::{actions, GuardServices};
 
@@ -129,6 +129,77 @@ pub async fn stop_process(
         .map_err(|e| IpcErrorPayload {
             code: "JOIN_ERROR",
             message: format!("退出进程任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn stop_app_group(
+    state: State<'_, Arc<GuardServices>>,
+    pids: Vec<u32>,
+    force: bool,
+) -> CmdResult<(usize, usize)> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || actions::stop_app_group(&svc, pids, force))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("批量退出进程任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn open_local_port(state: State<'_, Arc<GuardServices>>, port: u16) -> CmdResult<()> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.open_local_port(port))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("打开本地端口中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn set_low_power_mode(
+    state: State<'_, Arc<GuardServices>>,
+    enabled: bool,
+) -> CmdResult<BatteryPowerSnapshot> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.set_low_power_mode(enabled))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("切换低电量模式中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn list_firewall_apps(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<Vec<FirewallBlockedApp>> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.list_firewall_apps())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("读取防火墙规则中断: {e}"),
+        })
+}
+
+#[tauri::command]
+pub async fn unblock_app_firewall(
+    state: State<'_, Arc<GuardServices>>,
+    exe_path: String,
+) -> CmdResult<String> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.unblock_app_in_firewall(&exe_path))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("解除防火墙拦截中断: {e}"),
         })?
         .map_err(IpcErrorPayload::from)
 }

@@ -255,6 +255,12 @@ export interface AppPreferences {
   lowDiskAlertGb: number
 }
 
+export interface FirewallBlockedApp {
+  name: string
+  path: string
+  isBlocked: boolean
+}
+
 export interface FirewallRuleSuggestion {
   appName: string
   exePath: string
@@ -439,6 +445,9 @@ export interface HardwareProfile {
   showDesktopIcons: boolean
   screenshotFormat: string
   systemDarkMode: boolean
+  showFileExtensions: boolean
+  disableScreenshotShadow: boolean
+  wifiEnabled: boolean | null
   caffeinateActive: boolean
   dnsFlushCommand: string
   volumes: MountedVolumeInfo[]
@@ -452,4 +461,7 @@ export interface LaptopToolResult {
   showDesktopIcons: boolean | null
   screenshotFormat: string | null
   systemDarkMode: boolean | null
+  showFileExtensions: boolean | null
+  disableScreenshotShadow: boolean | null
+  wifiEnabled: boolean | null
 }

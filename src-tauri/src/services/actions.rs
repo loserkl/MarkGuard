@@ -29,6 +29,59 @@ pub fn stop_process(svc: &GuardServices, pid: u32, force: bool) -> GuardResult<(
     Ok(())
 }
 
+/// Stops all non-protected PIDs belonging to an app group, returning (stopped, skipped_protected).
+pub fn stop_app_group(
+    svc: &GuardServices,
+    pids: Vec<u32>,
+    force: bool,
+) -> GuardResult<(usize, usize)> {
+    use std::collections::HashSet;
+    let procs = svc.cached_processes(2)?;
+    let mut seen = HashSet::new();
+    let mut stopped = 0usize;
+    let mut skipped_protected = 0usize;
+    let mut first_err: Option<GuardError> = None;
+
+    for pid in pids {
+        if !seen.insert(pid) {
+            continue;
+        }
+        let is_prot = if let Some(target) = procs.iter().find(|p| p.pid == pid) {
+            target.is_protected || is_protected_process(target.pid, &target.name, &target.exe_path)
+        } else {
+            pid <= 1 || pid == std::process::id()
+        };
+        if is_prot {
+            skipped_protected += 1;
+            continue;
+        }
+        match svc.platform.stop_process(pid, force) {
+            Ok(()) => stopped += 1,
+            Err(err) => {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+    }
+
+    svc.invalidate_process_cache();
+
+    if stopped == 0 {
+        if skipped_protected > 0 {
+            return Err(GuardError::ProtectedResource(
+                "所选进程均为系统核心进程，禁止终止".to_string(),
+            ));
+        }
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+        return Err(GuardError::NotFound("未找到可终止的目标进程".to_string()));
+    }
+
+    Ok((stopped, skipped_protected))
+}
+
 /// Disables a user-level startup item safely: unloads it and moves its descriptor into QuarantineVault
 /// with a full SQLite rollback entry so it can be restored in one click.
 pub fn disable_startup_item(svc: &GuardServices, item_id: &str) -> GuardResult<RollbackRecord> {

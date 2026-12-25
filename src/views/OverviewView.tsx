@@ -27,6 +27,7 @@ interface OverviewViewProps {
   onOpenApp: (groupId: string) => void
   onOpenPorts: () => void
   onOpenOrphanStartups: () => void
+  onOpenSystemPane: (pane: string) => void
 }
 
 function splitMetricParts(formatted: string): { whole: string; dec: string; unit: string } {
@@ -51,7 +52,8 @@ export function OverviewView({
   onNavigate,
   onOpenApp,
   onOpenPorts,
-  onOpenOrphanStartups
+  onOpenOrphanStartups,
+  onOpenSystemPane
 }: OverviewViewProps) {
   const [chartMode, setChartMode] = useState<'memory' | 'network'>('memory')
   const [chartSlots, setChartSlots] = useState<30 | 60>(30)
@@ -565,42 +567,62 @@ export function OverviewView({
             </div>
 
             <div className="flex-1 divide-y divide-line-hairline px-3 text-xs font-num">
-              <div className="flex items-center justify-between py-2">
+              <div
+                data-composite-row="true"
+                role="button"
+                tabIndex={0}
+                onClick={() => onOpenSystemPane('privacy')}
+                onKeyDown={(e) => e.key === 'Enter' && onOpenSystemPane('privacy')}
+                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+              >
                 <span className="text-ink-secondary">系统防火墙</span>
-                <Badge
-                  tone={
-                    checkup?.firewallEnabled === true
-                      ? 'safe'
+                <span className="inline-flex items-center gap-1">
+                  <Badge
+                    tone={
+                      checkup?.firewallEnabled === true
+                        ? 'safe'
+                        : checkup?.firewallEnabled === false
+                          ? 'warn'
+                          : 'neutral'
+                    }
+                  >
+                    {checkup?.firewallEnabled === true
+                      ? '已开启'
                       : checkup?.firewallEnabled === false
-                        ? 'warn'
-                        : 'neutral'
-                  }
-                >
-                  {checkup?.firewallEnabled === true
-                    ? '已开启'
-                    : checkup?.firewallEnabled === false
-                      ? '未开启'
-                      : '未知'}
-                </Badge>
+                        ? '未开启'
+                        : '未知'}
+                  </Badge>
+                  <ChevronRight className="h-3 w-3 text-ink-tertiary" strokeWidth={1.75} />
+                </span>
               </div>
 
-              <div className="flex items-center justify-between py-2">
+              <div
+                data-composite-row="true"
+                role="button"
+                tabIndex={0}
+                onClick={() => onOpenSystemPane('privacy')}
+                onKeyDown={(e) => e.key === 'Enter' && onOpenSystemPane('privacy')}
+                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+              >
                 <span className="text-ink-secondary">磁盘加密 (FileVault)</span>
-                <Badge
-                  tone={
-                    checkup?.diskEncryptionEnabled === true
-                      ? 'safe'
+                <span className="inline-flex items-center gap-1">
+                  <Badge
+                    tone={
+                      checkup?.diskEncryptionEnabled === true
+                        ? 'safe'
+                        : checkup?.diskEncryptionEnabled === false
+                          ? 'warn'
+                          : 'neutral'
+                    }
+                  >
+                    {checkup?.diskEncryptionEnabled === true
+                      ? '已开启'
                       : checkup?.diskEncryptionEnabled === false
-                        ? 'warn'
-                        : 'neutral'
-                  }
-                >
-                  {checkup?.diskEncryptionEnabled === true
-                    ? '已开启'
-                    : checkup?.diskEncryptionEnabled === false
-                      ? '未开启'
-                      : '未知'}
-                </Badge>
+                        ? '未开启'
+                        : '未知'}
+                  </Badge>
+                  <ChevronRight className="h-3 w-3 text-ink-tertiary" strokeWidth={1.75} />
+                </span>
               </div>
 
               <div

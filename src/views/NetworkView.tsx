@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
 import { formatBytes, formatRate } from '../lib/format'
-import type { NetworkRadarSnapshot, TelemetrySample } from '../lib/types'
+import type { FirewallBlockedApp, NetworkRadarSnapshot, TelemetrySample } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -21,11 +21,12 @@ import { EmptyState } from '../ui/EmptyState'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type NetFilter = 'all' | 'public' | 'proxy'
+type NetFilter = 'all' | 'public' | 'proxy' | 'firewall'
 type DrawerTab = 'clusters' | 'about'
 
 interface NetworkViewProps {
   snapshot: NetworkRadarSnapshot | null
+  firewallApps: FirewallBlockedApp[]
   telemetry: TelemetrySample[]
   loading: boolean
   livePaused: boolean
@@ -33,13 +34,16 @@ interface NetworkViewProps {
   onRefresh: () => void
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onBlockFirewall: (appName: string, exePath: string) => Promise<boolean>
+  onUnblockFirewall: (appName: string, exePath: string) => Promise<boolean>
 }
 
 export function NetworkView({
   snapshot,
+  firewallApps,
   telemetry,
   onStopProcess,
-  onBlockFirewall
+  onBlockFirewall,
+  onUnblockFirewall
 }: NetworkViewProps) {
   const [filter, setFilter] = useState<NetFilter>('all')
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('clusters')
@@ -49,6 +53,7 @@ export function NetworkView({
   const [firewallTarget, setFirewallTarget] = useState<{ appName: string; exePath: string } | null>(
     null
   )
+  const [unblockTarget, setUnblockTarget] = useState<FirewallBlockedApp | null>(null)
   const [busyFirewall, setBusyFirewall] = useState(false)
   const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
@@ -110,12 +115,42 @@ export function NetworkView({
     [activeApp]
   )
 
+  const blockedFirewallApps = useMemo(
+    () => firewallApps.filter((a) => a.isBlocked),
+    [firewallApps]
+  )
+
+  const filteredFirewallApps = useMemo(() => {
+    if (!q) return blockedFirewallApps
+    return blockedFirewallApps.filter(
+      (a) => a.name.toLowerCase().includes(q) || a.path.toLowerCase().includes(q)
+    )
+  }, [blockedFirewallApps, q])
+
+  const isActiveAppBlocked = useMemo(() => {
+    if (!activeApp?.exePath) return false
+    return blockedFirewallApps.some(
+      (f) => activeApp.exePath.startsWith(f.path) || f.path.startsWith(activeApp.exePath)
+    )
+  }, [activeApp, blockedFirewallApps])
+
   const confirmBlockFirewall = async () => {
     if (!firewallTarget) return
     setBusyFirewall(true)
     try {
       const ok = await onBlockFirewall(firewallTarget.appName, firewallTarget.exePath)
       if (ok) setFirewallTarget(null)
+    } finally {
+      setBusyFirewall(false)
+    }
+  }
+
+  const confirmUnblockFirewall = async () => {
+    if (!unblockTarget) return
+    setBusyFirewall(true)
+    try {
+      const ok = await onUnblockFirewall(unblockTarget.name, unblockTarget.path)
+      if (ok) setUnblockTarget(null)
     } finally {
       setBusyFirewall(false)
     }
@@ -161,6 +196,12 @@ export function NetworkView({
                   label: '代理通道',
                   count: snapshot?.proxyConnectionCount ?? 0,
                   icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'firewall',
+                  label: '防火墙拦截',
+                  count: blockedFirewallApps.length,
+                  icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
                 }
               ]}
             />
@@ -218,25 +259,69 @@ export function NetworkView({
           </div>
         </div>
 
-        {/* Live Network Area Chart */}
-        <div className="shrink-0 border-t border-line-hairline bg-stage/50 px-3.5 py-1.5">
-          <MercuryAreaChart
-            primaryValues={downSeries}
-            secondaryValues={upSeries}
-            timestamps={labels}
-            primaryLabel="下载"
-            secondaryLabel="上传"
-            formatValue={(v) => formatRate(v)}
-            heightClass="h-24"
-          />
-        </div>
+        {/* Firewall Rules List OR Live Chart + Active Apps */}
+        {filter === 'firewall' ? (
+          <div className="mg-scroll-pane flex-1 border-t border-line">
+            {filteredFirewallApps.length === 0 ? (
+              <EmptyState
+                icon={<Shield className="h-5 w-5" strokeWidth={1.75} />}
+                title="暂无已拦截的防火墙规则"
+                description="在任意联网应用的右侧抽屉点击「防火墙拦截」后，会在此集中管理。"
+              />
+            ) : (
+              <div className="divide-y divide-line-hairline">
+                {filteredFirewallApps.map((rule) => (
+                  <div
+                    key={rule.path}
+                    className="flex h-10 items-center justify-between gap-3 px-3.5 hover:bg-hover transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <AppGlyph name={rule.name} category="安全" iconPath={rule.path} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-xs font-medium text-ink-primary">
+                            {rule.name}
+                          </span>
+                          <Badge tone="danger">已拦截</Badge>
+                        </div>
+                        <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                          {rule.path}
+                        </div>
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setUnblockTarget(rule)}
+                    >
+                      解除拦截
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Live Network Area Chart */}
+            <div className="shrink-0 border-t border-line-hairline bg-stage/50 px-3.5 py-1.5">
+              <MercuryAreaChart
+                primaryValues={downSeries}
+                secondaryValues={upSeries}
+                timestamps={labels}
+                primaryLabel="下载"
+                secondaryLabel="上传"
+                formatValue={(v) => formatRate(v)}
+                heightClass="h-24"
+              />
+            </div>
 
-        {/* Active Apps Table */}
-        <div
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
-          onMouseEnter={() => setHoveringList(true)}
-          onMouseLeave={() => setHoveringList(false)}
-        >
+            {/* Active Apps Table */}
+            <div
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              onMouseEnter={() => setHoveringList(true)}
+              onMouseLeave={() => setHoveringList(false)}
+            >
           <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-chrome/85 pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
             <div className="flex items-center gap-2">
               <span>联网应用</span>
@@ -320,6 +405,8 @@ export function NetworkView({
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {/* Pure-White Right Detail Drawer */}
@@ -338,6 +425,7 @@ export function NetworkView({
                   {activeApp.displayName}
                 </h2>
                 <Badge tone={activeApp.risk}>{activeApp.connections.length} 连接</Badge>
+                {isActiveAppBlocked && <Badge tone="danger">已拦截</Badge>}
               </div>
               <div className="mt-0.5 text-2xs text-ink-tertiary font-num">
                 PID {activeApp.pids.join(', ')} · ↑ {formatBytes(activeApp.bytesOutTotal)} · ↓{' '}
@@ -412,6 +500,15 @@ export function NetworkView({
                         {formatBytes(activeApp.bytesInTotal)}
                       </span>
                     </div>
+                    {(activeApp.todayUploadBytes > 0 || activeApp.todayDownloadBytes > 0) && (
+                      <div className="grid grid-cols-[84px_1fr] items-center gap-2">
+                        <span className="text-ink-tertiary">今日累计</span>
+                        <span className="font-num text-ink-primary">
+                          ↑ {formatBytes(activeApp.todayUploadBytes)} · ↓{' '}
+                          {formatBytes(activeApp.todayDownloadBytes)}
+                        </span>
+                      </div>
+                    )}
                     <div className="grid grid-cols-[84px_1fr] items-center gap-2">
                       <span className="text-ink-tertiary">连接说明</span>
                       <span className="text-ink-secondary">{activeApp.riskReason}</span>
@@ -474,6 +571,17 @@ export function NetworkView({
         busy={busyFirewall}
         onConfirm={confirmBlockFirewall}
         onCancel={() => setFirewallTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!unblockTarget}
+        title={`确认解除防火墙拦截 · ${unblockTarget?.name ?? ''}`}
+        description="将弹出 macOS 触控 ID / 密码授权，从系统防火墙移除该应用的拦截规则。"
+        detailCode={unblockTarget?.path}
+        confirmLabel="授权解除"
+        busy={busyFirewall}
+        onConfirm={confirmUnblockFirewall}
+        onCancel={() => setUnblockTarget(null)}
       />
 
       <ConfirmDialog

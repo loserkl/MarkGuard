@@ -3,8 +3,9 @@ use std::path::Path;
 use crate::domain::error::GuardResult;
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
-    DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary,
-    ListeningPort, ProcessEntry, SleepAssertion, StartupItem, StorageInsightSnapshot,
+    DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
+    InstalledAppSummary, ListeningPort, ProcessEntry, SleepAssertion, StartupItem,
+    StorageInsightSnapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -213,6 +214,9 @@ pub trait PlatformProbe: Send + Sync {
             show_desktop_icons: true,
             screenshot_format: "png".to_string(),
             system_dark_mode: false,
+            show_file_extensions: false,
+            disable_screenshot_shadow: false,
+            wifi_enabled: None,
             caffeinate_active: false,
             dns_flush_command: "ipconfig /flushdns".to_string(),
             volumes: Vec::new(),
@@ -246,6 +250,36 @@ pub trait PlatformProbe: Send + Sync {
     fn eject_volume(&self, _mount_point: &str) -> GuardResult<String> {
         Err(crate::domain::error::GuardError::ProbeFailed(
             "当前平台暂不支持快捷推出磁盘".to_string(),
+        ))
+    }
+    fn toggle_file_extensions(&self, show: bool) -> GuardResult<bool> {
+        Ok(show)
+    }
+    fn toggle_screenshot_shadow(&self, disable_shadow: bool) -> GuardResult<bool> {
+        Ok(disable_shadow)
+    }
+    fn toggle_wifi(&self, enabled: bool) -> GuardResult<bool> {
+        Ok(enabled)
+    }
+    fn open_system_pane(&self, _pane: &str) -> GuardResult<()> {
+        Err(crate::domain::error::GuardError::ProbeFailed(
+            "当前平台暂不支持快捷跳转系统设置".to_string(),
+        ))
+    }
+    fn open_local_port(&self, _port: u16) -> GuardResult<()> {
+        Err(crate::domain::error::GuardError::ProbeFailed(
+            "当前平台暂不支持打开本地端口".to_string(),
+        ))
+    }
+    fn set_low_power_mode(&self, enabled: bool) -> GuardResult<bool> {
+        Ok(enabled)
+    }
+    fn list_firewall_apps(&self) -> Vec<FirewallBlockedApp> {
+        Vec::new()
+    }
+    fn unblock_app_in_firewall(&self, _exe_path: &str) -> GuardResult<String> {
+        Err(crate::domain::error::GuardError::ProbeFailed(
+            "当前平台暂不支持解除防火墙拦截".to_string(),
         ))
     }
     fn block_app_in_firewall(&self, _exe_path: &str) -> GuardResult<String> {

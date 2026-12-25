@@ -1,16 +1,30 @@
 import { useMemo } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Radio, Search, Settings, ShieldCheck } from 'lucide-react'
+import { Radio, Search, Settings, ShieldCheck, Zap } from 'lucide-react'
 import { formatBytes } from '../lib/format'
-import type {
-  AppProcessGroup,
-  ListeningPort,
-  NavView,
-  StartupItem
-} from '../lib/types'
+import type { AppProcessGroup, ListeningPort, NavView, StartupItem } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { ALL_NAV, NavIcon } from './Sidebar'
+
+export interface QuickActionDef {
+  id: string
+  label: string
+  hint: string
+  keywords: string
+}
+
+const QUICK_ACTIONS: QuickActionDef[] = [
+  { id: 'run_checkup', label: '系统体检', hint: '扫描端口与启动项', keywords: 'checkup audit 体检 安全 检查' },
+  { id: 'sleep_display', label: '立即息屏锁机', hint: '离开座位快速息屏', keywords: 'sleep lock 息屏 锁屏' },
+  { id: 'clear_clipboard', label: '清空系统剪贴板', hint: '清除密码与隐私', keywords: 'clipboard 剪贴板 清空' },
+  { id: 'toggle_desktop_icons', label: '切换纯净桌面', hint: '显示或隐藏桌面图标', keywords: 'desktop 桌面 隐藏 纯净' },
+  { id: 'toggle_hidden_files', label: '切换隐藏文件', hint: '访达显示配置文件', keywords: 'hidden 隐藏 文件' },
+  { id: 'toggle_system_dark_mode', label: '切换系统深色外观', hint: '系统浅色 / 深色', keywords: 'dark light 深色 浅色 外观' },
+  { id: 'flush_dns', label: '刷新 DNS 缓存', hint: '重置解析缓存', keywords: 'dns 缓存 刷新 网络' },
+  { id: 'restart_finder', label: '重启访达', hint: '恢复卡顿的 Finder', keywords: 'finder 访达 重启' },
+  { id: 'restart_dock', label: '重启程序坞', hint: '恢复卡顿的 Dock', keywords: 'dock 程序坞 重启' }
+]
 
 interface CommandPaletteProps {
   open: boolean
@@ -27,6 +41,7 @@ interface CommandPaletteProps {
   onOpenPorts: () => void
   onOpenStartup: (itemId: string) => void
   onOpenSettings: () => void
+  onExecuteQuickAction: (actionId: string) => void
 }
 
 export function CommandPalette({
@@ -43,7 +58,8 @@ export function CommandPalette({
   onOpenApp,
   onOpenPorts,
   onOpenStartup,
-  onOpenSettings
+  onOpenSettings,
+  onExecuteQuickAction
 }: CommandPaletteProps) {
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -52,8 +68,16 @@ export function CommandPalette({
           (n) => n.label.toLowerCase().includes(q) || n.subtitle.toLowerCase().includes(q)
         )
       : ALL_NAV
+    const actions = q
+      ? QUICK_ACTIONS.filter(
+          (a) =>
+            a.label.toLowerCase().includes(q) ||
+            a.hint.toLowerCase().includes(q) ||
+            a.keywords.includes(q)
+        )
+      : QUICK_ACTIONS.slice(0, 4)
     if (!q) {
-      return { nav: matchedNav, apps: [], ports: [], startups: [] }
+      return { nav: matchedNav, actions, apps: [], ports: [], startups: [] }
     }
     const apps = appGroups
       .filter(
@@ -76,7 +100,7 @@ export function CommandPalette({
         (s) => s.displayName.toLowerCase().includes(q) || s.label.toLowerCase().includes(q)
       )
       .slice(0, 4)
-    return { nav: matchedNav, apps, ports: matchedPorts, startups }
+    return { nav: matchedNav, actions, apps, ports: matchedPorts, startups }
   }, [query, appGroups, ports, startupItems])
 
   return (
@@ -92,7 +116,7 @@ export function CommandPalette({
               type="text"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="搜索应用、端口、启动项或页面…"
+              placeholder="搜索应用、端口、启动项或快捷操作…"
               className="w-full bg-transparent text-xs text-ink-primary placeholder:text-ink-tertiary outline-none"
             />
             <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-tertiary">
@@ -183,10 +207,35 @@ export function CommandPalette({
               </div>
             )}
 
+            {searchResults.actions.length > 0 && (
+              <div>
+                <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">快捷操作</div>
+                {searchResults.actions.map((action) => (
+                  <button
+                    key={action.id}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => {
+                      onOpenChange(false)
+                      onExecuteQuickAction(action.id)
+                    }}
+                    className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                  >
+                    <span className="flex items-center gap-2 font-medium text-ink-primary">
+                      <Zap className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+                      {action.label}
+                    </span>
+                    <span className="text-2xs text-ink-tertiary">{action.hint}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {searchResults.nav.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">页面</div>
-                {searchResults.nav.map((item) => (
+                {searchResults.nav.map((item, idx) => (
                   <button
                     key={item.id}
                     type="button"
@@ -202,7 +251,9 @@ export function CommandPalette({
                       <NavIcon id={item.id} active={view === item.id} />
                       {item.label}
                     </span>
-                    <span className="text-2xs text-ink-tertiary">{item.subtitle}</span>
+                    <span className="text-2xs text-ink-tertiary font-num">
+                      {item.subtitle} · ⌘{idx + 1}
+                    </span>
                   </button>
                 ))}
                 <button
@@ -226,6 +277,7 @@ export function CommandPalette({
 
             {query.trim() &&
               searchResults.nav.length === 0 &&
+              searchResults.actions.length === 0 &&
               searchResults.apps.length === 0 &&
               searchResults.ports.length === 0 &&
               searchResults.startups.length === 0 && (
@@ -235,8 +287,8 @@ export function CommandPalette({
               )}
           </div>
           <div className="flex items-center justify-between border-t border-line-hairline bg-chrome/60 px-3.5 py-1.5 text-2xs text-ink-tertiary">
-            <span>全局快速跳转</span>
-            <span className="font-num">↵ 打开 · ESC 关闭</span>
+            <span>全局快速跳转与指令</span>
+            <span className="font-num">⌘1-8 切页 · ESC 关闭</span>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

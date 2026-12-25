@@ -15,11 +15,11 @@ use crate::domain::dictionary::{extract_app_bundle, group_processes_by_app};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
-    DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, IpScope, LaptopToolResult, ListeningPort, NetworkAppSummary,
-    NetworkConnection, NetworkRadarSnapshot, ProcessEntry, ProcessesAndPortsSnapshot, RiskLevel,
-    RollbackRecord, SelfDiagnostics, SentinelEvent, SleepAssertion, StartupItem,
-    StorageInsightSnapshot, SystemOverview,
+    DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
+    HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult, ListeningPort,
+    NetworkAppSummary, NetworkConnection, NetworkRadarSnapshot, ProcessEntry,
+    ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent,
+    SleepAssertion, StartupItem, StorageInsightSnapshot, SystemOverview,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -875,6 +875,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "toggle_desktop_icons" => {
@@ -891,6 +894,9 @@ impl GuardServices {
                     show_desktop_icons: Some(updated),
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "set_screenshot_format" => {
@@ -903,6 +909,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: Some(updated),
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "toggle_system_dark_mode" => {
@@ -919,6 +928,81 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: Some(updated),
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
+                })
+            }
+            "toggle_file_extensions" => {
+                let next = flag.unwrap_or(false);
+                let updated = self.platform.toggle_file_extensions(next)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: if updated {
+                        "已显示所有文件扩展名，访达已刷新".to_string()
+                    } else {
+                        "已隐藏默认文件扩展名，访达已刷新".to_string()
+                    },
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                    system_dark_mode: None,
+                    show_file_extensions: Some(updated),
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
+                })
+            }
+            "toggle_screenshot_shadow" => {
+                let next = flag.unwrap_or(false);
+                let updated = self.platform.toggle_screenshot_shadow(next)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: if updated {
+                        "已去除窗口截图阴影".to_string()
+                    } else {
+                        "已恢复窗口截图阴影".to_string()
+                    },
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                    system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: Some(updated),
+                    wifi_enabled: None,
+                })
+            }
+            "toggle_wifi" => {
+                let next = flag.unwrap_or(true);
+                let updated = self.platform.toggle_wifi(next)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: if updated {
+                        "已开启 Wi-Fi".to_string()
+                    } else {
+                        "已关闭 Wi-Fi".to_string()
+                    },
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                    system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: Some(updated),
+                })
+            }
+            "open_system_pane" => {
+                let pane = value.unwrap_or("");
+                self.platform.open_system_pane(pane)?;
+                Ok(LaptopToolResult {
+                    ok: true,
+                    message: "已打开系统设置".to_string(),
+                    show_hidden_files: None,
+                    show_desktop_icons: None,
+                    screenshot_format: None,
+                    system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "sleep_display" => {
@@ -930,6 +1014,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "eject_volume" => {
@@ -947,6 +1034,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "restart_finder" => {
@@ -958,6 +1048,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "restart_dock" => {
@@ -969,6 +1062,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "restart_menubar" => {
@@ -980,6 +1076,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "clear_clipboard" => {
@@ -991,6 +1090,9 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             "flush_dns" => {
@@ -1002,10 +1104,30 @@ impl GuardServices {
                     show_desktop_icons: None,
                     screenshot_format: None,
                     system_dark_mode: None,
+                    show_file_extensions: None,
+                    disable_screenshot_shadow: None,
+                    wifi_enabled: None,
                 })
             }
             _ => Err(GuardError::InvalidInput(format!("未知工具操作: {action}"))),
         }
+    }
+
+    pub fn open_local_port(&self, port: u16) -> GuardResult<()> {
+        self.platform.open_local_port(port)
+    }
+
+    pub fn set_low_power_mode(&self, enabled: bool) -> GuardResult<BatteryPowerSnapshot> {
+        self.platform.set_low_power_mode(enabled)?;
+        Ok(self.get_battery_power())
+    }
+
+    pub fn list_firewall_apps(&self) -> Vec<FirewallBlockedApp> {
+        self.platform.list_firewall_apps()
+    }
+
+    pub fn unblock_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
+        self.platform.unblock_app_in_firewall(exe_path)
     }
 
     pub fn block_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {

@@ -7,6 +7,7 @@ import type {
   DevArtifactItem,
   DirectoryUsageSnapshot,
   DuplicateScanSnapshot,
+  FirewallBlockedApp,
   FirewallRuleSuggestion,
   HardwareProfile,
   InstalledAppSummary,
@@ -45,6 +46,13 @@ export const guardApi = {
   dismissSentinelEvent: (eventId: string) => invoke<void>('dismiss_sentinel_event', { eventId }),
   getRollbackJournal: () => invoke<RollbackRecord[]>('get_rollback_journal'),
   stopProcess: (pid: number, force: boolean) => invoke<void>('stop_process', { pid, force }),
+  stopAppGroup: (pids: number[], force: boolean) =>
+    invoke<[number, number]>('stop_app_group', { pids, force }),
+  openLocalPort: (port: number) => invoke<void>('open_local_port', { port }),
+  setLowPowerMode: (enabled: boolean) =>
+    invoke<BatteryPowerSnapshot>('set_low_power_mode', { enabled }),
+  listFirewallApps: () => invoke<FirewallBlockedApp[]>('list_firewall_apps'),
+  unblockAppFirewall: (exePath: string) => invoke<string>('unblock_app_firewall', { exePath }),
   disableStartupItem: (itemId: string) => invoke<RollbackRecord>('disable_startup_item', { itemId }),
   quarantineResidues: (appName: string, paths: string[]) =>
     invoke<RollbackRecord[]>('quarantine_residues', { appName, paths }),

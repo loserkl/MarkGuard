@@ -60,6 +60,22 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                         });
                     }
                 }
+                "sleep_display" => {
+                    if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
+                        let svc = Arc::clone(&svc);
+                        tauri::async_runtime::spawn_blocking(move || {
+                            let _ = svc.run_laptop_tool("sleep_display", None, None);
+                        });
+                    }
+                }
+                "flush_dns" => {
+                    if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
+                        let svc = Arc::clone(&svc);
+                        tauri::async_runtime::spawn_blocking(move || {
+                            let _ = svc.run_laptop_tool("flush_dns", None, None);
+                        });
+                    }
+                }
                 _ => {}
             }
         })
@@ -171,6 +187,9 @@ fn build_tray_menu<R: Runtime>(
             true,
             None::<&str>,
         )?;
+        let sleep_item =
+            MenuItem::with_id(app, "sleep_display", "立即息屏锁机", true, None::<&str>)?;
+        let dns_item = MenuItem::with_id(app, "flush_dns", "刷新 DNS 缓存", true, None::<&str>)?;
         let sep2 = PredefinedMenuItem::separator(app)?;
         let quit_item = MenuItem::with_id(app, "quit", "退出 MavltGuard", true, None::<&str>)?;
 
@@ -184,6 +203,8 @@ fn build_tray_menu<R: Runtime>(
                 &awake_item,
                 &desktop_item,
                 &clip_item,
+                &sleep_item,
+                &dns_item,
                 &sep2,
                 &quit_item,
             ],

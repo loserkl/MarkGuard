@@ -355,6 +355,14 @@ impl Default for AppPreferences {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FirewallBlockedApp {
+    pub name: String,
+    pub path: String,
+    pub is_blocked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FirewallRuleSuggestion {
     pub app_name: String,
     pub exe_path: String,
@@ -574,6 +582,12 @@ pub struct HardwareProfile {
     pub screenshot_format: String,
     #[serde(default)]
     pub system_dark_mode: bool,
+    #[serde(default)]
+    pub show_file_extensions: bool,
+    #[serde(default)]
+    pub disable_screenshot_shadow: bool,
+    #[serde(default)]
+    pub wifi_enabled: Option<bool>,
     pub caffeinate_active: bool,
     pub dns_flush_command: String,
     pub volumes: Vec<MountedVolumeInfo>,
@@ -589,4 +603,7 @@ pub struct LaptopToolResult {
     pub show_desktop_icons: Option<bool>,
     pub screenshot_format: Option<String>,
     pub system_dark_mode: Option<bool>,
+    pub show_file_extensions: Option<bool>,
+    pub disable_screenshot_shadow: Option<bool>,
+    pub wifi_enabled: Option<bool>,
 }

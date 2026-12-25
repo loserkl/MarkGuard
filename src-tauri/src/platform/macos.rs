@@ -17,9 +17,9 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageEntry,
     DirectoryUsageSnapshot, DiskVolumeInfo, DuplicateFileGroup, DuplicateFileMember,
-    DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary,
-    LargeFileItem, ListeningPort, MountedVolumeInfo, PeripheralBatteryInfo, ProcessEntry,
-    ResidueEntry, ResidueKind, RiskLevel, SleepAssertion, StartupItem, StartupScope,
+    DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
+    InstalledAppSummary, LargeFileItem, ListeningPort, MountedVolumeInfo, PeripheralBatteryInfo,
+    ProcessEntry, ResidueEntry, ResidueKind, RiskLevel, SleepAssertion, StartupItem, StartupScope,
     StorageCleanCategory, StorageCleanItem, StorageInsightSnapshot,
 };
 use crate::domain::safety::{
@@ -1847,6 +1847,34 @@ impl PlatformProbe for MacOsPlatform {
                 .map(|s| s.trim().eq_ignore_ascii_case("dark"))
                 .unwrap_or(false);
 
+        let show_file_extensions = Self::run_cmd(
+            "/usr/bin/defaults",
+            &["read", "NSGlobalDomain", "AppleShowAllExtensions"],
+        )
+        .ok()
+        .map(|s| {
+            let t = s.trim().to_ascii_lowercase();
+            t == "1" || t == "true" || t == "yes"
+        })
+        .unwrap_or(false);
+
+        let disable_screenshot_shadow = Self::run_cmd(
+            "/usr/bin/defaults",
+            &["read", "com.apple.screencapture", "disable-shadow"],
+        )
+        .ok()
+        .map(|s| {
+            let t = s.trim().to_ascii_lowercase();
+            t == "1" || t == "true" || t == "yes"
+        })
+        .unwrap_or(false);
+
+        let wifi_enabled = detect_wifi_device().and_then(|dev| {
+            Self::run_cmd("/usr/sbin/networksetup", &["-getairportpower", &dev])
+                .ok()
+                .and_then(|out| parse_wifi_power_enabled(&out))
+        });
+
         let volumes = list_mounted_volumes(&self.get_disk_volume());
         let peripherals = Self::run_cmd(
             "/usr/sbin/ioreg",
@@ -1874,6 +1902,9 @@ impl PlatformProbe for MacOsPlatform {
             show_desktop_icons,
             screenshot_format,
             system_dark_mode,
+            show_file_extensions,
+            disable_screenshot_shadow,
+            wifi_enabled,
             caffeinate_active: false,
             dns_flush_command: "需管理员授权刷新系统解析缓存".to_string(),
             volumes,
@@ -2046,6 +2077,162 @@ impl PlatformProbe for MacOsPlatform {
             )));
         }
         Ok(vol_name)
+    }
+
+    fn toggle_file_extensions(&self, show: bool) -> GuardResult<bool> {
+        let val = if show { "true" } else { "false" };
+        let status = Command::new("/usr/bin/defaults")
+            .args([
+                "write",
+                "NSGlobalDomain",
+                "AppleShowAllExtensions",
+                "-bool",
+                val,
+            ])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换文件扩展名显示失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed(
+                "写入系统扩展名配置失败".to_string(),
+            ));
+        }
+        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        Ok(show)
+    }
+
+    fn toggle_screenshot_shadow(&self, disable_shadow: bool) -> GuardResult<bool> {
+        let val = if disable_shadow { "true" } else { "false" };
+        let status = Command::new("/usr/bin/defaults")
+            .args([
+                "write",
+                "com.apple.screencapture",
+                "disable-shadow",
+                "-bool",
+                val,
+            ])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换截图阴影失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("写入截图阴影配置失败".to_string()));
+        }
+        let _ = Command::new("/usr/bin/killall")
+            .arg("SystemUIServer")
+            .status();
+        Ok(disable_shadow)
+    }
+
+    fn toggle_wifi(&self, enabled: bool) -> GuardResult<bool> {
+        let dev = detect_wifi_device()
+            .ok_or_else(|| GuardError::NotFound("未检测到可用的 Wi-Fi 网卡".to_string()))?;
+        if dev.is_empty() || !dev.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(GuardError::InvalidInput(
+                "Wi-Fi 设备名校验未通过".to_string(),
+            ));
+        }
+        let power = if enabled { "on" } else { "off" };
+        let status = Command::new("/usr/sbin/networksetup")
+            .args(["-setairportpower", &dev, power])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("切换 Wi-Fi 状态失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("未能切换 Wi-Fi 开关".to_string()));
+        }
+        Ok(enabled)
+    }
+
+    fn open_system_pane(&self, pane: &str) -> GuardResult<()> {
+        let uri = match pane {
+            "network" => "x-apple.systempreferences:com.apple.Network-Settings.extension",
+            "privacy" => "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension",
+            "bluetooth" => "x-apple.systempreferences:com.apple.BluetoothSettings",
+            "storage" => "x-apple.systempreferences:com.apple.settings.Storage",
+            "battery" => "x-apple.systempreferences:com.apple.Battery-Settings.extension",
+            "login_items" => "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+            _ => {
+                return Err(GuardError::InvalidInput(format!(
+                    "不支持的系统设置页面: {pane}"
+                )))
+            }
+        };
+        let status = Command::new("/usr/bin/open")
+            .arg(uri)
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("打开系统设置失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed("未能打开对应系统设置".to_string()));
+        }
+        Ok(())
+    }
+
+    fn open_local_port(&self, port: u16) -> GuardResult<()> {
+        if port == 0 {
+            return Err(GuardError::InvalidInput("无效端口号".to_string()));
+        }
+        let url = format!("http://127.0.0.1:{port}");
+        let status = Command::new("/usr/bin/open")
+            .arg(&url)
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("打开本地地址失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed(
+                "未能调用默认浏览器打开".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn set_low_power_mode(&self, enabled: bool) -> GuardResult<bool> {
+        let cmd = if enabled {
+            "/usr/bin/pmset -a lowpowermode 1"
+        } else {
+            "/usr/bin/pmset -a lowpowermode 0"
+        };
+        crate::quarantine::run_macos_elevated_shell(
+            cmd,
+            "已取消系统管理员授权，未切换低电量模式",
+            "切换低电量模式失败",
+        )?;
+        if let Ok(mut cache) = self.battery_cache.lock() {
+            *cache = None;
+        }
+        Ok(enabled)
+    }
+
+    fn list_firewall_apps(&self) -> Vec<FirewallBlockedApp> {
+        Self::run_cmd(
+            "/usr/libexec/ApplicationFirewall/socketfilterfw",
+            &["--listapps"],
+        )
+        .ok()
+        .map(|out| parse_macos_firewall_apps(&out))
+        .unwrap_or_default()
+    }
+
+    fn unblock_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
+        let trimmed = exe_path.trim();
+        if trimmed.is_empty()
+            || trimmed.contains('\0')
+            || trimmed.contains('\n')
+            || trimmed.contains('\r')
+        {
+            return Err(GuardError::InvalidInput(
+                "未获取到有效的防火墙规则路径".to_string(),
+            ));
+        }
+        let q = crate::quarantine::shell_quote(trimmed);
+        let cmd = format!(
+            "/usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp {q} && /usr/libexec/ApplicationFirewall/socketfilterfw --remove {q}"
+        );
+        crate::quarantine::run_macos_elevated_shell(
+            &cmd,
+            "已取消系统管理员授权，未移除防火墙规则",
+            "解除防火墙拦截失败",
+        )?;
+        let display_name = Path::new(trimmed)
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该应用");
+        Ok(format!("已解除「{display_name}」的防火墙拦截"))
     }
 
     fn block_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
@@ -3338,6 +3525,83 @@ fn stream_sha256_file(path: &Path) -> GuardResult<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
+fn detect_wifi_device() -> Option<String> {
+    let out = MacOsPlatform::run_cmd("/usr/sbin/networksetup", &["-listallhardwareports"]).ok()?;
+    let mut saw_wifi = false;
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if let Some(port_name) = trimmed.strip_prefix("Hardware Port:") {
+            let name = port_name.trim().to_ascii_lowercase();
+            saw_wifi = name == "wi-fi" || name == "airport";
+        } else if saw_wifi {
+            if let Some(dev) = trimmed.strip_prefix("Device:") {
+                let device = dev.trim();
+                if !device.is_empty() && device.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Some(device.to_string());
+                }
+            }
+            if trimmed.is_empty() {
+                saw_wifi = false;
+            }
+        }
+    }
+    None
+}
+
+fn parse_wifi_power_enabled(output: &str) -> Option<bool> {
+    let lower = output.trim().to_ascii_lowercase();
+    if lower.ends_with(": on") {
+        Some(true)
+    } else if lower.ends_with(": off") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn parse_macos_firewall_apps(output: &str) -> Vec<FirewallBlockedApp> {
+    let mut apps = Vec::new();
+    let mut pending_path: Option<String> = None;
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if let Some((_, rhs)) = line.split_once(" : ") {
+            let path = rhs.trim();
+            if path.starts_with('/') {
+                pending_path = Some(path.to_string());
+                continue;
+            }
+        }
+        if let Some(path) = pending_path.as_ref() {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("block incoming") || lower.contains("allow incoming") {
+                let is_blocked = lower.contains("block incoming");
+                let name = Path::new(path)
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("未知应用")
+                    .to_string();
+                apps.push(FirewallBlockedApp {
+                    name,
+                    path: path.clone(),
+                    is_blocked,
+                });
+                pending_path = None;
+            }
+        }
+    }
+
+    apps.sort_by(|a, b| {
+        b.is_blocked.cmp(&a.is_blocked).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
+    });
+    apps
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -3462,5 +3726,35 @@ Listed by owning process:
         assert_eq!(bat_disp, Some(5));
         assert_eq!(ac_disp, Some(15));
         assert_eq!(lpm, Some(true));
+    }
+
+    #[test]
+    fn parses_wifi_power_and_firewall_apps() {
+        assert_eq!(
+            parse_wifi_power_enabled("Wi-Fi Power (en0): On\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_wifi_power_enabled("Wi-Fi Power (en0): Off\n"),
+            Some(false)
+        );
+        assert_eq!(parse_wifi_power_enabled("unknown"), None);
+
+        let fw_out = "\
+Total number of apps = 3
+1 : /Applications/ExampleApp.app
+             (Block incoming connections)
+2 : /usr/libexec/remoted
+             (Allow incoming connections)
+3 : /usr/bin/python3
+             (Block incoming connections)
+";
+        let apps = parse_macos_firewall_apps(fw_out);
+        assert_eq!(apps.len(), 3);
+        assert!(apps[0].is_blocked);
+        assert!(apps[1].is_blocked);
+        assert!(!apps[2].is_blocked);
+        assert_eq!(apps[0].name, "ExampleApp");
+        assert_eq!(apps[0].path, "/Applications/ExampleApp.app");
     }
 }
