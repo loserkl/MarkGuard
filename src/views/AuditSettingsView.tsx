@@ -282,6 +282,40 @@ export function AuditSettingsView({
               />
             </div>
 
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="font-medium text-ink-primary">功耗模式</div>
+                <div className="text-2xs text-ink-tertiary">节能模式在失焦或隐藏窗口时自动休眠停采</div>
+              </div>
+              <DropdownSelect
+                ariaLabel="选择功耗模式"
+                value={prefs.powerMode}
+                options={[
+                  { value: 'eco', label: '极致节能（推荐）' },
+                  { value: 'balanced', label: '均衡实时' }
+                ]}
+                onChange={(powerMode) => onSavePrefs({ ...prefs, powerMode })}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="font-medium text-ink-primary">低磁盘空间告警阈值</div>
+                <div className="text-2xs text-ink-tertiary">低于该容量时在本地记录提醒（6 小时冷却）</div>
+              </div>
+              <DropdownSelect
+                ariaLabel="选择低磁盘空间提醒阈值"
+                value={String(prefs.lowDiskAlertGb)}
+                options={[
+                  { value: '10', label: '低于 10 GB' },
+                  { value: '15', label: '低于 15 GB' },
+                  { value: '25', label: '低于 25 GB' },
+                  { value: '50', label: '低于 50 GB' }
+                ]}
+                onChange={(val) => onSavePrefs({ ...prefs, lowDiskAlertGb: Number(val) })}
+              />
+            </div>
+
             <div className="flex items-center justify-between gap-3 pt-1">
               <div>
                 <div className="font-medium text-ink-primary">菜单栏实时状态</div>
@@ -291,6 +325,20 @@ export function AuditSettingsView({
                 label="切换菜单栏实时状态显示"
                 checked={prefs.showMenubarMetrics}
                 onChange={(showMenubarMetrics) => onSavePrefs({ ...prefs, showMenubarMetrics })}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div>
+                <div className="font-medium text-ink-primary">本机健康告警</div>
+                <div className="text-2xs text-ink-tertiary">磁盘不足、内存紧张或低电量时本地提醒</div>
+              </div>
+              <Switch
+                label="切换本机健康告警"
+                checked={prefs.healthAlertsEnabled}
+                onChange={(healthAlertsEnabled) =>
+                  onSavePrefs({ ...prefs, healthAlertsEnabled })
+                }
               />
             </div>
 
@@ -343,6 +391,10 @@ export function AuditSettingsView({
                 <span className="text-ink-primary">
                   {diagnostics.quarantineCount} 项 · {formatBytes(diagnostics.quarantineSizeBytes)}
                 </span>
+              </div>
+              <div className="grid grid-cols-[92px_1fr] items-center gap-2">
+                <span className="text-ink-tertiary">采集引擎</span>
+                <span className="text-ok font-medium">原生 FFI（零子进程低功耗）</span>
               </div>
               <div className="grid grid-cols-[92px_1fr] items-center gap-2">
                 <span className="text-ink-tertiary">联网上报</span>

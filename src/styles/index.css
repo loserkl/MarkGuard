@@ -40,7 +40,7 @@
   letter-spacing: -0.025em;
 }
 
-/* Silky proportional geometric numerals for KPIs, percentages, sizes & rates (never clunky typewriter) */
+/* Silky proportional geometric numerals for KPIs, percentages, sizes & rates */
 .font-num {
   font-family: 'Inter Variable', 'SF Pro Text', -apple-system, sans-serif;
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'tnum';
@@ -58,25 +58,65 @@
   box-shadow: var(--brand-shadow);
 }
 
+/* Porcelain dashboard stage with whisper top ambient halo */
+.mg-stage-canvas {
+  background-color: var(--bg-stage);
+  background-image: var(--ambient-stage);
+  background-repeat: no-repeat;
+}
+
+/* Tactile porcelain card with MarkVault top optical sheen & architectural depth */
 .mg-card {
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--surface-sheen), var(--shadow-card);
+}
+
+.mg-card-interactive {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--surface-sheen), var(--shadow-card);
+  transition:
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mg-card-interactive:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--surface-sheen), var(--shadow-card-hover);
+}
+
+.mg-btn-primary {
+  box-shadow: var(--btn-primary-shadow);
+}
+
+.mg-btn-accent {
+  box-shadow: var(--btn-accent-shadow);
+}
+
+.mg-btn-secondary {
+  box-shadow: var(--surface-sheen), var(--shadow-control);
+}
+
+.mg-kbd {
+  box-shadow: var(--kbd-shadow);
 }
 
 .mg-surface-modal {
   background-color: var(--bg-popover);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-modal);
+  box-shadow: var(--surface-sheen), var(--shadow-modal);
 }
 
 .mg-popover-menu {
   background-color: var(--bg-popover);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--surface-sheen), var(--shadow-popover);
 }
 
 .mg-row-selected {
@@ -145,6 +185,22 @@
   }
 }
 
+@keyframes mgShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.mg-skeleton {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-putty) 50%, var(--bg-subtle) 75%);
+  background-size: 200% 100%;
+  animation: mgShimmer 1.4s infinite linear;
+}
+
 .mg-anim-fade {
   animation: mgFadeIn 130ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -153,14 +209,15 @@
   animation: mgPopIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* MarkVault-inspired hover-thickening whisper-thin overlay scrollbars */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--scroll) transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 11px;
+  height: 11px;
 }
 
 *::-webkit-scrollbar-track {
@@ -170,11 +227,16 @@
 *::-webkit-scrollbar-thumb {
   background-color: var(--scroll);
   border-radius: 999px;
-  border: 2px solid transparent;
+  border: 4px solid transparent;
   background-clip: padding-box;
+  min-height: 30px;
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  border-width: 3px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
   background-color: var(--scroll-hover);
-  border-width: 1.5px;
+  border-width: 2px;
 }

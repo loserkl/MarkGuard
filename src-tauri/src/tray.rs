@@ -197,6 +197,9 @@ fn build_tray_menu<R: Runtime>(
 }
 
 pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
+        svc.set_window_visible(true);
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -211,6 +214,9 @@ fn toggle_main_window_ergonomically<R: Runtime>(app: &AppHandle<R>) {
         let focused = win.is_focused().unwrap_or(false);
         let minimized = win.is_minimized().unwrap_or(false);
         if visible && focused && !minimized {
+            if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
+                svc.set_window_visible(false);
+            }
             let _ = win.hide();
         } else {
             reveal_main_window(app);

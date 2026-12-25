@@ -5,10 +5,11 @@ use tauri::{AppHandle, State};
 
 use crate::domain::error::IpcErrorPayload;
 use crate::domain::models::{
-    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DirectoryUsageSnapshot,
-    FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, LaptopToolResult,
-    NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RollbackRecord, SelfDiagnostics,
-    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
+    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
+    DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile,
+    InstalledAppSummary, LaptopToolResult, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
+    RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
+    SystemOverview,
 };
 use crate::services::{actions, GuardServices};
 
@@ -126,7 +127,9 @@ pub fn disable_startup_item(
     state: State<'_, Arc<GuardServices>>,
     item_id: String,
 ) -> CmdResult<RollbackRecord> {
-    actions::disable_startup_item(&state, &item_id).map_err(IpcErrorPayload::from)
+    let rec = actions::disable_startup_item(&state, &item_id).map_err(IpcErrorPayload::from)?;
+    state.invalidate_startup_cache();
+    Ok(rec)
 }
 
 #[tauri::command]
@@ -143,7 +146,9 @@ pub fn rollback_action(
     state: State<'_, Arc<GuardServices>>,
     record_id: String,
 ) -> CmdResult<RollbackRecord> {
-    actions::rollback_action(&state, &record_id).map_err(IpcErrorPayload::from)
+    let rec = actions::rollback_action(&state, &record_id).map_err(IpcErrorPayload::from)?;
+    state.invalidate_startup_cache();
+    Ok(rec)
 }
 
 #[tauri::command]
@@ -275,6 +280,37 @@ pub async fn inspect_directory_usage(
         .map_err(|e| IpcErrorPayload {
             code: "JOIN_ERROR",
             message: format!("目录空间透视中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn scan_dev_artifacts(
+    state: State<'_, Arc<GuardServices>>,
+    custom_root: Option<String>,
+) -> CmdResult<Vec<DevArtifactItem>> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.scan_dev_artifacts(custom_root.as_deref()))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("开发产物扫描中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn scan_duplicate_files(
+    state: State<'_, Arc<GuardServices>>,
+    scope: Option<String>,
+    min_mb: Option<u64>,
+) -> CmdResult<DuplicateScanSnapshot> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.scan_duplicate_files(scope.as_deref(), min_mb))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("重复文件扫描中断: {e}"),
         })?
         .map_err(IpcErrorPayload::from)
 }

@@ -2,9 +2,9 @@ use std::path::Path;
 
 use crate::domain::error::GuardResult;
 use crate::domain::models::{
-    AppResidueGroup, BatteryPowerSnapshot, DirectoryUsageSnapshot, DiskVolumeInfo,
-    FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, ListeningPort, ProcessEntry,
-    SleepAssertion, StartupItem, StorageInsightSnapshot,
+    AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
+    DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary,
+    ListeningPort, ProcessEntry, SleepAssertion, StartupItem, StorageInsightSnapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -57,6 +57,10 @@ pub struct OsSecurityPosture {
 
 #[derive(Debug, Clone)]
 pub struct MemoryPressureInfo {
+    pub active_bytes: u64,
+    pub wired_bytes: u64,
+    pub compressed_bytes: u64,
+    pub purgeable_bytes: u64,
     pub swap_used_bytes: u64,
     pub swap_total_bytes: u64,
     pub pressure_percent: u8,
@@ -116,8 +120,15 @@ pub trait PlatformProbe: Send + Sync {
             sleep_assertions: Vec::new(),
         }
     }
+    fn get_battery_power_cached(&self, _max_age_secs: u64) -> BatteryPowerSnapshot {
+        self.get_battery_power()
+    }
     fn get_memory_pressure(&self) -> MemoryPressureInfo {
         MemoryPressureInfo {
+            active_bytes: 0,
+            wired_bytes: 0,
+            compressed_bytes: 0,
+            purgeable_bytes: 0,
             swap_used_bytes: 0,
             swap_total_bytes: 0,
             pressure_percent: 0,
@@ -129,6 +140,9 @@ pub trait PlatformProbe: Send + Sync {
             local_ip: "—".to_string(),
             proxy_summary: None,
         }
+    }
+    fn cached_desktop_icons_visible(&self) -> bool {
+        true
     }
     fn get_disk_volume(&self) -> DiskVolumeInfo {
         DiskVolumeInfo {
@@ -161,6 +175,21 @@ pub trait PlatformProbe: Send + Sync {
             entries: Vec::new(),
         })
     }
+    fn scan_dev_artifacts(&self, _custom_root: Option<&str>) -> GuardResult<Vec<DevArtifactItem>> {
+        Ok(Vec::new())
+    }
+    fn scan_duplicate_files(
+        &self,
+        _scope: &str,
+        _min_mb: u64,
+    ) -> GuardResult<DuplicateScanSnapshot> {
+        Ok(DuplicateScanSnapshot {
+            groups: Vec::new(),
+            total_duplicate_files: 0,
+            total_reclaimable_bytes: 0,
+            scanned_files: 0,
+        })
+    }
     fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {
         Ok(Vec::new())
     }
@@ -185,6 +214,8 @@ pub trait PlatformProbe: Send + Sync {
             screenshot_format: "png".to_string(),
             caffeinate_active: false,
             dns_flush_command: "ipconfig /flushdns".to_string(),
+            volumes: Vec::new(),
+            peripherals: Vec::new(),
         }
     }
     fn toggle_hidden_files(&self, show: bool) -> GuardResult<bool> {

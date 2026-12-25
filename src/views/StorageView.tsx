@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  Code2,
+  CopyCheck,
   File,
   FileBox,
   Folder,
@@ -15,8 +17,10 @@ import {
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
 import type {
+  DevArtifactItem,
   DirectoryUsageEntry,
   DirectoryUsageSnapshot,
+  DuplicateScanSnapshot,
   LargeFileItem,
   StorageCleanCategory,
   StorageCleanItem,
@@ -24,53 +28,79 @@ import type {
 } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { MicroBar, TwoToneBar } from '../ui/Charts'
+import { DonutRingChart, MicroBar, TwoToneBar, type DonutSlice } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton } from '../ui/IconButton'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type StorageTab = 'caches' | 'lens' | 'large'
+type StorageTab = 'caches' | 'lens' | 'dev' | 'large'
+type LargeSubMode = 'large' | 'duplicates'
 
 interface StorageViewProps {
   snapshot: StorageInsightSnapshot | null
   dirSnapshot: DirectoryUsageSnapshot | null
+  devArtifacts: DevArtifactItem[] | null
+  duplicateSnap: DuplicateScanSnapshot | null
   loading: boolean
   loadingDir: boolean
+  loadingDev: boolean
+  loadingDup: boolean
   largeScope: string
   minLargeMb: number
   onChangeLargeFilter: (scope: string, minMb: number) => void
   onRefresh: () => void
   onInspectDir: (path?: string) => void
+  onScanDevArtifacts: (customRoot?: string) => void
+  onScanDuplicates: (scope?: string, minMb?: number) => void
   onQuarantinePaths: (label: string, paths: string[]) => Promise<void>
   onRevealPath: (path: string) => void
 }
 
+const SLICE_DOT_CLASSES = [
+  'bg-accent',
+  'bg-sky',
+  'bg-emerald',
+  'bg-warn',
+  'bg-violet',
+  'bg-danger'
+]
+
 export function StorageView({
   snapshot,
   dirSnapshot,
+  devArtifacts,
+  duplicateSnap,
   loading,
   loadingDir,
+  loadingDev,
+  loadingDup,
   largeScope,
   minLargeMb,
   onChangeLargeFilter,
   onRefresh,
   onInspectDir,
+  onScanDevArtifacts,
+  onScanDuplicates,
   onQuarantinePaths,
   onRevealPath
 }: StorageViewProps) {
   const [tab, setTab] = useState<StorageTab>('caches')
+  const [largeSubMode, setLargeSubMode] = useState<LargeSubMode>('large')
   const [checkedCats, setCheckedCats] = useState<Record<string, boolean>>({})
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({})
+  const [checkedDev, setCheckedDev] = useState<Record<string, boolean>>({})
   const [checkedLarge, setCheckedLarge] = useState<Record<string, boolean>>({})
+  const [hoveredLensPath, setHoveredLensPath] = useState<string | null>(null)
+  const [customDevRoot, setCustomDevRoot] = useState('')
   const [confirmBatch, setConfirmBatch] = useState<{
     title: string
     label: string
     description: string
     detailCode: string
     paths: string[]
-    refreshLens?: boolean
+    after?: 'caches' | 'lens' | 'dev' | 'dup'
   } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -86,15 +116,47 @@ export function StorageView({
   }, [snapshot])
 
   useEffect(() => {
+    if (!devArtifacts) return
+    setCheckedDev((prev) => {
+      const next: Record<string, boolean> = {}
+      for (const item of devArtifacts) {
+        next[item.id] = item.id in prev ? prev[item.id] : item.idleDays >= 14
+      }
+      return next
+    })
+  }, [devArtifacts])
+
+  useEffect(() => {
     if (tab === 'lens' && !dirSnapshot && !loadingDir) {
       onInspectDir()
+    } else if (tab === 'dev' && devArtifacts === null && !loadingDev) {
+      onScanDevArtifacts()
+    } else if (tab === 'large' && largeSubMode === 'duplicates' && !duplicateSnap && !loadingDup) {
+      onScanDuplicates(largeScope, 5)
     }
-  }, [tab, dirSnapshot, loadingDir, onInspectDir])
+  }, [
+    tab,
+    largeSubMode,
+    dirSnapshot,
+    devArtifacts,
+    duplicateSnap,
+    loadingDir,
+    loadingDev,
+    loadingDup,
+    largeScope,
+    onInspectDir,
+    onScanDevArtifacts,
+    onScanDuplicates
+  ])
 
   const vol = snapshot?.volume
   const largeTotal = useMemo(
     () => (snapshot?.largeFiles ?? []).reduce((sum, f) => sum + f.sizeBytes, 0),
     [snapshot]
+  )
+  const devTotal = useMemo(
+    () => (devArtifacts ?? []).reduce((sum, d) => sum + d.sizeBytes, 0),
+    [devArtifacts]
   )
 
   const selectedCategories = useMemo(
@@ -110,6 +172,15 @@ export function StorageView({
     [selectedCategories]
   )
 
+  const selectedDevItems = useMemo(
+    () => (devArtifacts ?? []).filter((d) => checkedDev[d.id]),
+    [devArtifacts, checkedDev]
+  )
+  const selectedDevBytes = useMemo(
+    () => selectedDevItems.reduce((sum, d) => sum + d.sizeBytes, 0),
+    [selectedDevItems]
+  )
+
   const selectedLargeFiles = useMemo(
     () => (snapshot?.largeFiles ?? []).filter((f) => checkedLarge[f.path]),
     [snapshot, checkedLarge]
@@ -117,6 +188,18 @@ export function StorageView({
   const selectedLargeBytes = useMemo(
     () => selectedLargeFiles.reduce((sum, f) => sum + f.sizeBytes, 0),
     [selectedLargeFiles]
+  )
+
+  const donutSlices: DonutSlice[] = useMemo(
+    () =>
+      (dirSnapshot?.entries ?? []).slice(0, 6).map((e) => ({
+        id: e.path,
+        label: e.name,
+        value: e.sizeBytes,
+        percent: e.sharePercent,
+        clickable: e.isDir
+      })),
+    [dirSnapshot]
   )
 
   const cleanableRatio =
@@ -141,13 +224,13 @@ export function StorageView({
     setBusy(true)
     try {
       await onQuarantinePaths(confirmBatch.label, confirmBatch.paths)
-      const refreshLens = confirmBatch.refreshLens
+      const after = confirmBatch.after
       setConfirmBatch(null)
       setCheckedLarge({})
       onRefresh()
-      if (refreshLens) {
-        onInspectDir(dirSnapshot?.currentPath)
-      }
+      if (after === 'lens') onInspectDir(dirSnapshot?.currentPath)
+      else if (after === 'dev') onScanDevArtifacts(customDevRoot || undefined)
+      else if (after === 'dup') onScanDuplicates(largeScope, 5)
     } finally {
       setBusy(false)
     }
@@ -159,7 +242,8 @@ export function StorageView({
       label: cat.name,
       description: `将把这 ${cat.itemCount} 个缓存项目（共 ${formatBytes(cat.sizeBytes)}）移入本地隔离箱，不会直接永久删除，之后可随时恢复。${cat.cautionNote ? `\n提示：${cat.cautionNote}` : ''}`,
       detailCode: cat.path,
-      paths: cat.cleanPaths
+      paths: cat.cleanPaths,
+      after: 'caches'
     })
   }
 
@@ -169,7 +253,8 @@ export function StorageView({
       label: `${catName} · ${item.name}`,
       description: `将把「${item.name}」（${formatBytes(item.sizeBytes)}）移入本地隔离箱，随时可恢复原位。`,
       detailCode: item.path,
-      paths: [item.path]
+      paths: [item.path],
+      after: 'caches'
     })
   }
 
@@ -179,7 +264,8 @@ export function StorageView({
       label: file.name,
       description: `将把「${file.name}」（${formatBytes(file.sizeBytes)}）移入本地隔离箱，随时可在「隔离箱与设置」中恢复原位。`,
       detailCode: file.path,
-      paths: [file.path]
+      paths: [file.path],
+      after: 'caches'
     })
   }
 
@@ -190,34 +276,46 @@ export function StorageView({
       description: `将把 ${entry.isDir ? '目录' : '文件'}「${entry.name}」（${formatBytes(entry.sizeBytes)}）移入本地隔离箱，不会直接永久删除，随时可恢复。`,
       detailCode: entry.path,
       paths: [entry.path],
-      refreshLens: true
+      after: 'lens'
     })
   }
 
+  const allDuplicateOlderPaths = useMemo(
+    () => (duplicateSnap?.groups ?? []).flatMap((g) => g.files.slice(1).map((f) => f.path)),
+    [duplicateSnap]
+  )
+
+  const anyBusy = loading || loadingDir || loadingDev || loadingDup
+
   return (
-    <div className="mg-scroll-pane h-full bg-window">
+    <div className="mg-scroll-pane h-full mg-stage-canvas">
       <div className="w-full px-6 py-5 space-y-5">
         <div className="flex items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">空间清理</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary">
-              勾选清理常见软件与开发缓存、逐层透视硬盘占用来源，所有清理先移入隔离箱支持随时恢复
+              可视化空间透视、智能缓存清理、沉睡开发产物（node_modules / target）与重复大文件一站式治理，全程可逆隔离
             </p>
           </div>
           <Button
             size="md"
             variant="secondary"
-            disabled={loading || loadingDir}
+            disabled={anyBusy}
             onClick={() => {
-              onRefresh()
               if (tab === 'lens') onInspectDir(dirSnapshot?.currentPath)
+              else if (tab === 'dev') onScanDevArtifacts(customDevRoot || undefined)
+              else if (tab === 'large' && largeSubMode === 'duplicates') {
+                onScanDuplicates(largeScope, 5)
+              } else {
+                onRefresh()
+              }
             }}
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${loading || loadingDir ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${anyBusy ? 'animate-spin' : ''}`}
               strokeWidth={1.75}
             />
-            {loading || loadingDir ? '扫描中…' : '重新扫描'}
+            {anyBusy ? '扫描中…' : '重新扫描'}
           </Button>
         </div>
 
@@ -225,7 +323,7 @@ export function StorageView({
         <section className="mg-card p-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="text-xs font-medium text-ink-secondary">磁盘可用空间</div>
+              <div className="text-xs font-medium text-ink-secondary">内置磁盘可用空间</div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="font-display text-2xl font-semibold text-ink-primary">
                   {vol ? formatBytes(vol.availableBytes) : '—'}
@@ -237,13 +335,21 @@ export function StorageView({
               </div>
             </div>
 
-            <div className="flex items-center gap-6 text-xs font-num">
+            <div className="flex flex-wrap items-center gap-6 text-xs font-num">
               <div>
-                <div className="text-2xs text-ink-tertiary">已扫描可清理缓存</div>
+                <div className="text-2xs text-ink-tertiary">可清理缓存与旧包</div>
                 <div className="mt-0.5 text-sm font-semibold text-accent">
                   {formatBytes(snapshot?.totalCleanableBytes ?? 0)}
                 </div>
               </div>
+              {devArtifacts !== null && (
+                <div>
+                  <div className="text-2xs text-ink-tertiary">沉睡开发产物</div>
+                  <div className="mt-0.5 text-sm font-semibold text-violet">
+                    {formatBytes(devTotal)}
+                  </div>
+                </div>
+              )}
               <div>
                 <div className="text-2xs text-ink-tertiary">当前范围大文件</div>
                 <div className="mt-0.5 text-sm font-semibold text-ink-primary">
@@ -258,11 +364,11 @@ export function StorageView({
           </div>
         </section>
 
-        {/* Main Card with 3 Flagship Tabs */}
+        {/* Main Card with 4 Flagship Tabs */}
         <section className="mg-card overflow-hidden">
           <div className="px-6 pt-4">
             <UnderlineTabs
-              ariaLabel="切换智能清理、空间透视与大文件"
+              ariaLabel="切换智能清理、空间透视、开发产物与大文件"
               value={tab}
               onChange={setTab}
               options={[
@@ -278,8 +384,14 @@ export function StorageView({
                   icon: <PieChart className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
+                  value: 'dev',
+                  label: '开发产物清理',
+                  count: devArtifacts ? devArtifacts.length : undefined,
+                  icon: <Code2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
                   value: 'large',
-                  label: `大文件查找 (≥${minLargeMb}MB)`,
+                  label: '大文件与重复文件',
                   count: snapshot?.largeFiles.length ?? 0,
                   icon: <FileBox className="h-3.5 w-3.5" strokeWidth={1.75} />
                 }
@@ -290,22 +402,29 @@ export function StorageView({
           {/* Tab 1: Smart Batch Cache Cleaner */}
           {tab === 'caches' &&
             (loading && !snapshot ? (
-              <div className="py-16 text-center text-xs text-ink-tertiary">
-                正在扫描本机缓存目录、安装包与开发产物…
+              <div className="p-6 space-y-3">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="mg-skeleton h-14 w-full" />
+                ))}
               </div>
             ) : !snapshot || snapshot.categories.length === 0 ? (
               <EmptyState
                 icon={<HardDrive className="h-5 w-5" strokeWidth={1.75} />}
                 title="未发现明显可清理的缓存目录"
-                description="你的缓存目录非常干净，可切换至「空间透视」查看大文件夹占用。"
+                description="你的缓存目录非常干净，可切换至「空间透视」或「开发产物清理」继续深度排查。"
               />
             ) : (
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
                   <div className="text-xs text-ink-secondary font-num">
-                    已勾选 <span className="font-semibold text-ink-primary">{selectedCategories.length}</span>{' '}
+                    已勾选{' '}
+                    <span className="font-semibold text-ink-primary">
+                      {selectedCategories.length}
+                    </span>{' '}
                     类缓存 · 预计释放{' '}
-                    <span className="font-semibold text-accent">{formatBytes(selectedCatBytes)}</span>
+                    <span className="font-semibold text-accent">
+                      {formatBytes(selectedCatBytes)}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Button size="sm" variant="ghost" onClick={selectOnlySafe}>
@@ -321,7 +440,8 @@ export function StorageView({
                           label: '智能缓存批量清理',
                           description: `将把勾选的 ${selectedCategories.map((c) => c.name).join('、')}（共 ${selectedCatPaths.length} 个项目，约 ${formatBytes(selectedCatBytes)}）移入本地隔离箱，随时可恢复。`,
                           detailCode: selectedCategories.map((c) => c.path).join('\n'),
-                          paths: selectedCatPaths
+                          paths: selectedCatPaths,
+                          after: 'caches'
                         })
                       }
                     >
@@ -447,7 +567,7 @@ export function StorageView({
               </div>
             ))}
 
-          {/* Tab 2: Interactive Disk Space Lens (Directory Tree Drill-Down) */}
+          {/* Tab 2: Visual Disk Space Lens (MarkVault Donut Ring + Interactive Drill-Down) */}
           {tab === 'lens' && (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
@@ -487,8 +607,15 @@ export function StorageView({
               </div>
 
               {loadingDir ? (
-                <div className="py-16 text-center text-xs text-ink-tertiary">
-                  正在统计文件夹体积分布…
+                <div className="p-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <div className="lg:col-span-5 flex items-center justify-center py-10">
+                    <div className="mg-skeleton h-48 w-48" />
+                  </div>
+                  <div className="lg:col-span-7 space-y-3">
+                    {[1, 2, 3, 4, 5].map((i) => (
+                      <div key={i} className="mg-skeleton h-12 w-full" />
+                    ))}
+                  </div>
                 </div>
               ) : !dirSnapshot || dirSnapshot.entries.length === 0 ? (
                 <EmptyState
@@ -497,107 +624,303 @@ export function StorageView({
                   description="可返回上一级或切换其他目录继续排查。"
                 />
               ) : (
-                <div className="divide-y divide-line-hairline">
-                  {dirSnapshot.entries.map((entry) => (
-                    <div
-                      key={entry.path}
-                      data-composite-row="true"
-                      onClick={() => {
-                        if (entry.isDir) onInspectDir(entry.path)
-                      }}
-                      className={`flex items-center justify-between gap-4 px-6 py-3.5 transition-colors ${
-                        entry.isDir ? 'cursor-pointer hover:bg-hover' : 'hover:bg-hover/60'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
-                          {entry.isDir ? (
-                            <Folder className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
-                          ) : (
-                            <File className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-xs font-medium text-ink-primary">
-                              {entry.name}
+                <div className="grid grid-cols-1 lg:grid-cols-12">
+                  {/* Left: Interactive Donut Ring Visualization */}
+                  <div className="border-b lg:border-b-0 lg:border-r border-line-hairline p-6 lg:col-span-5 flex items-center justify-center bg-chrome/40">
+                    <DonutRingChart
+                      slices={donutSlices}
+                      centerTitle={dirSnapshot.displayName}
+                      centerValue={formatBytes(dirSnapshot.totalBytes)}
+                      centerSub={`${dirSnapshot.entries.length} 个主要子项`}
+                      hoveredId={hoveredLensPath}
+                      onHover={setHoveredLensPath}
+                      onSelect={(path) => onInspectDir(path)}
+                    />
+                  </div>
+
+                  {/* Right: Synchronized Interactive Directory List */}
+                  <div className="lg:col-span-7 divide-y divide-line-hairline max-h-96 overflow-y-auto">
+                    {dirSnapshot.entries.map((entry, idx) => {
+                      const isHighlighted = hoveredLensPath === entry.path
+                      return (
+                        <div
+                          key={entry.path}
+                          data-composite-row="true"
+                          onMouseEnter={() => setHoveredLensPath(entry.path)}
+                          onMouseLeave={() => setHoveredLensPath(null)}
+                          onClick={() => {
+                            if (entry.isDir) onInspectDir(entry.path)
+                          }}
+                          className={`flex items-center justify-between gap-4 px-6 py-3 transition-colors ${
+                            entry.isDir ? 'cursor-pointer' : ''
+                          } ${isHighlighted ? 'bg-selected' : 'hover:bg-hover'}`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <span
+                              className={`h-2 w-2 rounded-full shrink-0 ${
+                                idx < SLICE_DOT_CLASSES.length
+                                  ? SLICE_DOT_CLASSES[idx]
+                                  : 'bg-line-strong'
+                              }`}
+                            />
+                            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                              {entry.isDir ? (
+                                <Folder className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                              ) : (
+                                <File className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              )}
                             </span>
-                            {entry.isDir && (
-                              <ChevronRight
-                                className="h-3.5 w-3.5 shrink-0 text-ink-tertiary"
-                                strokeWidth={1.75}
-                              />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-medium text-ink-primary">
+                                  {entry.name}
+                                </span>
+                                {entry.isDir && (
+                                  <ChevronRight
+                                    className="h-3.5 w-3.5 shrink-0 text-ink-tertiary"
+                                    strokeWidth={1.75}
+                                  />
+                                )}
+                              </div>
+                              <div className="mt-1 flex items-center gap-2.5">
+                                <div className="w-32 sm:w-44">
+                                  <MicroBar
+                                    percent={entry.sharePercent}
+                                    tone={idx === 0 ? 'accent' : 'ink'}
+                                  />
+                                </div>
+                                <span className="font-num text-2xs text-ink-tertiary">
+                                  {entry.sharePercent.toFixed(1)}%
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            className="flex shrink-0 items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <span className="font-num text-xs font-semibold text-ink-primary mr-1">
+                              {formatBytes(entry.sizeBytes)}
+                            </span>
+                            <IconButton
+                              label="在访达中显示"
+                              onClick={() => onRevealPath(entry.path)}
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </IconButton>
+                            {!entry.isProtected && (
+                              <IconButton
+                                tone="danger"
+                                label="移入隔离箱"
+                                onClick={() => openDirEntryConfirm(entry)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              </IconButton>
                             )}
                           </div>
-                          <div className="mt-1 flex items-center gap-2.5">
-                            <div className="w-40 sm:w-56">
-                              <MicroBar
-                                percent={entry.sharePercent}
-                                tone={entry.sharePercent >= 30 ? 'accent' : 'ink'}
-                              />
-                            </div>
-                            <span className="font-num text-2xs text-ink-tertiary">
-                              {entry.sharePercent.toFixed(1)}%
-                            </span>
-                          </div>
                         </div>
-                      </div>
-
-                      <div
-                        className="flex shrink-0 items-center gap-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <span className="font-num text-xs font-semibold text-ink-primary mr-1">
-                          {formatBytes(entry.sizeBytes)}
-                        </span>
-                        <IconButton label="在访达中显示" onClick={() => onRevealPath(entry.path)}>
-                          <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        </IconButton>
-                        {!entry.isProtected && (
-                          <IconButton
-                            tone="danger"
-                            label="移入隔离箱"
-                            onClick={() => openDirEntryConfirm(entry)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </IconButton>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                      )
+                    })}
+                  </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* Tab 3: Flexible Large File Finder */}
+          {/* Tab 3: Dormant Developer Artifacts Cleaner (node_modules / Rust target / venv / build) */}
+          {tab === 'dev' && (
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={customDevRoot}
+                    onChange={(e) => setCustomDevRoot(e.target.value)}
+                    placeholder="留空自动扫描常见代码目录，或输入指定目录路径…"
+                    className="h-8 w-72 rounded-sm border border-line bg-window px-3 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus font-mono-code"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={loadingDev}
+                    onClick={() => onScanDevArtifacts(customDevRoot || undefined)}
+                  >
+                    扫描目录
+                  </Button>
+                </div>
+
+                {selectedDevItems.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="accent"
+                    onClick={() =>
+                      setConfirmBatch({
+                        title: `确认清理 ${selectedDevItems.length} 个沉睡开发产物`,
+                        label: '开发产物批量清理',
+                        description: `将把勾选的 ${selectedDevItems.length} 个依赖/构建目录（共 ${formatBytes(selectedDevBytes)}）移入本地隔离箱。不影响源码，后续可通过 npm install / cargo build 随时重建，也可从隔离箱原位恢复。`,
+                        detailCode: selectedDevItems.map((d) => d.path).join('\n'),
+                        paths: selectedDevItems.map((d) => d.path),
+                        after: 'dev'
+                      })
+                    }
+                  >
+                    <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    移入隔离箱 ({selectedDevItems.length} 项 · {formatBytes(selectedDevBytes)})
+                  </Button>
+                )}
+              </div>
+
+              {loadingDev ? (
+                <div className="p-6 space-y-3">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="mg-skeleton h-14 w-full" />
+                  ))}
+                </div>
+              ) : !devArtifacts || devArtifacts.length === 0 ? (
+                <EmptyState
+                  icon={<Code2 className="h-5 w-5" strokeWidth={1.75} />}
+                  title="未发现超过 5 MB 的沉睡开发依赖目录"
+                  description="你可以在上方输入你的代码工作区路径（如 ~/Work）定向扫描 node_modules、target 和 .venv。"
+                />
+              ) : (
+                <div className="divide-y divide-line-hairline">
+                  {devArtifacts.map((item) => {
+                    const checked = !!checkedDev[item.id]
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-hover transition-colors"
+                      >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setCheckedDev((prev) => ({ ...prev, [item.id]: !checked }))
+                            }
+                            className="mt-1 h-3.5 w-3.5 shrink-0 accent-accent cursor-pointer"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-xs font-semibold text-ink-primary">
+                                {item.projectName}
+                              </span>
+                              <Badge tone={item.kind === 'Rust target' ? 'warn' : 'violet'}>
+                                {item.kind}
+                              </Badge>
+                              <span className="text-2xs text-ink-tertiary font-num">
+                                {item.idleDays === 0 ? '今天活跃' : `已沉睡 ${item.idleDays} 天`}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
+                              {item.path}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2.5">
+                          <span className="font-num text-xs font-semibold text-ink-primary">
+                            {formatBytes(item.sizeBytes)}
+                          </span>
+                          <IconButton label="在访达中显示" onClick={() => onRevealPath(item.path)}>
+                            <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                          <IconButton
+                            tone="danger"
+                            label="移入隔离箱"
+                            onClick={() =>
+                              setConfirmBatch({
+                                title: `确认清理「${item.projectName} / ${item.kind}」`,
+                                label: `${item.projectName} (${item.kind})`,
+                                description: `将把该构建/依赖目录（${formatBytes(item.sizeBytes)}）移入隔离箱，不影响源代码。`,
+                                detailCode: item.path,
+                                paths: [item.path],
+                                after: 'dev'
+                              })
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab 4: Large Files & Exact Duplicate Finder */}
           {tab === 'large' && (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-hairline bg-chrome px-6 py-3">
                 <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="切换大文件与重复文件"
+                    className="inline-flex items-center rounded-sm border border-line bg-window p-0.5 text-xs"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={largeSubMode === 'large'}
+                      onClick={() => setLargeSubMode('large')}
+                      className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
+                        largeSubMode === 'large'
+                          ? 'bg-selected text-ink-primary'
+                          : 'text-ink-tertiary hover:text-ink-primary'
+                      }`}
+                    >
+                      大文件排行
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={largeSubMode === 'duplicates'}
+                      onClick={() => {
+                        setLargeSubMode('duplicates')
+                        if (!duplicateSnap) onScanDuplicates(largeScope, 5)
+                      }}
+                      className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
+                        largeSubMode === 'duplicates'
+                          ? 'bg-selected text-ink-primary'
+                          : 'text-ink-tertiary hover:text-ink-primary'
+                      }`}
+                    >
+                      重复文件去重
+                    </button>
+                  </div>
+
                   <DropdownSelect
-                    ariaLabel="选择大文件扫描目录"
+                    ariaLabel="选择扫描目录"
                     value={largeScope}
                     options={[
                       { value: 'downloads_desktop', label: '下载与桌面' },
                       { value: 'documents', label: '文稿目录' },
                       { value: 'home', label: '全部用户目录' }
                     ]}
-                    onChange={(nextScope) => onChangeLargeFilter(nextScope, minLargeMb)}
+                    onChange={(nextScope) => {
+                      onChangeLargeFilter(nextScope, minLargeMb)
+                      if (largeSubMode === 'duplicates') onScanDuplicates(nextScope, 5)
+                    }}
                   />
-                  <DropdownSelect
-                    ariaLabel="选择大文件体积阈值"
-                    value={String(minLargeMb)}
-                    options={[
-                      { value: '30', label: '大于 30 MB' },
-                      { value: '100', label: '大于 100 MB' },
-                      { value: '500', label: '大于 500 MB' }
-                    ]}
-                    onChange={(nextMb) => onChangeLargeFilter(largeScope, Number(nextMb))}
-                  />
+
+                  {largeSubMode === 'large' && (
+                    <DropdownSelect
+                      ariaLabel="选择大文件体积阈值"
+                      value={String(minLargeMb)}
+                      options={[
+                        { value: '30', label: '大于 30 MB' },
+                        { value: '100', label: '大于 100 MB' },
+                        { value: '500', label: '大于 500 MB' }
+                      ]}
+                      onChange={(nextMb) => onChangeLargeFilter(largeScope, Number(nextMb))}
+                    />
+                  )}
                 </div>
 
-                {selectedLargeFiles.length > 0 && (
+                {largeSubMode === 'large' && selectedLargeFiles.length > 0 && (
                   <Button
                     size="sm"
                     variant="accent"
@@ -607,7 +930,8 @@ export function StorageView({
                         label: '批量大文件清理',
                         description: `将把勾选的 ${selectedLargeFiles.length} 个大文件（共 ${formatBytes(selectedLargeBytes)}）移入本地隔离箱，随时可恢复原位。`,
                         detailCode: selectedLargeFiles.map((f) => f.path).join('\n'),
-                        paths: selectedLargeFiles.map((f) => f.path)
+                        paths: selectedLargeFiles.map((f) => f.path),
+                        after: 'caches'
                       })
                     }
                   >
@@ -615,69 +939,174 @@ export function StorageView({
                     批量移入隔离箱 ({selectedLargeFiles.length} 项 · {formatBytes(selectedLargeBytes)})
                   </Button>
                 )}
+
+                {largeSubMode === 'duplicates' && allDuplicateOlderPaths.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="accent"
+                    onClick={() =>
+                      setConfirmBatch({
+                        title: `确认清理全部 ${allDuplicateOlderPaths.length} 个重复副本`,
+                        label: '重复文件一键去重',
+                        description: `每组重复文件均会保留最新一份，仅把其余 ${allDuplicateOlderPaths.length} 个冗余副本（共释放 ${formatBytes(duplicateSnap?.totalReclaimableBytes ?? 0)}）移入可逆隔离箱。`,
+                        detailCode: allDuplicateOlderPaths.slice(0, 12).join('\n'),
+                        paths: allDuplicateOlderPaths,
+                        after: 'dup'
+                      })
+                    }
+                  >
+                    <CopyCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    保留最新 · 一键去重 ({formatBytes(duplicateSnap?.totalReclaimableBytes ?? 0)})
+                  </Button>
+                )}
               </div>
 
-              {loading && !snapshot ? (
-                <div className="py-16 text-center text-xs text-ink-tertiary">
-                  正在扫描大文件…
-                </div>
-              ) : !snapshot || snapshot.largeFiles.length === 0 ? (
-                <EmptyState
-                  icon={<FileBox className="h-5 w-5" strokeWidth={1.75} />}
-                  title={`当前目录没有超过 ${minLargeMb} MB 的大文件`}
-                  description="可调小体积阈值或切换至「全部用户目录」继续排查。"
-                />
-              ) : (
-                <div className="divide-y divide-line-hairline">
-                  {snapshot.largeFiles.map((file) => {
-                    const checked = !!checkedLarge[file.path]
-                    return (
-                      <div
-                        key={file.path}
-                        className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-hover transition-colors"
-                      >
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setCheckedLarge((prev) => ({ ...prev, [file.path]: !checked }))
-                            }
-                            className="mt-1 h-3.5 w-3.5 shrink-0 accent-accent cursor-pointer"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate text-xs font-medium text-ink-primary">
-                                {file.name}
-                              </span>
-                              <Badge tone="neutral">{file.folderLabel}</Badge>
-                              <span className="text-2xs text-ink-tertiary font-num">
-                                {file.modifiedAt}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
-                              {file.path}
+              {largeSubMode === 'large' ? (
+                loading && !snapshot ? (
+                  <div className="p-6 space-y-3">
+                    {[1, 2, 3, 4].map((i) => (
+                      <div key={i} className="mg-skeleton h-12 w-full" />
+                    ))}
+                  </div>
+                ) : !snapshot || snapshot.largeFiles.length === 0 ? (
+                  <EmptyState
+                    icon={<FileBox className="h-5 w-5" strokeWidth={1.75} />}
+                    title={`当前目录没有超过 ${minLargeMb} MB 的大文件`}
+                    description="可调小体积阈值或切换至「全部用户目录」继续排查。"
+                  />
+                ) : (
+                  <div className="divide-y divide-line-hairline">
+                    {snapshot.largeFiles.map((file) => {
+                      const checked = !!checkedLarge[file.path]
+                      return (
+                        <div
+                          key={file.path}
+                          className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-hover transition-colors"
+                        >
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setCheckedLarge((prev) => ({ ...prev, [file.path]: !checked }))
+                              }
+                              className="mt-1 h-3.5 w-3.5 shrink-0 accent-accent cursor-pointer"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-xs font-medium text-ink-primary">
+                                  {file.name}
+                                </span>
+                                <Badge tone="neutral">{file.folderLabel}</Badge>
+                                <span className="text-2xs text-ink-tertiary font-num">
+                                  {file.modifiedAt}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
+                                {file.path}
+                              </div>
                             </div>
                           </div>
+
+                          <div className="flex shrink-0 items-center gap-2.5">
+                            <span className="font-num text-xs font-semibold text-ink-primary">
+                              {formatBytes(file.sizeBytes)}
+                            </span>
+                            <IconButton
+                              label="在访达中显示"
+                              onClick={() => onRevealPath(file.path)}
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </IconButton>
+                            <IconButton
+                              tone="danger"
+                              label="移入隔离箱"
+                              onClick={() => openLargeFileConfirm(file)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </IconButton>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              ) : loadingDup ? (
+                <div className="p-6 space-y-3">
+                  {[1, 2, 3].map((i) => (
+                    <div key={i} className="mg-skeleton h-16 w-full" />
+                  ))}
+                </div>
+              ) : !duplicateSnap || duplicateSnap.groups.length === 0 ? (
+                <EmptyState
+                  icon={<CopyCheck className="h-5 w-5" strokeWidth={1.75} />}
+                  title="未发现内容完全一致的重复文件 (≥5MB)"
+                  description={`已核对 ${duplicateSnap?.scannedFiles ?? 0} 个文件，没有重复占用的冗余副本。`}
+                />
+              ) : (
+                <div className="divide-y divide-line">
+                  {duplicateSnap.groups.map((grp) => {
+                    const dupPaths = grp.files.slice(1).map((f) => f.path)
+                    return (
+                      <div key={grp.sha256} className="px-6 py-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-num">
+                            <Badge tone="warn">{grp.files.length} 份完全相同</Badge>
+                            <span className="font-semibold text-ink-primary">
+                              单份 {formatBytes(grp.fileSizeBytes)}
+                            </span>
+                            <span className="text-ink-tertiary">
+                              · 可节省 {formatBytes(grp.reclaimableBytes)}
+                            </span>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              setConfirmBatch({
+                                title: '确认保留最新一份并清理其余副本',
+                                label: `重复文件去重 · ${grp.files[0]?.name ?? ''}`,
+                                description: `将保留最新修改的「${grp.files[0]?.name ?? ''}」，把其余 ${dupPaths.length} 个重复副本（共 ${formatBytes(grp.reclaimableBytes)}）移入隔离箱。`,
+                                detailCode: dupPaths.join('\n'),
+                                paths: dupPaths,
+                                after: 'dup'
+                              })
+                            }
+                          >
+                            保留最新 · 清理 {dupPaths.length} 份
+                          </Button>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2.5">
-                          <span className="font-num text-xs font-semibold text-ink-primary">
-                            {formatBytes(file.sizeBytes)}
-                          </span>
-                          <IconButton
-                            label="在访达中显示"
-                            onClick={() => onRevealPath(file.path)}
-                          >
-                            <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </IconButton>
-                          <IconButton
-                            tone="danger"
-                            label="移入隔离箱"
-                            onClick={() => openLargeFileConfirm(file)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </IconButton>
+                        <div className="divide-y divide-line-hairline rounded-sm border border-line bg-subtle/40 px-3">
+                          {grp.files.map((member, idx) => (
+                            <div
+                              key={member.path}
+                              className="flex items-center justify-between gap-3 py-2 text-2xs"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <Badge tone={idx === 0 ? 'safe' : 'neutral'}>
+                                    {idx === 0 ? '建议保留（最新）' : '重复副本'}
+                                  </Badge>
+                                  <span className="truncate font-medium text-ink-primary">
+                                    {member.name}
+                                  </span>
+                                  <span className="text-ink-tertiary font-num">
+                                    {member.modifiedAt}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 truncate font-mono-code text-ink-tertiary">
+                                  {member.path}
+                                </div>
+                              </div>
+                              <IconButton
+                                label="在访达中显示"
+                                onClick={() => onRevealPath(member.path)}
+                              >
+                                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              </IconButton>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )

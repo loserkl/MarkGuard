@@ -10,16 +10,16 @@ interface BadgeProps {
 }
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  safe: 'bg-ok-soft text-ok',
-  info: 'bg-accent-soft text-accent',
-  warn: 'bg-warn-soft text-warn',
-  danger: 'bg-danger-soft text-danger',
-  accent: 'bg-accent-soft text-accent',
-  violet: 'bg-violet-soft text-violet',
-  neutral: 'bg-subtle text-ink-secondary'
+  safe: 'bg-ok-soft text-ok border border-ok-bd',
+  info: 'bg-accent-soft text-accent border border-accent-bd',
+  warn: 'bg-warn-soft text-warn border border-warn-bd',
+  danger: 'bg-danger-soft text-danger border border-danger-bd',
+  accent: 'bg-accent-soft text-accent border border-accent-bd',
+  violet: 'bg-violet-soft text-violet border border-line',
+  neutral: 'bg-subtle text-ink-secondary border border-line-hairline'
 }
 
-/** Crisp architectural micro-tag (no pill/capsule rounding). */
+/** Crisp architectural micro-tag with hairline optical border (no pill rounding). */
 export function Badge({ tone = 'neutral', children, className = '' }: BadgeProps) {
   return (
     <span

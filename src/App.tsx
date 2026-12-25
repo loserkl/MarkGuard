@@ -30,7 +30,9 @@ import type {
   AppResidueGroup,
   BatteryPowerSnapshot,
   CheckupReport,
+  DevArtifactItem,
   DirectoryUsageSnapshot,
+  DuplicateScanSnapshot,
   HardwareProfile,
   InstalledAppSummary,
   NavView,
@@ -84,7 +86,10 @@ const DEFAULT_PREFS: AppPreferences = {
   sentinelEnabled: true,
   uploadAlertMbPerMin: 10,
   trustedLabels: [],
-  showMenubarMetrics: true
+  showMenubarMetrics: true,
+  powerMode: 'eco',
+  healthAlertsEnabled: true,
+  lowDiskAlertGb: 15
 }
 
 function NavIcon({ id, active }: { id: NavView; active?: boolean }) {
@@ -143,6 +148,8 @@ export function App() {
   const [batterySnap, setBatterySnap] = useState<BatteryPowerSnapshot | null>(null)
   const [storageSnap, setStorageSnap] = useState<StorageInsightSnapshot | null>(null)
   const [dirSnap, setDirSnap] = useState<DirectoryUsageSnapshot | null>(null)
+  const [devArtifacts, setDevArtifacts] = useState<DevArtifactItem[] | null>(null)
+  const [duplicateSnap, setDuplicateSnap] = useState<DuplicateScanSnapshot | null>(null)
   const [largeScope, setLargeScope] = useState<string>('downloads_desktop')
   const [minLargeMb, setMinLargeMb] = useState<number>(30)
   const [hardwareProfile, setHardwareProfile] = useState<HardwareProfile | null>(null)
@@ -158,12 +165,15 @@ export function App() {
   const [loadingBattery, setLoadingBattery] = useState(false)
   const [loadingStorage, setLoadingStorage] = useState(false)
   const [loadingDir, setLoadingDir] = useState(false)
+  const [loadingDev, setLoadingDev] = useState(false)
+  const [loadingDup, setLoadingDup] = useState(false)
   const [loadingHardware, setLoadingHardware] = useState(false)
   const [loadingApps, setLoadingApps] = useState(false)
   const [loadingStartup, setLoadingStartup] = useState(false)
   const [loadingResidue, setLoadingResidue] = useState(false)
   const [loadingNetwork, setLoadingNetwork] = useState(false)
   const [runningCheckup, setRunningCheckup] = useState(false)
+  const [windowFocused, setWindowFocused] = useState(true)
 
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const toastSeq = useRef(1)
@@ -186,7 +196,7 @@ export function App() {
         uploadBps: upBps ?? ov.uploadBytesPerSec,
         downloadBps: downBps ?? ov.downloadBytesPerSec
       }
-      setTelemetry((prev) => [...prev.slice(-47), sample])
+      setTelemetry((prev) => [...prev.slice(-119), sample])
     },
     []
   )
@@ -203,6 +213,17 @@ export function App() {
   }, [prefs.theme])
 
   useEffect(() => {
+    const onFocus = () => setWindowFocused(true)
+    const onBlur = () => setWindowFocused(false)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -216,28 +237,31 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const loadOverview = useCallback(async () => {
-    try {
-      const [ov, evs, net] = await Promise.all([
-        guardApi.getOverview(),
-        guardApi.getSentinelEvents(),
-        guardApi.getNetworkRadar().catch(() => null)
-      ])
-      const enrichedOv = net
-        ? {
-            ...ov,
-            uploadBytesPerSec: net.totalUploadBytesPerSec,
-            downloadBytesPerSec: net.totalDownloadBytesPerSec
-          }
-        : ov
-      setOverview(enrichedOv)
-      setEvents(evs)
-      if (net) setNetworkSnap(net)
-      pushTelemetryPoint(enrichedOv)
-    } catch {
-      // Ignore outside Tauri runtime
-    }
-  }, [pushTelemetryPoint])
+  const loadOverview = useCallback(
+    async (includeNet = false) => {
+      try {
+        const [ov, evs, net] = await Promise.all([
+          guardApi.getOverview(),
+          guardApi.getSentinelEvents(),
+          includeNet ? guardApi.getNetworkRadar().catch(() => null) : Promise.resolve(null)
+        ])
+        const enrichedOv = net
+          ? {
+              ...ov,
+              uploadBytesPerSec: net.totalUploadBytesPerSec,
+              downloadBytesPerSec: net.totalDownloadBytesPerSec
+            }
+          : ov
+        setOverview(enrichedOv)
+        setEvents(evs)
+        if (net) setNetworkSnap(net)
+        pushTelemetryPoint(enrichedOv)
+      } catch {
+        // Ignore outside Tauri runtime
+      }
+    },
+    [pushTelemetryPoint]
+  )
 
   const loadProcesses = useCallback(
     async (silent = false) => {
@@ -300,6 +324,39 @@ export function App() {
       }
     },
     [notify]
+  )
+
+  const loadDevArtifacts = useCallback(
+    async (customRoot?: string) => {
+      setLoadingDev(true)
+      try {
+        const list = await guardApi.scanDevArtifacts(customRoot)
+        setDevArtifacts(list)
+      } catch (err) {
+        notify('danger', extractErrorMessage(err))
+      } finally {
+        setLoadingDev(false)
+      }
+    },
+    [notify]
+  )
+
+  const loadDuplicates = useCallback(
+    async (scopeOverride?: string, minMbOverride?: number) => {
+      setLoadingDup(true)
+      try {
+        const snap = await guardApi.scanDuplicateFiles(
+          scopeOverride ?? largeScope,
+          minMbOverride ?? 5
+        )
+        setDuplicateSnap(snap)
+      } catch (err) {
+        notify('danger', extractErrorMessage(err))
+      } finally {
+        setLoadingDup(false)
+      }
+    },
+    [notify, largeScope]
   )
 
   const loadInstalledApps = useCallback(async () => {
@@ -407,12 +464,12 @@ export function App() {
       .getPrefs()
       .then(setPrefs)
       .catch(() => {})
-    loadOverview()
+    loadOverview(true)
     loadProcesses(true)
     loadStartup()
     handleRunCheckup()
     const quickSecondSample = window.setTimeout(() => {
-      loadOverview()
+      loadOverview(false)
     }, 1600)
     return () => window.clearTimeout(quickSecondSample)
   }, [loadOverview, loadProcesses, loadStartup, handleRunCheckup])
@@ -449,13 +506,17 @@ export function App() {
 
   useEffect(() => {
     if (livePaused) return
-    const intervalMs = Math.max(3, prefs.pollIntervalSec) * 1000
+    // Ultra-low-power: in Eco mode, pause foreground polling immediately when window loses focus
+    const effectiveSec =
+      prefs.powerMode === 'eco' ? Math.max(6, prefs.pollIntervalSec) : Math.max(3, prefs.pollIntervalSec)
+    const intervalMs = effectiveSec * 1000
     const tick = async () => {
       if (document.visibilityState !== 'visible' || inFlightPollRef.current) return
+      if (prefs.powerMode === 'eco' && !windowFocused) return
       inFlightPollRef.current = true
       try {
         if (view === 'overview') {
-          await loadOverview()
+          await loadOverview(prefs.powerMode === 'balanced')
         } else if (view === 'processes') {
           await loadProcesses(true)
         } else if (view === 'battery') {
@@ -471,7 +532,17 @@ export function App() {
       void tick()
     }, intervalMs)
     return () => window.clearInterval(timer)
-  }, [view, prefs.pollIntervalSec, livePaused, loadOverview, loadProcesses, loadBattery, loadNetwork])
+  }, [
+    view,
+    prefs.pollIntervalSec,
+    prefs.powerMode,
+    livePaused,
+    windowFocused,
+    loadOverview,
+    loadProcesses,
+    loadBattery,
+    loadNetwork
+  ])
 
   const handleStopProcess = async (pid: number, force: boolean) => {
     try {
@@ -618,7 +689,7 @@ export function App() {
 
   const handleManualRefreshCurrent = () => {
     if (view === 'overview') {
-      void loadOverview()
+      void loadOverview(true)
       void loadProcesses(true)
     } else if (view === 'processes') {
       void loadProcesses(false)
@@ -795,14 +866,26 @@ export function App() {
               {renderNavSection('维护与安全', SYSTEM_NAV)}
             </nav>
 
-            <div className="mt-auto px-3 pb-3.5 pt-2">
-              <div className="rounded-md border border-line bg-window p-3 space-y-2">
+            <div className="mt-auto px-3 pb-3.5 pt-2 space-y-2">
+              <div className="rounded-md border border-line bg-card p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-primary">
                     <span
-                      className={`h-2 w-2 rounded-full ${livePaused ? 'bg-warn' : 'bg-ok-dot'}`}
+                      className={`h-2 w-2 rounded-full ${
+                        livePaused
+                          ? 'bg-warn'
+                          : prefs.powerMode === 'eco' && !windowFocused
+                            ? 'bg-sky'
+                            : 'bg-ok-dot'
+                      }`}
                     />
-                    {livePaused ? '已暂停刷新' : '纯本地运行'}
+                    {livePaused
+                      ? '已暂停刷新'
+                      : prefs.powerMode === 'eco' && !windowFocused
+                        ? '节能休眠中'
+                        : prefs.powerMode === 'eco'
+                          ? '低功耗运行'
+                          : '纯本地运行'}
                   </span>
                 </div>
                 <div className="space-y-1 text-2xs text-ink-tertiary font-num">
@@ -819,6 +902,36 @@ export function App() {
                     </span>
                   </div>
                 </div>
+              </div>
+
+              {/* MavltBackup-inspired crisp 3-segment theme toggle */}
+              <div
+                role="tablist"
+                aria-label="外观主题"
+                className="grid grid-cols-3 rounded-sm border border-line bg-subtle p-0.5 text-2xs"
+              >
+                {(
+                  [
+                    ['light', '浅色'],
+                    ['dark', '深色'],
+                    ['auto', '跟随']
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="tab"
+                    aria-selected={prefs.theme === mode}
+                    onClick={() => void handleSavePrefs({ ...prefs, theme: mode })}
+                    className={`rounded-xs py-1 font-medium transition-colors mg-focus ${
+                      prefs.theme === mode
+                        ? 'bg-card text-ink-primary shadow-sm'
+                        : 'text-ink-tertiary hover:text-ink-primary'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
           </aside>
@@ -858,7 +971,7 @@ export function App() {
                   <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                   <span className="truncate">搜索应用、端口、启动项或工具…</span>
                 </span>
-                <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-tertiary">
+                <span className="shrink-0 rounded-xs border border-line bg-card px-1.5 py-0.5 font-num text-2xs text-ink-tertiary mg-kbd">
                   ⌘ K
                 </span>
               </div>
@@ -960,13 +1073,19 @@ export function App() {
               <StorageView
                 snapshot={storageSnap}
                 dirSnapshot={dirSnap}
+                devArtifacts={devArtifacts}
+                duplicateSnap={duplicateSnap}
                 loading={loadingStorage}
                 loadingDir={loadingDir}
+                loadingDev={loadingDev}
+                loadingDup={loadingDup}
                 largeScope={largeScope}
                 minLargeMb={minLargeMb}
                 onChangeLargeFilter={handleChangeLargeFilter}
                 onRefresh={() => void loadStorage()}
                 onInspectDir={(p) => void loadDirectoryUsage(p)}
+                onScanDevArtifacts={(root) => void loadDevArtifacts(root)}
+                onScanDuplicates={(scope, minMb) => void loadDuplicates(scope, minMb)}
                 onQuarantinePaths={handleQuarantineResidues}
                 onRevealPath={handleRevealPath}
               />

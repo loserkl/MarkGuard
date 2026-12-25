@@ -409,6 +409,9 @@ mod tests {
             upload_alert_mb_per_min: 20,
             trusted_labels: vec!["com.example.trusted".into()],
             show_menubar_metrics: true,
+            power_mode: "eco".into(),
+            health_alerts_enabled: true,
+            low_disk_alert_gb: 15,
         };
         db.save_preferences(&prefs).unwrap();
         let loaded = db.load_preferences().unwrap();

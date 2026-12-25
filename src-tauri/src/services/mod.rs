@@ -4,6 +4,7 @@ pub mod checkup;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,11 +14,11 @@ use uuid::Uuid;
 use crate::domain::dictionary::{extract_app_bundle, group_processes_by_app};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DirectoryUsageSnapshot,
-    FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult,
-    NetworkAppSummary, NetworkConnection, NetworkRadarSnapshot, ProcessesAndPortsSnapshot,
-    RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
-    SystemOverview,
+    AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
+    DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile,
+    InstalledAppSummary, IpScope, LaptopToolResult, NetworkAppSummary, NetworkConnection,
+    NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics,
+    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -78,6 +79,9 @@ pub struct GuardServices {
     pub platform: Arc<Box<dyn PlatformProbe>>,
     net_tracker: Mutex<NetRateTracker>,
     keep_awake: Mutex<KeepAwakeState>,
+    startup_cache: Mutex<Option<(Instant, Vec<StartupItem>)>>,
+    alert_cooldowns: Mutex<HashMap<String, Instant>>,
+    window_visible: AtomicBool,
 }
 
 impl GuardServices {
@@ -99,7 +103,39 @@ impl GuardServices {
                 expires_at: None,
                 mode: "off".to_string(),
             }),
+            startup_cache: Mutex::new(None),
+            alert_cooldowns: Mutex::new(HashMap::new()),
+            window_visible: AtomicBool::new(true),
         })
+    }
+
+    pub fn set_window_visible(&self, visible: bool) {
+        self.window_visible.store(visible, Ordering::Relaxed);
+    }
+
+    pub fn is_window_visible(&self) -> bool {
+        self.window_visible.load(Ordering::Relaxed)
+    }
+
+    pub fn invalidate_startup_cache(&self) {
+        if let Ok(mut c) = self.startup_cache.lock() {
+            *c = None;
+        }
+    }
+
+    fn cached_startup_items(&self, max_age_secs: u64) -> Vec<StartupItem> {
+        if let Ok(c) = self.startup_cache.lock() {
+            if let Some((at, ref list)) = *c {
+                if at.elapsed() < Duration::from_secs(max_age_secs) {
+                    return list.clone();
+                }
+            }
+        }
+        let fresh = self.platform.list_startup_items().unwrap_or_default();
+        if let Ok(mut c) = self.startup_cache.lock() {
+            *c = Some((Instant::now(), fresh.clone()));
+        }
+        fresh
     }
 
     pub fn get_overview(&self) -> GuardResult<SystemOverview> {
@@ -107,7 +143,8 @@ impl GuardServices {
         let processes = self.platform.list_processes()?;
         let ports = self.platform.list_listening_ports().unwrap_or_default();
         let sleep_assertions = self.platform.list_sleep_assertions().unwrap_or_default();
-        let startups = self.platform.list_startup_items().unwrap_or_default();
+        // Low-power: reuse cached startup inventory for 30s on live ticks (no repeated codesign/launchctl)
+        let startups = self.cached_startup_items(30);
 
         let sleep_pids: HashSet<u32> = sleep_assertions.iter().map(|s| s.pid).collect();
         let groups = group_processes_by_app(processes.clone(), &sleep_pids);
@@ -130,7 +167,8 @@ impl GuardServices {
             0.0
         };
 
-        let batt = self.platform.get_battery_power();
+        // Low-power: battery cached 15s, disk via zero-fork statvfs, memory via zero-fork Mach FFI
+        let batt = self.platform.get_battery_power_cached(15);
         let disk = self.platform.get_disk_volume();
         let mem_pressure = self.platform.get_memory_pressure();
         let net_local = self.platform.get_local_network_summary();
@@ -143,6 +181,10 @@ impl GuardServices {
             memory_used_bytes: hw.memory_used_bytes,
             memory_total_bytes: hw.memory_total_bytes,
             memory_percent,
+            mem_active_bytes: mem_pressure.active_bytes,
+            mem_wired_bytes: mem_pressure.wired_bytes,
+            mem_compressed_bytes: mem_pressure.compressed_bytes,
+            mem_purgeable_bytes: mem_pressure.purgeable_bytes,
             swap_used_bytes: mem_pressure.swap_used_bytes,
             swap_total_bytes: mem_pressure.swap_total_bytes,
             memory_pressure_percent: mem_pressure.pressure_percent,
@@ -185,7 +227,11 @@ impl GuardServices {
     }
 
     pub fn get_startup_items(&self) -> GuardResult<Vec<StartupItem>> {
-        self.platform.list_startup_items()
+        let items = self.platform.list_startup_items()?;
+        if let Ok(mut c) = self.startup_cache.lock() {
+            *c = Some((Instant::now(), items.clone()));
+        }
+        Ok(items)
     }
 
     pub fn scan_app_residues(&self) -> GuardResult<Vec<AppResidueGroup>> {
@@ -376,46 +422,124 @@ impl GuardServices {
         checkup::run_security_checkup(self)
     }
 
+    fn should_emit_health_alert(&self, key: &str, cooldown_secs: u64) -> bool {
+        let Ok(mut map) = self.alert_cooldowns.lock() else {
+            return false;
+        };
+        if let Some(last) = map.get(key) {
+            if last.elapsed() < Duration::from_secs(cooldown_secs) {
+                return false;
+            }
+        }
+        map.insert(key.to_string(), Instant::now());
+        true
+    }
+
     /// Low-overhead background Sentinel tick (invoked every 60s).
-    /// Detects newly registered startup items and logs them as Sentinel events.
+    /// Detects newly registered startup items AND optional local laptop health thresholds (disk/memory/battery).
     pub fn run_sentinel_tick(&self) -> GuardResult<usize> {
         let prefs = self.db.load_preferences()?;
-        if !prefs.sentinel_enabled {
-            return Ok(0);
-        }
-        let baseline = self.db.load_startup_baseline()?;
-        let is_first_seed = baseline.is_empty();
-        let current_items = self.platform.list_startup_items()?;
-        let trusted: HashSet<&str> = prefs.trusted_labels.iter().map(String::as_str).collect();
         let mut new_events = 0usize;
 
-        for item in &current_items {
-            if !is_first_seed
-                && !baseline.contains_key(&item.id)
-                && !trusted.contains(item.label.as_str())
+        if prefs.sentinel_enabled {
+            let baseline = self.db.load_startup_baseline()?;
+            let is_first_seed = baseline.is_empty();
+            let current_items = self.platform.list_startup_items()?;
+            let trusted: HashSet<&str> = prefs.trusted_labels.iter().map(String::as_str).collect();
+
+            for item in &current_items {
+                if !is_first_seed
+                    && !baseline.contains_key(&item.id)
+                    && !trusted.contains(item.label.as_str())
+                {
+                    let event = SentinelEvent {
+                        id: Uuid::new_v4().to_string(),
+                        event_type: "new_startup_item".to_string(),
+                        severity: RiskLevel::Warn,
+                        title: format!("新增开机启动项：{}", item.display_name),
+                        detail: format!(
+                            "路径 {} 新加入了开机启动，如非本人操作，可在「应用与启动项」中禁用并随时恢复。",
+                            item.plist_or_source_path
+                        ),
+                        target_id: Some(item.id.clone()),
+                        created_at: Utc::now().to_rfc3339(),
+                        dismissed: false,
+                    };
+                    self.db.insert_sentinel_event(&event)?;
+                    new_events += 1;
+                }
+                self.db.upsert_startup_snapshot(
+                    &item.id,
+                    &item.label,
+                    &item.plist_or_source_path,
+                    &item.content_hash,
+                )?;
+            }
+        }
+
+        // Zero-fork local laptop health checks (cooldown-protected, never spams)
+        if prefs.health_alerts_enabled {
+            let disk = self.platform.get_disk_volume();
+            let threshold_bytes =
+                u64::from(prefs.low_disk_alert_gb.clamp(5, 200)).saturating_mul(1024 * 1024 * 1024);
+            if disk.total_bytes > 0
+                && disk.available_bytes < threshold_bytes
+                && self.should_emit_health_alert("low_disk", 6 * 3600)
             {
+                let avail_gb = disk.available_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
                 let event = SentinelEvent {
                     id: Uuid::new_v4().to_string(),
-                    event_type: "new_startup_item".to_string(),
+                    event_type: "health_low_disk".to_string(),
                     severity: RiskLevel::Warn,
-                    title: format!("新增开机启动项：{}", item.display_name),
-                    detail: format!(
-                        "路径 {} 新加入了开机启动，如非本人操作，可在「启动项」中禁用并随时恢复。",
-                        item.plist_or_source_path
-                    ),
-                    target_id: Some(item.id.clone()),
+                    title: format!("磁盘可用空间不足（仅剩 {avail_gb:.1} GB）"),
+                    detail: "建议前往「空间清理」扫描缓存、沉睡开发产物或重复大文件，释放可用空间以防系统变卡。".to_string(),
+                    target_id: None,
                     created_at: Utc::now().to_rfc3339(),
                     dismissed: false,
                 };
                 self.db.insert_sentinel_event(&event)?;
                 new_events += 1;
             }
-            self.db.upsert_startup_snapshot(
-                &item.id,
-                &item.label,
-                &item.plist_or_source_path,
-                &item.content_hash,
-            )?;
+
+            let mem = self.platform.get_memory_pressure();
+            if mem.pressure_level == "紧张"
+                && self.should_emit_health_alert("high_memory_pressure", 3600)
+            {
+                let swap_gb = mem.swap_used_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                let event = SentinelEvent {
+                    id: Uuid::new_v4().to_string(),
+                    event_type: "health_memory_pressure".to_string(),
+                    severity: RiskLevel::Warn,
+                    title: format!("系统内存压力偏高（Swap 已用 {swap_gb:.1} GB）"),
+                    detail: "当前内存较紧张，可在「进程与端口」中关闭暂时不用的高内存浏览器标签或后台进程。".to_string(),
+                    target_id: None,
+                    created_at: Utc::now().to_rfc3339(),
+                    dismissed: false,
+                };
+                self.db.insert_sentinel_event(&event)?;
+                new_events += 1;
+            }
+
+            let batt = self.platform.get_battery_power_cached(30);
+            if batt.present
+                && !batt.external_connected
+                && batt.charge_percent <= 15
+                && self.should_emit_health_alert("low_battery", 1800)
+            {
+                let event = SentinelEvent {
+                    id: Uuid::new_v4().to_string(),
+                    event_type: "health_low_battery".to_string(),
+                    severity: RiskLevel::Warn,
+                    title: format!("笔记本电量偏低（仅剩 {}%）", batt.charge_percent),
+                    detail: "建议及时接通电源，或在「电池与电源」中检查是否有后台进程异常耗电。"
+                        .to_string(),
+                    target_id: None,
+                    created_at: Utc::now().to_rfc3339(),
+                    dismissed: false,
+                };
+                self.db.insert_sentinel_event(&event)?;
+                new_events += 1;
+            }
         }
 
         Ok(new_events)
@@ -448,6 +572,12 @@ impl GuardServices {
             upload_alert_mb_per_min: prefs.upload_alert_mb_per_min.clamp(1, 1024),
             trusted_labels: prefs.trusted_labels,
             show_menubar_metrics: prefs.show_menubar_metrics,
+            power_mode: match prefs.power_mode.as_str() {
+                "eco" | "balanced" => prefs.power_mode,
+                _ => "eco".to_string(),
+            },
+            health_alerts_enabled: prefs.health_alerts_enabled,
+            low_disk_alert_gb: prefs.low_disk_alert_gb.clamp(5, 200),
         };
         self.db.save_preferences(&clamped)
     }
@@ -523,13 +653,15 @@ impl GuardServices {
         (false, "off".to_string(), None)
     }
 
+    /// Ultra-low-power tray vitals: ZERO sysctl/df/defaults/memory_pressure subprocesses!
+    /// Uses pure C FFI (statvfs, Mach host_statistics64, sysinfo) + 30s cached battery read.
     pub fn get_tray_vitals(&self) -> TrayVitals {
         let prefs = self.db.load_preferences().unwrap_or_default();
         let hw = self.platform.host_hardware();
         let mem = self.platform.get_memory_pressure();
-        let batt = self.platform.get_battery_power();
+        let batt = self.platform.get_battery_power_cached(30);
         let disk = self.platform.get_disk_volume();
-        let profile = self.platform.get_hardware_profile();
+        let show_desktop_icons = self.platform.cached_desktop_icons_visible();
         let (caffeinate_active, _, _) = self.keep_awake_status();
         TrayVitals {
             show_menubar_metrics: prefs.show_menubar_metrics,
@@ -541,7 +673,7 @@ impl GuardServices {
             battery_power_watts: batt.present.then_some(batt.power_watts),
             disk_available_bytes: disk.available_bytes,
             caffeinate_active,
-            show_desktop_icons: profile.show_desktop_icons,
+            show_desktop_icons,
         }
     }
 
@@ -628,6 +760,22 @@ impl GuardServices {
         path: Option<&str>,
     ) -> GuardResult<DirectoryUsageSnapshot> {
         self.platform.inspect_directory_usage(path)
+    }
+
+    pub fn scan_dev_artifacts(
+        &self,
+        custom_root: Option<&str>,
+    ) -> GuardResult<Vec<DevArtifactItem>> {
+        self.platform.scan_dev_artifacts(custom_root)
+    }
+
+    pub fn scan_duplicate_files(
+        &self,
+        scope: Option<&str>,
+        min_mb: Option<u64>,
+    ) -> GuardResult<DuplicateScanSnapshot> {
+        self.platform
+            .scan_duplicate_files(scope.unwrap_or("downloads_desktop"), min_mb.unwrap_or(5))
     }
 
     pub fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {

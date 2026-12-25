@@ -4,7 +4,9 @@ import type {
   AppResidueGroup,
   BatteryPowerSnapshot,
   CheckupReport,
+  DevArtifactItem,
   DirectoryUsageSnapshot,
+  DuplicateScanSnapshot,
   FirewallRuleSuggestion,
   HardwareProfile,
   InstalledAppSummary,
@@ -67,6 +69,10 @@ export const guardApi = {
     invoke<StorageInsightSnapshot>('scan_storage_insights', { minLargeMb, largeScope }),
   inspectDirectoryUsage: (path?: string) =>
     invoke<DirectoryUsageSnapshot>('inspect_directory_usage', { path: path ?? null }),
+  scanDevArtifacts: (customRoot?: string) =>
+    invoke<DevArtifactItem[]>('scan_dev_artifacts', { customRoot: customRoot ?? null }),
+  scanDuplicateFiles: (scope = 'downloads_desktop', minMb = 5) =>
+    invoke<DuplicateScanSnapshot>('scan_duplicate_files', { scope, minMb }),
   listInstalledApps: () => invoke<InstalledAppSummary[]>('list_installed_apps'),
   getHardwareProfile: () => invoke<HardwareProfile>('get_hardware_profile'),
   runLaptopTool: (action: string, flag?: boolean, value?: string) =>

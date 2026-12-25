@@ -10,10 +10,10 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'bg-ink-btn text-ink-onBtn hover:bg-ink-btnHover border border-transparent',
-  accent: 'bg-accent text-ink-onAccent hover:bg-accent-hover border border-transparent',
-  soft: 'bg-subtle text-ink-primary hover:bg-putty border border-transparent',
-  secondary: 'bg-window text-ink-primary hover:bg-hover border border-line',
+  primary: 'bg-ink-btn text-ink-onBtn hover:bg-ink-btnHover border border-transparent mg-btn-primary',
+  accent: 'bg-accent text-ink-onAccent hover:bg-accent-hover border border-transparent mg-btn-accent',
+  soft: 'bg-card text-ink-primary hover:bg-hover border border-line mg-btn-secondary',
+  secondary: 'bg-card text-ink-primary hover:bg-hover border border-line mg-btn-secondary',
   ghost:
     'bg-transparent text-ink-secondary hover:bg-hover hover:text-ink-primary border border-transparent',
   danger: 'bg-danger-soft text-danger hover:opacity-90 border border-danger-bd'
@@ -37,7 +37,7 @@ export function Button({
     <button
       type={type}
       disabled={disabled}
-      className={`inline-flex items-center justify-center font-medium transition-colors duration-150 mg-focus select-none whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-medium transition-colors duration-150 active:translate-y-px mg-focus select-none whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
     >
       {children}

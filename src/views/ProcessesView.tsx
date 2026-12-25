@@ -935,23 +935,32 @@ export function ProcessesView({
                 </div>
               </div>
 
-              <div className="flex h-14 shrink-0 items-center justify-end border-t border-line bg-window px-6">
+              <div className="flex h-14 shrink-0 items-center justify-end gap-2 border-t border-line bg-window px-6">
                 {activePort.isProtected ? (
                   <span className="text-2xs text-ink-tertiary">系统内置服务端口，禁止关闭</span>
                 ) : (
-                  <Button
-                    size="md"
-                    variant="primary"
-                    onClick={() =>
-                      setConfirmTarget({
-                        pid: activePort.pid,
-                        name: `${activePort.processName} (:${activePort.port})`,
-                        force: false
-                      })
-                    }
-                  >
-                    停止服务并释放端口
-                  </Button>
+                  <>
+                    <Button
+                      size="md"
+                      variant="ghost"
+                      onClick={() => copyValue('port-kill', `kill -15 ${activePort.pid}`)}
+                    >
+                      {copiedKey === 'port-kill' ? '已复制命令' : '复制释放命令'}
+                    </Button>
+                    <Button
+                      size="md"
+                      variant="primary"
+                      onClick={() =>
+                        setConfirmTarget({
+                          pid: activePort.pid,
+                          name: `${activePort.processName} (:${activePort.port})`,
+                          force: false
+                        })
+                      }
+                    >
+                      停止并释放端口
+                    </Button>
+                  </>
                 )}
               </div>
             </>

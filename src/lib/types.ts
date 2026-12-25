@@ -25,6 +25,10 @@ export interface SystemOverview {
   memoryUsedBytes: number
   memoryTotalBytes: number
   memoryPercent: number
+  memActiveBytes: number
+  memWiredBytes: number
+  memCompressedBytes: number
+  memPurgeableBytes: number
   swapUsedBytes: number
   swapTotalBytes: number
   memoryPressurePercent: number
@@ -246,6 +250,9 @@ export interface AppPreferences {
   uploadAlertMbPerMin: number
   trustedLabels: string[]
   showMenubarMetrics: boolean
+  powerMode: 'eco' | 'balanced'
+  healthAlertsEnabled: boolean
+  lowDiskAlertGb: number
 }
 
 export interface FirewallRuleSuggestion {
@@ -369,6 +376,50 @@ export interface InstalledAppSummary {
   relatedEntries: ResidueEntry[]
 }
 
+export interface DevArtifactItem {
+  id: string
+  projectName: string
+  kind: string
+  path: string
+  sizeBytes: number
+  idleDays: number
+}
+
+export interface DuplicateFileMember {
+  name: string
+  path: string
+  modifiedAt: string
+  folderLabel: string
+}
+
+export interface DuplicateFileGroup {
+  sha256: string
+  fileSizeBytes: number
+  reclaimableBytes: number
+  files: DuplicateFileMember[]
+}
+
+export interface DuplicateScanSnapshot {
+  groups: DuplicateFileGroup[]
+  totalDuplicateFiles: number
+  totalReclaimableBytes: number
+  scannedFiles: number
+}
+
+export interface MountedVolumeInfo {
+  name: string
+  mountPoint: string
+  totalBytes: number
+  availableBytes: number
+  usedPercent: number
+  isInternal: boolean
+}
+
+export interface PeripheralBatteryInfo {
+  name: string
+  batteryPercent: number
+}
+
 export interface HardwareProfile {
   chipBrand: string
   modelIdentifier: string
@@ -388,6 +439,8 @@ export interface HardwareProfile {
   screenshotFormat: string
   caffeinateActive: boolean
   dnsFlushCommand: string
+  volumes: MountedVolumeInfo[]
+  peripherals: PeripheralBatteryInfo[]
 }
 
 export interface LaptopToolResult {

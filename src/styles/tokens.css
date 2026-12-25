@@ -1,81 +1,92 @@
 /* =========================================================================
- * MavltGuard Flagship Product Design Tokens (Mercury × Glow UI System)
- * Effortless snow-white clarity, whisper-light neutral chrome, signature
- * Mercury periwinkle-indigo accent, and Glow UI pastel semantic pills.
+ * MavltGuard Flagship Product Design Tokens
+ * Tactile porcelain clarity inspired by MarkVault × MavltBackup × Mercury:
+ * subtle cool-porcelain stage, crisp elevated white cards with top optical
+ * sheen, restrained indigo accent, and jewel-crisp semantic hairlines.
  * ========================================================================= */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* Mercury Pure White Canvas & Whisper-Light Sidebar */
-  --bg-shell: #ffffff;
-  --bg-sidebar: #fafafb;
-  --bg-stage: #ffffff;
+  /* Porcelain Stage & Crisp Elevated Surfaces */
+  --bg-shell: #f4f6fa;
+  --bg-sidebar: #f8f9fc;
+  --bg-stage: #f5f6fa;
   --bg-window: #ffffff;
   --bg-inspector: #ffffff;
-  --bg-chrome: #fafafb;
+  --bg-chrome: #f9fafc;
   --bg-elevated: #ffffff;
-  --bg-stone: #f3f4f7;
-  --bg-putty: #eceef3;
-  --bg-subtle: #f3f4f7;
-  --bg-hover: #f7f8fa;
-  --bg-selected: #f1f3f9;
+  --bg-stone: #f2f4f8;
+  --bg-putty: #e9ecf2;
+  --bg-subtle: #f1f3f8;
+  --bg-hover: #f5f7fb;
+  --bg-selected: #eef1fc;
   --bg-input: #ffffff;
-  --bg-popover: #ffffff;
+  --bg-popover: rgba(255, 255, 255, 0.98);
 
-  /* Mercury Dark Tooltip / Drawer Carbon Surface */
-  --bg-hero: #181a20;
+  /* Ambient Subtle Top Halo */
+  --ambient-stage: radial-gradient(72% 52% at 50% 0%, rgba(82, 102, 232, 0.04) 0%, transparent 72%);
+
+  /* Dark Carbon Tooltip & Popover */
+  --bg-hero: #171921;
   --hero-ink: #ffffff;
   --hero-muted: #9ca3af;
   --hero-line: rgba(255, 255, 255, 0.14);
   --hero-surface: rgba(255, 255, 255, 0.08);
 
-  /* Brand & Jet-Black Glow UI Drawer CTA */
-  --brand-bg: linear-gradient(160deg, #1f222a, #111318 85%);
-  --brand-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
-  --btn-ink: #111318;
-  --btn-ink-hover: #262932;
+  /* Brand & Jet-Black Drawer CTA */
+  --brand-bg: linear-gradient(160deg, #242731, #111318 85%);
+  --brand-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(15, 23, 42, 0.14);
+  --btn-ink: #16181f;
+  --btn-ink-hover: #282c38;
   --ink-on-btn: #ffffff;
 
-  /* Razor-Fine Whisper Hairlines (Mercury #eceef2) */
-  --line-hairline: #f1f2f5;
-  --line-default: #e6e8ee;
-  --line-strong: #d4d7e0;
+  /* Razor-Fine Optical Hairlines */
+  --line-hairline: rgba(15, 23, 42, 0.055);
+  --line-default: rgba(15, 23, 42, 0.095);
+  --line-strong: rgba(15, 23, 42, 0.165);
 
   /* Crisp Editorial Typography */
   --ink-primary: #14171f;
-  --ink-secondary: #4e5565;
-  --ink-tertiary: #848b9b;
+  --ink-secondary: #4a5162;
+  --ink-tertiary: #7d8597;
   --ink-on-accent: #ffffff;
 
-  /* Mercury Signature Periwinkle-Indigo Primary Accent */
-  --accent: #5266e8;
-  --accent-hover: #4255d4;
-  --accent-soft: #eef0fd;
+  /* Signature Indigo Primary Accent */
+  --accent: #4e63e6;
+  --accent-hover: #3f53d1;
+  --accent-soft: #eef1fe;
   --accent-mid: #c5cdf9;
-  --accent-bd: #d4daf9;
-  --focus-ring: rgba(82, 102, 232, 0.24);
+  --accent-bd: rgba(78, 99, 230, 0.24);
+  --focus-ring: rgba(78, 99, 230, 0.28);
 
-  /* Glow UI Soft Pastel Semantic Pills */
+  /* Harmonious Data & Semantic Palette */
   --emerald: #10b981;
-  --emerald-soft: #ecfdf3;
+  --emerald-soft: #eafaf2;
   --violet: #7c3aed;
-  --violet-soft: #f4f0ff;
-  --sky: #3b82f6;
-  --sky-soft: #eff6ff;
+  --violet-soft: #f3eefe;
+  --sky: #0284c7;
+  --sky-soft: #ebf6fe;
+
+  --chart-1: #4e63e6;
+  --chart-2: #0ea5e9;
+  --chart-3: #10b981;
+  --chart-4: #f59e0b;
+  --chart-5: #8b5cf6;
+  --chart-6: #ec4899;
 
   --ok: #15803d;
   --ok-dot: #16a34a;
   --ok-soft: #eafaf0;
-  --ok-bd: #c6efd5;
+  --ok-bd: rgba(21, 128, 61, 0.2);
 
   --warn: #b45309;
   --warn-soft: #fef6e7;
-  --warn-bd: #f9dfae;
+  --warn-bd: rgba(180, 83, 9, 0.22);
 
   --danger: #dc2626;
   --danger-soft: #fef1f1;
-  --danger-bd: #fbd5d5;
+  --danger-bd: rgba(220, 38, 38, 0.22);
 
   /* Crisp Architectural Product Radii (no pill capsules) */
   --radius-xs: 5px;
@@ -84,13 +95,19 @@
   --radius-lg: 10px;
   --radius-xl: 12px;
 
-  --shadow-control: 0 1px 2px rgba(16, 24, 40, 0.04);
-  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.03);
-  --shadow-popover: 0 12px 32px -4px rgba(16, 24, 40, 0.14), 0 4px 10px -2px rgba(16, 24, 40, 0.06);
-  --shadow-modal: 0 24px 60px -12px rgba(16, 24, 40, 0.22), 0 6px 16px -4px rgba(16, 24, 40, 0.08);
+  /* Optical Elevation, Specular Sheen & Tactile Controls */
+  --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --shadow-control: 0 1px 2px rgba(15, 23, 42, 0.055), 0 0.5px 0 rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.045), 0 4px 14px -4px rgba(15, 23, 42, 0.058);
+  --shadow-card-hover: 0 8px 22px -6px rgba(15, 23, 42, 0.095), 0 2px 5px -1px rgba(15, 23, 42, 0.045);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(15, 23, 42, 0.18), 0 2px 6px -2px rgba(15, 23, 42, 0.12);
+  --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(78, 99, 230, 0.3), 0 3px 10px -3px rgba(78, 99, 230, 0.26);
+  --kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1.5px 0 rgba(15, 23, 42, 0.16), 0 2px 3px rgba(15, 23, 42, 0.04);
+  --shadow-popover: 0 14px 36px -6px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+  --shadow-modal: 0 26px 68px -12px rgba(15, 23, 42, 0.22), 0 6px 18px -4px rgba(15, 23, 42, 0.08);
 
-  --scroll: rgba(20, 23, 31, 0.14);
-  --scroll-hover: rgba(20, 23, 31, 0.3);
+  --scroll: rgba(20, 23, 31, 0.16);
+  --scroll-hover: rgba(20, 23, 31, 0.34);
 
   --z-sticky: 10;
   --z-topbar: 20;
@@ -108,74 +125,88 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg-shell: #0f1116;
-  --bg-sidebar: #12151c;
-  --bg-stage: #0f1116;
-  --bg-window: #0f1116;
-  --bg-inspector: #12151c;
-  --bg-chrome: #141720;
-  --bg-elevated: #161923;
-  --bg-stone: #1b1f2b;
-  --bg-putty: #222736;
-  --bg-subtle: rgba(255, 255, 255, 0.06);
-  --bg-hover: rgba(255, 255, 255, 0.045);
-  --bg-selected: rgba(110, 128, 248, 0.14);
-  --bg-input: #141720;
-  --bg-popover: #181c26;
+  --bg-shell: #0b0d12;
+  --bg-sidebar: #10131a;
+  --bg-stage: #0c0e14;
+  --bg-window: #10131a;
+  --bg-inspector: #11151d;
+  --bg-chrome: #131722;
+  --bg-elevated: #151924;
+  --bg-stone: #1b202d;
+  --bg-putty: #23293a;
+  --bg-subtle: rgba(255, 255, 255, 0.062);
+  --bg-hover: rgba(255, 255, 255, 0.048);
+  --bg-selected: rgba(110, 128, 248, 0.16);
+  --bg-input: #131722;
+  --bg-popover: rgba(24, 28, 39, 0.98);
 
-  --bg-hero: #090b0f;
+  --ambient-stage: radial-gradient(72% 52% at 50% 0%, rgba(110, 128, 248, 0.07) 0%, transparent 72%);
+
+  --bg-hero: #080a0f;
   --hero-ink: #f8fafc;
   --hero-muted: #9ca3af;
   --hero-line: rgba(255, 255, 255, 0.12);
   --hero-surface: rgba(255, 255, 255, 0.08);
 
   --brand-bg: linear-gradient(160deg, #323746, #1a1d26 85%);
-  --brand-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --brand-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 6px rgba(0, 0, 0, 0.35);
   --btn-ink: #f4f5f8;
   --btn-ink-hover: #ffffff;
   --ink-on-btn: #111318;
 
-  --line-hairline: rgba(255, 255, 255, 0.055);
-  --line-default: rgba(255, 255, 255, 0.09);
-  --line-strong: rgba(255, 255, 255, 0.17);
+  --line-hairline: rgba(255, 255, 255, 0.058);
+  --line-default: rgba(255, 255, 255, 0.095);
+  --line-strong: rgba(255, 255, 255, 0.18);
 
-  --ink-primary: #f3f4f6;
-  --ink-secondary: #b4bac7;
-  --ink-tertiary: #7d8596;
+  --ink-primary: #f3f4f7;
+  --ink-secondary: #b4bac8;
+  --ink-tertiary: #7e879a;
   --ink-on-accent: #ffffff;
 
   --accent: #6e80f8;
   --accent-hover: #8392fa;
-  --accent-soft: rgba(110, 128, 248, 0.15);
+  --accent-soft: rgba(110, 128, 248, 0.16);
   --accent-mid: rgba(110, 128, 248, 0.42);
-  --accent-bd: rgba(110, 128, 248, 0.3);
-  --focus-ring: rgba(110, 128, 248, 0.32);
+  --accent-bd: rgba(110, 128, 248, 0.32);
+  --focus-ring: rgba(110, 128, 248, 0.34);
 
   --emerald: #34d399;
   --emerald-soft: rgba(52, 211, 153, 0.14);
   --violet: #a78bfa;
   --violet-soft: rgba(167, 139, 250, 0.15);
-  --sky: #60a5fa;
-  --sky-soft: rgba(96, 165, 250, 0.14);
+  --sky: #38bdf8;
+  --sky-soft: rgba(56, 189, 248, 0.14);
+
+  --chart-1: #6e80f8;
+  --chart-2: #38bdf8;
+  --chart-3: #34d399;
+  --chart-4: #fbbf24;
+  --chart-5: #a78bfa;
+  --chart-6: #f472b6;
 
   --ok: #4ade80;
   --ok-dot: #22c55e;
   --ok-soft: rgba(74, 222, 128, 0.14);
-  --ok-bd: rgba(74, 222, 128, 0.26);
+  --ok-bd: rgba(74, 222, 128, 0.28);
 
   --warn: #fbbf24;
   --warn-soft: rgba(251, 191, 36, 0.14);
-  --warn-bd: rgba(251, 191, 36, 0.26);
+  --warn-bd: rgba(251, 191, 36, 0.28);
 
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.15);
-  --danger-bd: rgba(248, 113, 113, 0.28);
+  --danger-bd: rgba(248, 113, 113, 0.3);
 
-  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.38);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.34), 0 6px 18px -6px rgba(0, 0, 0, 0.36);
+  --shadow-card-hover: 0 10px 26px -6px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 10px -2px rgba(110, 128, 248, 0.38);
+  --kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 1.5px 0 rgba(0, 0, 0, 0.65);
   --shadow-popover: 0 16px 38px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
 
   --scroll: rgba(255, 255, 255, 0.18);
-  --scroll-hover: rgba(255, 255, 255, 0.36);
+  --scroll-hover: rgba(255, 255, 255, 0.38);
 }

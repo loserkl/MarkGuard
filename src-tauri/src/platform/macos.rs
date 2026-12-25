@@ -1,20 +1,26 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
 use std::fs;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use sha2::{Digest, Sha256};
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 use crate::domain::dictionary::describe_process;
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppResidueGroup, BatteryPowerSnapshot, DirectoryUsageEntry, DirectoryUsageSnapshot,
-    DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, LargeFileItem,
-    ListeningPort, ProcessEntry, ResidueEntry, ResidueKind, RiskLevel, SleepAssertion, StartupItem,
-    StartupScope, StorageCleanCategory, StorageCleanItem, StorageInsightSnapshot,
+    AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageEntry,
+    DirectoryUsageSnapshot, DiskVolumeInfo, DuplicateFileGroup, DuplicateFileMember,
+    DuplicateScanSnapshot, FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary,
+    LargeFileItem, ListeningPort, MountedVolumeInfo, PeripheralBatteryInfo, ProcessEntry,
+    ResidueEntry, ResidueKind, RiskLevel, SleepAssertion, StartupItem, StartupScope,
+    StorageCleanCategory, StorageCleanItem, StorageInsightSnapshot,
 };
 use crate::domain::safety::{
     assess_port_risk, is_protected_path, is_protected_process, is_protected_startup_label,
@@ -24,18 +30,78 @@ use crate::platform::{
     PlatformProbe, RawNetworkProcess, RawNetworkSnapshot, RawSocketEntry,
 };
 
+#[repr(C)]
+struct XswUsage {
+    xsu_total: u64,
+    xsu_avail: u64,
+    xsu_used: u64,
+    xsu_pagesize: u32,
+    xsu_encrypted: bool,
+}
+
+#[repr(C)]
+struct MachVmStats64 {
+    free_count: u32,
+    active_count: u32,
+    inactive_count: u32,
+    wire_count: u32,
+    zero_fill_count: u64,
+    reactivations: u64,
+    pageins: u64,
+    pageouts: u64,
+    faults: u64,
+    cow_faults: u64,
+    lookups: u64,
+    hits: u64,
+    purges: u64,
+    purgeable_count: u32,
+    speculative_count: u32,
+    decompressions: u64,
+    compressions: u64,
+    swapins: u64,
+    swapouts: u64,
+    compressor_page_count: u32,
+    throttled_count: u32,
+    external_page_count: u32,
+    internal_page_count: u32,
+    total_uncompressed_pages_in_compressor: u64,
+}
+
 extern "C" {
+    fn mach_host_self() -> libc::mach_port_t;
     fn proc_pid_rusage(
         pid: libc::c_int,
         flavor: libc::c_int,
         buffer: *mut libc::c_void,
     ) -> libc::c_int;
+    fn host_statistics64(
+        host_priv: libc::mach_port_t,
+        flavor: libc::c_int,
+        host_info_out: *mut libc::c_int,
+        host_info_out_cnt: *mut libc::mach_msg_type_number_t,
+    ) -> libc::kern_return_t;
+}
+
+const HOST_VM_INFO64: libc::c_int = 4;
+
+struct StaticHostMeta {
+    os_version: String,
+    host_name: String,
+    chip_brand: String,
+    model_identifier: String,
+    cpu_cores: usize,
+    boot_sec: u64,
 }
 
 pub struct MacOsPlatform {
     sys: Mutex<System>,
+    static_meta: OnceLock<StaticHostMeta>,
     sig_cache: Mutex<HashMap<String, bool>>,
     icon_cache: Mutex<HashMap<String, Option<String>>>,
+    battery_cache: Mutex<Option<(Instant, BatteryPowerSnapshot)>>,
+    network_local_cache: Mutex<Option<(Instant, LocalNetworkSummary)>>,
+    desktop_icons_visible: AtomicBool,
+    desktop_icons_inited: AtomicBool,
 }
 
 impl Default for MacOsPlatform {
@@ -46,13 +112,68 @@ impl Default for MacOsPlatform {
 
 impl MacOsPlatform {
     pub fn new() -> Self {
-        let mut sys = System::new_all();
+        // Ultra-low-power init: allocate ONLY CPU & memory counters (no eager full process/disk dump)
+        let mut sys = System::new_with_specifics(
+            RefreshKind::nothing()
+                .with_cpu(CpuRefreshKind::everything())
+                .with_memory(MemoryRefreshKind::everything()),
+        );
         sys.refresh_cpu_usage();
         Self {
             sys: Mutex::new(sys),
+            static_meta: OnceLock::new(),
             sig_cache: Mutex::new(HashMap::new()),
             icon_cache: Mutex::new(HashMap::new()),
+            battery_cache: Mutex::new(None),
+            network_local_cache: Mutex::new(None),
+            desktop_icons_visible: AtomicBool::new(true),
+            desktop_icons_inited: AtomicBool::new(false),
         }
+    }
+
+    fn host_static(&self) -> &StaticHostMeta {
+        self.static_meta.get_or_init(|| {
+            let os_version = System::os_version().unwrap_or_else(|| "macOS".to_string());
+            let host_name = System::host_name().unwrap_or_else(|| "Mac".to_string());
+            let chip_brand = native_sysctl_string("machdep.cpu.brand_string")
+                .unwrap_or_else(|| "Apple Silicon".to_string());
+            let model_identifier =
+                native_sysctl_string("hw.model").unwrap_or_else(|| "Mac".to_string());
+            let cpu_cores = native_sysctl_u32("hw.ncpu").unwrap_or(0) as usize;
+            let boot_sec = native_sysctl_boottime().unwrap_or_else(|| {
+                let raw =
+                    Self::run_cmd("/usr/sbin/sysctl", &["-n", "kern.boottime"]).unwrap_or_default();
+                let up = parse_boottime_uptime(&raw);
+                now_unix_secs().saturating_sub(up)
+            });
+            StaticHostMeta {
+                os_version,
+                host_name,
+                chip_brand,
+                model_identifier,
+                cpu_cores,
+                boot_sec,
+            }
+        })
+    }
+
+    fn read_desktop_icons_flag(&self) -> bool {
+        if self.desktop_icons_inited.load(Ordering::Relaxed) {
+            return self.desktop_icons_visible.load(Ordering::Relaxed);
+        }
+        let val = Self::run_cmd(
+            "/usr/bin/defaults",
+            &["read", "com.apple.finder", "CreateDesktop"],
+        )
+        .ok()
+        .map(|s| {
+            let t = s.trim().to_ascii_lowercase();
+            !(t == "0" || t == "false" || t == "no")
+        })
+        .unwrap_or(true);
+        self.desktop_icons_visible.store(val, Ordering::Relaxed);
+        self.desktop_icons_inited.store(true, Ordering::Relaxed);
+        val
     }
 
     fn verify_signature_cached(&self, bin: &str) -> Option<bool> {
@@ -293,8 +414,7 @@ impl MacOsPlatform {
 
 impl PlatformProbe for MacOsPlatform {
     fn host_hardware(&self) -> HostHardwareSnapshot {
-        let os_version = System::os_version().unwrap_or_else(|| "macOS".to_string());
-        let host_name = System::host_name().unwrap_or_else(|| "Mac".to_string());
+        let meta = self.host_static();
         let (cpu_percent, memory_used_bytes, memory_total_bytes) = match self.lock_sys() {
             Ok(mut sys) => {
                 sys.refresh_cpu_usage();
@@ -309,8 +429,8 @@ impl PlatformProbe for MacOsPlatform {
         };
         HostHardwareSnapshot {
             os_name: "macOS".to_string(),
-            os_version,
-            host_name,
+            os_version: meta.os_version.clone(),
+            host_name: meta.host_name.clone(),
             cpu_percent,
             memory_used_bytes,
             memory_total_bytes,
@@ -853,15 +973,48 @@ impl PlatformProbe for MacOsPlatform {
         snap.battery_display_sleep_mins = bat_disp;
         snap.ac_display_sleep_mins = ac_disp;
         snap.low_power_mode = low_power;
+        if let Ok(mut cache) = self.battery_cache.lock() {
+            *cache = Some((Instant::now(), snap.clone()));
+        }
+        snap
+    }
+
+    fn get_battery_power_cached(&self, max_age_secs: u64) -> BatteryPowerSnapshot {
+        if let Ok(cache) = self.battery_cache.lock() {
+            if let Some((at, ref snap)) = *cache {
+                if at.elapsed() < Duration::from_secs(max_age_secs) {
+                    return snap.clone();
+                }
+            }
+        }
+        // Lightweight refresh: only ioreg (skip pmset policy/therm on routine ticks)
+        let ioreg_out = Self::run_cmd("/usr/sbin/ioreg", &["-rw0", "-c", "AppleSmartBattery"])
+            .unwrap_or_default();
+        let snap = parse_macos_battery(&ioreg_out, "");
+        if let Ok(mut cache) = self.battery_cache.lock() {
+            *cache = Some((Instant::now(), snap.clone()));
+        }
         snap
     }
 
     fn get_memory_pressure(&self) -> MemoryPressureInfo {
-        let swap_out =
-            Self::run_cmd("/usr/sbin/sysctl", &["-n", "vm.swapusage"]).unwrap_or_default();
-        let (swap_used_bytes, swap_total_bytes) = parse_swap_usage(&swap_out);
-        let pressure_out = Self::run_cmd("/usr/bin/memory_pressure", &["-Q"]).unwrap_or_default();
-        let free_pct = parse_memory_pressure_free_pct(&pressure_out).unwrap_or(60);
+        // Zero-fork native C FFI: sysctlbyname("vm.swapusage") + Mach host_statistics64
+        let (swap_used_bytes, swap_total_bytes) = native_sysctl_swapusage().unwrap_or_else(|| {
+            let swap_out =
+                Self::run_cmd("/usr/sbin/sysctl", &["-n", "vm.swapusage"]).unwrap_or_default();
+            parse_swap_usage(&swap_out)
+        });
+
+        let (active_bytes, wired_bytes, compressed_bytes, purgeable_bytes, free_pct) =
+            if let Some(vm) = native_mach_vm_stats() {
+                vm
+            } else {
+                let pressure_out =
+                    Self::run_cmd("/usr/bin/memory_pressure", &["-Q"]).unwrap_or_default();
+                let pct = parse_memory_pressure_free_pct(&pressure_out).unwrap_or(60);
+                (0, 0, 0, 0, pct)
+            };
+
         let pressure_percent = 100u8.saturating_sub(free_pct.min(100));
         let pressure_level = if free_pct >= 35 {
             "正常"
@@ -873,6 +1026,10 @@ impl PlatformProbe for MacOsPlatform {
         .to_string();
 
         MemoryPressureInfo {
+            active_bytes,
+            wired_bytes,
+            compressed_bytes,
+            purgeable_bytes,
             swap_used_bytes,
             swap_total_bytes,
             pressure_percent,
@@ -881,6 +1038,13 @@ impl PlatformProbe for MacOsPlatform {
     }
 
     fn get_local_network_summary(&self) -> LocalNetworkSummary {
+        if let Ok(cache) = self.network_local_cache.lock() {
+            if let Some((at, ref snap)) = *cache {
+                if at.elapsed() < Duration::from_secs(25) {
+                    return snap.clone();
+                }
+            }
+        }
         let local_ip = ["en0", "en1", "en2"]
             .iter()
             .find_map(|iface| {
@@ -892,10 +1056,18 @@ impl PlatformProbe for MacOsPlatform {
             .unwrap_or_else(|| "未连接局域网".to_string());
         let proxy_out = Self::run_cmd("/usr/sbin/scutil", &["--proxy"]).unwrap_or_default();
         let proxy_summary = parse_macos_proxy(&proxy_out);
-        LocalNetworkSummary {
+        let summary = LocalNetworkSummary {
             local_ip,
             proxy_summary,
+        };
+        if let Ok(mut cache) = self.network_local_cache.lock() {
+            *cache = Some((Instant::now(), summary.clone()));
         }
+        summary
+    }
+
+    fn cached_desktop_icons_visible(&self) -> bool {
+        self.read_desktop_icons_flag()
     }
 
     fn get_disk_volume(&self) -> DiskVolumeInfo {
@@ -904,6 +1076,10 @@ impl PlatformProbe for MacOsPlatform {
         } else {
             "/"
         };
+        // Zero-fork native libc::statvfs (~10 microseconds)
+        if let Some(vol) = native_statvfs(target) {
+            return vol;
+        }
         let out = Self::run_cmd("/bin/df", &["-k", target]).unwrap_or_default();
         parse_macos_df(&out, target)
     }
@@ -1473,28 +1649,164 @@ impl PlatformProbe for MacOsPlatform {
         Ok(apps)
     }
 
+    fn scan_dev_artifacts(&self, custom_root: Option<&str>) -> GuardResult<Vec<DevArtifactItem>> {
+        let Some(home) = dirs::home_dir() else {
+            return Ok(Vec::new());
+        };
+        let roots: Vec<PathBuf> = if let Some(custom) = custom_root.filter(|s| !s.trim().is_empty())
+        {
+            let p = PathBuf::from(custom.trim());
+            if !p.is_dir() {
+                return Err(GuardError::NotFound(custom.to_string()));
+            }
+            vec![p]
+        } else {
+            [
+                home.join("Projects"),
+                home.join("Code"),
+                home.join("code"),
+                home.join("workspace"),
+                home.join("dev"),
+                home.join("Documents"),
+                home.join("Desktop"),
+                PathBuf::from("/Applications/data"),
+            ]
+            .into_iter()
+            .filter(|p| p.is_dir())
+            .collect()
+        };
+
+        let now_secs = now_unix_secs();
+        let mut seen = HashSet::new();
+        let mut results = Vec::new();
+        for root in roots {
+            let canonical = fs::canonicalize(&root).unwrap_or(root);
+            if !seen.insert(canonical.clone()) {
+                continue;
+            }
+            collect_dev_artifacts(&canonical, 0, now_secs, &mut results);
+        }
+        results.sort_by_key(|item| std::cmp::Reverse(item.size_bytes));
+        results.truncate(60);
+        Ok(results)
+    }
+
+    fn scan_duplicate_files(&self, scope: &str, min_mb: u64) -> GuardResult<DuplicateScanSnapshot> {
+        let Some(home) = dirs::home_dir() else {
+            return Ok(DuplicateScanSnapshot {
+                groups: Vec::new(),
+                total_duplicate_files: 0,
+                total_reclaimable_bytes: 0,
+                scanned_files: 0,
+            });
+        };
+        let min_bytes = min_mb.clamp(1, 5120).saturating_mul(1024 * 1024);
+        let search_roots: Vec<(&str, &str)> = match scope {
+            "documents" => vec![("Documents", "文稿")],
+            "home" => vec![
+                ("Downloads", "下载"),
+                ("Desktop", "桌面"),
+                ("Documents", "文稿"),
+                ("Movies", "影片"),
+                ("Pictures", "图片"),
+            ],
+            _ => vec![("Downloads", "下载"), ("Desktop", "桌面")],
+        };
+
+        // Stage 1: Group candidate files by exact byte size (zero file reads)
+        type DupCandidate = (PathBuf, String, u64);
+        let mut by_size: HashMap<u64, Vec<DupCandidate>> = HashMap::new();
+        let mut scanned_files = 0usize;
+        for (rel, label) in search_roots {
+            collect_size_candidates(
+                &home.join(rel),
+                label,
+                min_bytes,
+                0,
+                &mut scanned_files,
+                &mut by_size,
+            );
+        }
+
+        // Stage 2: Stream-hash ONLY files that share identical byte size
+        let mut by_hash: HashMap<(u64, String), Vec<DupCandidate>> = HashMap::new();
+        for (size, candidates) in by_size {
+            if candidates.len() < 2 {
+                continue;
+            }
+            for (path, label, mtime) in candidates {
+                if let Ok(hash) = stream_sha256_file(&path) {
+                    by_hash
+                        .entry((size, hash))
+                        .or_default()
+                        .push((path, label, mtime));
+                }
+            }
+        }
+
+        let mut groups = Vec::new();
+        let mut total_duplicate_files = 0usize;
+        let mut total_reclaimable_bytes = 0u64;
+
+        for ((file_size_bytes, sha256), mut members) in by_hash {
+            if members.len() < 2 {
+                continue;
+            }
+            // Keep newest file first (index 0); older copies are reclaimable duplicates
+            members.sort_by_key(|m| std::cmp::Reverse(m.2));
+            let dup_count = members.len().saturating_sub(1);
+            let reclaimable_bytes = file_size_bytes.saturating_mul(dup_count as u64);
+            total_duplicate_files += dup_count;
+            total_reclaimable_bytes = total_reclaimable_bytes.saturating_add(reclaimable_bytes);
+
+            let files = members
+                .into_iter()
+                .map(|(path, folder_label, mtime)| {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("文件")
+                        .to_string();
+                    let modified_at = DateTime::from_timestamp(mtime as i64, 0)
+                        .map(|dt| {
+                            let local: DateTime<Local> = dt.into();
+                            local.format("%Y-%m-%d %H:%M").to_string()
+                        })
+                        .unwrap_or_else(|| "—".to_string());
+                    DuplicateFileMember {
+                        name,
+                        path: path.to_string_lossy().into_owned(),
+                        modified_at,
+                        folder_label,
+                    }
+                })
+                .collect();
+
+            groups.push(DuplicateFileGroup {
+                sha256,
+                file_size_bytes,
+                reclaimable_bytes,
+                files,
+            });
+        }
+
+        groups.sort_by_key(|g| std::cmp::Reverse(g.reclaimable_bytes));
+        groups.truncate(40);
+
+        Ok(DuplicateScanSnapshot {
+            groups,
+            total_duplicate_files,
+            total_reclaimable_bytes,
+            scanned_files,
+        })
+    }
+
     fn get_hardware_profile(&self) -> HardwareProfile {
+        let meta = self.host_static();
         let hw = self.host_hardware();
         let mem = self.get_memory_pressure();
         let net = self.get_local_network_summary();
-
-        let chip_brand = Self::run_cmd("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"])
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Apple Silicon".to_string());
-        let model_identifier = Self::run_cmd("/usr/sbin/sysctl", &["-n", "hw.model"])
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Mac".to_string());
-        let cpu_cores = Self::run_cmd("/usr/sbin/sysctl", &["-n", "hw.ncpu"])
-            .ok()
-            .and_then(|s| s.trim().parse::<usize>().ok())
-            .unwrap_or(0);
-        let boottime_raw =
-            Self::run_cmd("/usr/sbin/sysctl", &["-n", "kern.boottime"]).unwrap_or_default();
-        let uptime_secs = parse_boottime_uptime(&boottime_raw);
+        let uptime_secs = now_unix_secs().saturating_sub(meta.boot_sec);
 
         let show_hidden_files = Self::run_cmd(
             "/usr/bin/defaults",
@@ -1507,16 +1819,7 @@ impl PlatformProbe for MacOsPlatform {
         })
         .unwrap_or(false);
 
-        let show_desktop_icons = Self::run_cmd(
-            "/usr/bin/defaults",
-            &["read", "com.apple.finder", "CreateDesktop"],
-        )
-        .ok()
-        .map(|s| {
-            let t = s.trim().to_ascii_lowercase();
-            !(t == "0" || t == "false" || t == "no")
-        })
-        .unwrap_or(true);
+        let show_desktop_icons = self.read_desktop_icons_flag();
 
         let screenshot_format = Self::run_cmd(
             "/usr/bin/defaults",
@@ -1528,11 +1831,20 @@ impl PlatformProbe for MacOsPlatform {
         .map(|s| if s == "jpeg" { "jpg".to_string() } else { s })
         .unwrap_or_else(|| "png".to_string());
 
+        let volumes = list_mounted_volumes(&self.get_disk_volume());
+        let peripherals = Self::run_cmd(
+            "/usr/sbin/ioreg",
+            &["-rc", "AppleDeviceManagementHIDEventService"],
+        )
+        .ok()
+        .map(|out| parse_bluetooth_peripherals(&out))
+        .unwrap_or_default();
+
         HardwareProfile {
-            chip_brand: chip_brand.clone(),
-            model_friendly: friendly_mac_model(&model_identifier, &chip_brand),
-            model_identifier,
-            cpu_cores,
+            chip_brand: meta.chip_brand.clone(),
+            model_friendly: friendly_mac_model(&meta.model_identifier, &meta.chip_brand),
+            model_identifier: meta.model_identifier.clone(),
+            cpu_cores: meta.cpu_cores,
             memory_total_bytes: hw.memory_total_bytes,
             swap_used_bytes: mem.swap_used_bytes,
             swap_total_bytes: mem.swap_total_bytes,
@@ -1548,6 +1860,8 @@ impl PlatformProbe for MacOsPlatform {
             caffeinate_active: false,
             dns_flush_command: "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"
                 .to_string(),
+            volumes,
+            peripherals,
         }
     }
 
@@ -1579,6 +1893,8 @@ impl PlatformProbe for MacOsPlatform {
         if !status.success() {
             return Err(GuardError::ProbeFailed("写入访达桌面配置失败".to_string()));
         }
+        self.desktop_icons_visible.store(show, Ordering::Relaxed);
+        self.desktop_icons_inited.store(true, Ordering::Relaxed);
         let _ = Command::new("/usr/bin/killall").arg("Finder").status();
         Ok(show)
     }
@@ -2438,6 +2754,392 @@ pub fn parse_pmset_assertions(output: &str) -> Vec<SleepAssertion> {
         });
     }
     list
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn native_statvfs(path: &str) -> Option<DiskVolumeInfo> {
+    let cpath = CString::new(path).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(cpath.as_ptr(), &mut st) };
+    if rc != 0 {
+        return None;
+    }
+    let frsize = if st.f_frsize > 0 {
+        st.f_frsize
+    } else {
+        st.f_bsize
+    };
+    let total_bytes = u64::from(st.f_blocks).saturating_mul(frsize);
+    let available_bytes = u64::from(st.f_bavail).saturating_mul(frsize);
+    let used_bytes = total_bytes.saturating_sub(available_bytes);
+    let used_percent = if total_bytes > 0 {
+        (used_bytes as f64 / total_bytes as f64 * 100.0) as f32
+    } else {
+        0.0
+    };
+    Some(DiskVolumeInfo {
+        mount_point: path.to_string(),
+        total_bytes,
+        used_bytes,
+        available_bytes,
+        used_percent,
+    })
+}
+
+fn native_sysctl_string(name: &str) -> Option<String> {
+    let cname = CString::new(name).ok()?;
+    let mut size: libc::size_t = 0;
+    let rc = unsafe {
+        libc::sysctlbyname(
+            cname.as_ptr(),
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || size == 0 || size > 4096 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    let rc2 = unsafe {
+        libc::sysctlbyname(
+            cname.as_ptr(),
+            buf.as_mut_ptr().cast::<libc::c_void>(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc2 != 0 {
+        return None;
+    }
+    if let Some(pos) = buf.iter().position(|&b| b == 0) {
+        buf.truncate(pos);
+    }
+    let s = String::from_utf8_lossy(&buf).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+fn native_sysctl_u32(name: &str) -> Option<u32> {
+    let cname = CString::new(name).ok()?;
+    let mut val: u32 = 0;
+    let mut size: libc::size_t = std::mem::size_of::<u32>();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            cname.as_ptr(),
+            (&mut val as *mut u32).cast::<libc::c_void>(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0).then_some(val)
+}
+
+fn native_sysctl_boottime() -> Option<u64> {
+    let cname = CString::new("kern.boottime").ok()?;
+    let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
+    let mut size: libc::size_t = std::mem::size_of::<libc::timeval>();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            cname.as_ptr(),
+            (&mut tv as *mut libc::timeval).cast::<libc::c_void>(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc == 0 && tv.tv_sec > 0 {
+        Some(tv.tv_sec as u64)
+    } else {
+        None
+    }
+}
+
+fn native_sysctl_swapusage() -> Option<(u64, u64)> {
+    let cname = CString::new("vm.swapusage").ok()?;
+    let mut usage: XswUsage = unsafe { std::mem::zeroed() };
+    let mut size: libc::size_t = std::mem::size_of::<XswUsage>();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            cname.as_ptr(),
+            (&mut usage as *mut XswUsage).cast::<libc::c_void>(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0).then_some((usage.xsu_used, usage.xsu_total))
+}
+
+fn native_mach_vm_stats() -> Option<(u64, u64, u64, u64, u8)> {
+    let mut stats: MachVmStats64 = unsafe { std::mem::zeroed() };
+    let mut count = (std::mem::size_of::<MachVmStats64>() / std::mem::size_of::<u32>())
+        as libc::mach_msg_type_number_t;
+    let kr = unsafe {
+        host_statistics64(
+            mach_host_self(),
+            HOST_VM_INFO64,
+            (&mut stats as *mut MachVmStats64).cast::<libc::c_int>(),
+            &mut count,
+        )
+    };
+    if kr != 0 {
+        return None;
+    }
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let ps = if page_size > 0 {
+        page_size as u64
+    } else {
+        16384
+    };
+    let active_bytes = u64::from(stats.active_count).saturating_mul(ps);
+    let wired_bytes = u64::from(stats.wire_count).saturating_mul(ps);
+    let compressed_bytes = u64::from(stats.compressor_page_count).saturating_mul(ps);
+    let purgeable_bytes = u64::from(stats.purgeable_count).saturating_mul(ps);
+    let free_pages = u64::from(stats.free_count)
+        .saturating_add(u64::from(stats.speculative_count))
+        .saturating_add(u64::from(stats.inactive_count))
+        .saturating_add(u64::from(stats.purgeable_count));
+    let used_pages = u64::from(stats.active_count)
+        .saturating_add(u64::from(stats.wire_count))
+        .saturating_add(u64::from(stats.compressor_page_count));
+    let total_pages = free_pages.saturating_add(used_pages);
+    let free_pct = if total_pages > 0 {
+        ((free_pages as f64 / total_pages as f64) * 100.0).round() as u8
+    } else {
+        60
+    };
+    Some((
+        active_bytes,
+        wired_bytes,
+        compressed_bytes,
+        purgeable_bytes,
+        free_pct.min(100),
+    ))
+}
+
+fn list_mounted_volumes(internal: &DiskVolumeInfo) -> Vec<MountedVolumeInfo> {
+    let mut list = vec![MountedVolumeInfo {
+        name: "Macintosh HD（内置磁盘）".to_string(),
+        mount_point: internal.mount_point.clone(),
+        total_bytes: internal.total_bytes,
+        available_bytes: internal.available_bytes,
+        used_percent: internal.used_percent,
+        is_internal: true,
+    }];
+    if let Ok(entries) = fs::read_dir("/Volumes") {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if fs::symlink_metadata(&p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(true)
+            {
+                continue;
+            }
+            if let Some(vol) = native_statvfs(&p.to_string_lossy()) {
+                if vol.total_bytes >= 64 * 1024 * 1024 {
+                    list.push(MountedVolumeInfo {
+                        name: entry.file_name().to_string_lossy().into_owned(),
+                        mount_point: vol.mount_point,
+                        total_bytes: vol.total_bytes,
+                        available_bytes: vol.available_bytes,
+                        used_percent: vol.used_percent,
+                        is_internal: false,
+                    });
+                }
+            }
+        }
+    }
+    list
+}
+
+fn parse_bluetooth_peripherals(raw: &str) -> Vec<PeripheralBatteryInfo> {
+    let mut devices = Vec::new();
+    let mut cur_name: Option<String> = None;
+    let mut cur_battery: Option<u8> = None;
+
+    let flush =
+        |name: &mut Option<String>, batt: &mut Option<u8>, out: &mut Vec<PeripheralBatteryInfo>| {
+            if let (Some(n), Some(b)) = (name.take(), batt.take()) {
+                if !out.iter().any(|d| d.name == n) {
+                    out.push(PeripheralBatteryInfo {
+                        name: n,
+                        battery_percent: b.min(100),
+                    });
+                }
+            } else {
+                *name = None;
+                *batt = None;
+            }
+        };
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains("+-o ") {
+            flush(&mut cur_name, &mut cur_battery, &mut devices);
+            continue;
+        }
+        if let Some((lhs, rhs)) = trimmed.split_once(" = ") {
+            let key = lhs.trim().trim_matches('"');
+            let val = rhs.trim().trim_matches('"');
+            if key == "Product" && !val.is_empty() {
+                cur_name = Some(val.to_string());
+            } else if key == "BatteryPercent" {
+                if let Ok(pct) = val.parse::<u8>() {
+                    cur_battery = Some(pct);
+                }
+            }
+        }
+    }
+    flush(&mut cur_name, &mut cur_battery, &mut devices);
+    devices
+}
+
+fn collect_dev_artifacts(dir: &Path, depth: u8, now_secs: u64, out: &mut Vec<DevArtifactItem>) {
+    if depth > 4 || out.len() >= 120 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten().take(400) {
+        let p = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') && name != ".venv" && name != ".next" && name != ".nuxt" {
+            continue;
+        }
+
+        let artifact_kind = match name.as_str() {
+            "node_modules" => Some("node_modules"),
+            "target" if dir.join("Cargo.toml").exists() => Some("Rust target"),
+            ".venv" | "venv" => Some("Python venv"),
+            ".next" | ".nuxt" | "dist" | "build"
+                if dir.join("package.json").exists() || dir.join("pom.xml").exists() =>
+            {
+                Some("构建产物")
+            }
+            _ => None,
+        };
+
+        if let Some(kind) = artifact_kind {
+            let sz = bounded_dir_size(&p, 0);
+            if sz >= 5 * 1024 * 1024 {
+                let mtime_secs = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(now_secs);
+                let idle_days = (now_secs.saturating_sub(mtime_secs) / 86_400) as u32;
+                let project_name = dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("项目")
+                    .to_string();
+                let path_str = p.to_string_lossy().into_owned();
+                out.push(DevArtifactItem {
+                    id: path_str.clone(),
+                    project_name,
+                    kind: kind.to_string(),
+                    path: path_str,
+                    size_bytes: sz,
+                    idle_days,
+                });
+            }
+            // Do not descend into matched artifact directories
+            continue;
+        }
+
+        if name == "Library" || name == "Applications" {
+            continue;
+        }
+        collect_dev_artifacts(&p, depth + 1, now_secs, out);
+    }
+}
+
+fn collect_size_candidates(
+    dir: &Path,
+    folder_label: &str,
+    min_bytes: u64,
+    depth: u8,
+    scanned: &mut usize,
+    by_size: &mut HashMap<u64, Vec<(PathBuf, String, u64)>>,
+) {
+    if depth > 4 || *scanned >= 15_000 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten().take(600) {
+        if *scanned >= 15_000 {
+            return;
+        }
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "node_modules" || name == "target" {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if !name.ends_with(".app") {
+                collect_size_candidates(&p, folder_label, min_bytes, depth + 1, scanned, by_size);
+            }
+        } else if meta.is_file() {
+            *scanned += 1;
+            let sz = meta.len();
+            if sz >= min_bytes {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                by_size
+                    .entry(sz)
+                    .or_default()
+                    .push((p, folder_label.to_string(), mtime));
+            }
+        }
+    }
+}
+
+fn stream_sha256_file(path: &Path) -> GuardResult<String> {
+    let file = fs::File::open(path)?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 #[cfg(test)]

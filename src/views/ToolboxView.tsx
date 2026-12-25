@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  Bluetooth,
   Camera,
   Check,
   ClipboardX,
@@ -7,6 +8,7 @@ import {
   Copy,
   Eye,
   FolderSync,
+  HardDrive,
   Laptop,
   LayoutGrid,
   MonitorOff,
@@ -17,6 +19,7 @@ import { formatBytes, formatDurationSecs } from '../lib/format'
 import type { HardwareProfile, NavView } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { TwoToneBar } from '../ui/Charts'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { IconButton } from '../ui/IconButton'
 import { Switch } from '../ui/Switch'
@@ -77,17 +80,22 @@ export function ToolboxView({
   }
 
   return (
-    <div className="mg-scroll-pane h-full bg-window">
+    <div className="mg-scroll-pane h-full mg-stage-canvas">
       <div className="w-full px-6 py-5 space-y-5">
         <div className="flex items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-xl font-semibold text-ink-primary">本机工具箱</h1>
             <p className="mt-0.5 text-xs text-ink-tertiary">
-              查看笔记本完整硬件配置，一键处理开会投屏、截图优化、访达异常等日常高频操作
+              查看笔记本完整硬件、存储卷与蓝牙外设电量，一键处理开会投屏、截图压缩与访达异常
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Button size="md" variant="secondary" disabled={!profile} onClick={() => void copyHardwareSummary()}>
+            <Button
+              size="md"
+              variant="secondary"
+              disabled={!profile}
+              onClick={() => void copyHardwareSummary()}
+            >
               {copiedSpec ? (
                 <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
               ) : (
@@ -113,7 +121,7 @@ export function ToolboxView({
         <section className="mg-card p-6">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line-hairline pb-4">
             <div className="flex items-center gap-3.5">
-              <span className="inline-flex h-11 w-11 items-center justify-center rounded-md bg-subtle text-ink-primary">
+              <span className="inline-flex h-11 w-11 items-center justify-center rounded-md bg-accent-soft text-accent border border-accent-bd">
                 <Laptop className="h-5 w-5" strokeWidth={1.75} />
               </span>
               <div>
@@ -147,7 +155,7 @@ export function ToolboxView({
             <div>
               <div className="text-2xs text-ink-tertiary">处理器</div>
               <div className="mt-1 text-sm font-semibold text-ink-primary truncate">
-                {profile ? `${profile.chipBrand}` : '—'}
+                {profile ? profile.chipBrand : '—'}
               </div>
               <div className="text-2xs text-ink-tertiary">
                 {profile ? `${profile.cpuCores} 核` : ''}
@@ -189,15 +197,77 @@ export function ToolboxView({
               </div>
             </div>
           </div>
+
+          {/* Mounted Volumes & Connected Bluetooth Peripherals Strip */}
+          {profile && (profile.volumes.length > 0 || profile.peripherals.length > 0) && (
+            <div className="mt-5 pt-4 border-t border-line-hairline grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
+                  <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  已挂载磁盘卷 ({profile.volumes.length})
+                </div>
+                <div className="space-y-2">
+                  {profile.volumes.map((v) => (
+                    <div
+                      key={v.mountPoint}
+                      className="rounded-sm border border-line-hairline bg-chrome px-3 py-2 space-y-1.5 font-num"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-ink-primary truncate">{v.name}</span>
+                        <span className="text-2xs text-ink-secondary shrink-0">
+                          可用 {formatBytes(v.availableBytes)} / {formatBytes(v.totalBytes)}
+                        </span>
+                      </div>
+                      <TwoToneBar primaryPercent={v.usedPercent} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
+                  <Bluetooth className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  蓝牙外设电量
+                </div>
+                {profile.peripherals.length === 0 ? (
+                  <div className="rounded-sm border border-line-hairline bg-chrome px-3 py-3 text-2xs text-ink-tertiary">
+                    当前未检测到带电量上报的蓝牙外设（连接妙控鼠标、键盘或蓝牙耳机后会自动显示）。
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {profile.peripherals.map((dev) => (
+                      <div
+                        key={dev.name}
+                        className="flex items-center justify-between gap-2 rounded-sm border border-line-hairline bg-chrome px-3 py-2.5 text-xs font-num"
+                      >
+                        <span className="truncate font-medium text-ink-primary">{dev.name}</span>
+                        <Badge
+                          tone={
+                            dev.batteryPercent <= 20
+                              ? 'danger'
+                              : dev.batteryPercent <= 40
+                                ? 'warn'
+                                : 'safe'
+                          }
+                        >
+                          {dev.batteryPercent}%
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </section>
 
-        {/* Practical 8-Tool Laptop Utility Grid */}
+        {/* Practical 8-Tool Laptop Utility Grid with MarkVault-Style Tinted Icon Chips */}
         <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {/* Tool 1: Meeting / Screen-Share Mode (Hide Desktop Icons) */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-4">
+          {/* Tool 1: Meeting / Screen-Share Mode */}
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-accent-soft text-accent border border-accent-bd">
                   <MonitorOff className="h-4 w-4" strokeWidth={1.75} />
                 </span>
                 <div>
@@ -220,10 +290,10 @@ export function ToolboxView({
           </div>
 
           {/* Tool 2: Show/Hide Hidden Files */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-sky-soft text-sky border border-line-hairline">
                   <Eye className="h-4 w-4" strokeWidth={1.75} />
                 </span>
                 <div>
@@ -244,9 +314,9 @@ export function ToolboxView({
           </div>
 
           {/* Tool 3: System Screenshot Format */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-violet-soft text-violet border border-line-hairline">
                 <Camera className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div>
@@ -271,9 +341,9 @@ export function ToolboxView({
           </div>
 
           {/* Tool 4: Clear Clipboard */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-danger-soft text-danger border border-danger-bd">
                 <ClipboardX className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div>
@@ -296,10 +366,10 @@ export function ToolboxView({
           </div>
 
           {/* Tool 5: Keep Awake Shortcut */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start justify-between gap-2.5">
               <div className="flex items-start gap-2.5">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-warn-soft text-warn border border-warn-bd">
                   <Coffee className="h-4 w-4" strokeWidth={1.75} />
                 </span>
                 <div>
@@ -321,9 +391,9 @@ export function ToolboxView({
           </div>
 
           {/* Tool 6: Restart Finder */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-ok-soft text-ok border border-ok-bd">
                 <FolderSync className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div>
@@ -346,9 +416,9 @@ export function ToolboxView({
           </div>
 
           {/* Tool 7: Restart Dock */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-4">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-sky-soft text-sky border border-line-hairline">
                 <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div>
@@ -371,9 +441,9 @@ export function ToolboxView({
           </div>
 
           {/* Tool 8: Flush DNS Cache */}
-          <div className="mg-card p-5 flex flex-col justify-between gap-3">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between gap-3">
             <div className="flex items-start gap-2.5">
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-subtle text-ink-secondary border border-line-hairline">
                 <Terminal className="h-4 w-4" strokeWidth={1.75} />
               </span>
               <div className="min-w-0">

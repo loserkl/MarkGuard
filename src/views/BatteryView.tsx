@@ -93,7 +93,7 @@ export function BatteryView({
         : BatteryLow
 
   return (
-    <div className="mg-scroll-pane h-full bg-window">
+    <div className="mg-scroll-pane h-full mg-stage-canvas">
       <div className="w-full px-6 py-5 space-y-5">
         <div className="flex items-end justify-between gap-4">
           <div>
@@ -125,10 +125,10 @@ export function BatteryView({
 
         {/* Row 1: 4-Column Full-Width Laptop Power Telemetry */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="mg-card p-5 space-y-3">
+          <div className="mg-card-interactive p-5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">当前电量</span>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-ok-soft text-ok border border-ok-bd">
                 <BatteryIcon className="h-4 w-4" strokeWidth={1.75} />
               </span>
             </div>
@@ -154,7 +154,7 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card p-5 space-y-3">
+          <div className="mg-card-interactive p-5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">电池健康度</span>
               <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
@@ -171,10 +171,10 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card p-5 space-y-3">
+          <div className="mg-card-interactive p-5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">实时功耗</span>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-accent-soft text-accent border border-accent-bd">
                 <Zap className="h-4 w-4" strokeWidth={1.75} />
               </span>
             </div>
@@ -193,10 +193,10 @@ export function BatteryView({
             </div>
           </div>
 
-          <div className="mg-card p-5 space-y-3">
+          <div className="mg-card-interactive p-5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink-secondary">循环次数与温控</span>
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-warn-soft text-warn border border-warn-bd">
                 <Flame className="h-4 w-4" strokeWidth={1.75} />
               </span>
             </div>

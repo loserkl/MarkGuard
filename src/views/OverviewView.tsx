@@ -25,7 +25,7 @@ import type {
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { MercuryAreaChart, MicroBar, TwoToneBar } from '../ui/Charts'
+import { MemoryBreakdownBar, MercuryAreaChart, MicroBar, TwoToneBar } from '../ui/Charts'
 
 interface OverviewViewProps {
   overview: SystemOverview | null
@@ -69,6 +69,7 @@ export function OverviewView({
   onOpenAppUninstaller
 }: OverviewViewProps) {
   const [chartMode, setChartMode] = useState<'memory' | 'network'>('memory')
+  const [chartSlots, setChartSlots] = useState<30 | 60>(30)
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
 
   const memSeries = useMemo(() => telemetry.map((t) => t.memoryPercent), [telemetry])
@@ -76,6 +77,13 @@ export function OverviewView({
   const downSeries = useMemo(() => telemetry.map((t) => t.downloadBps), [telemetry])
   const upSeries = useMemo(() => telemetry.map((t) => t.uploadBps), [telemetry])
   const labels = useMemo(() => telemetry.map((t) => t.label), [telemetry])
+
+  const cpuStats = useMemo(() => {
+    const slice = cpuSeries.slice(-chartSlots)
+    if (slice.length === 0) return { avg: 0, peak: 0 }
+    const sum = slice.reduce((a, b) => a + b, 0)
+    return { avg: sum / slice.length, peak: Math.max(...slice) }
+  }, [cpuSeries, chartSlots])
 
   const topFive = useMemo(() => topAppGroups.slice(0, 5), [topAppGroups])
   const extraCount = Math.max(0, topAppGroups.length - topFive.length)
@@ -112,8 +120,8 @@ export function OverviewView({
   )
 
   return (
-    <div className="mg-scroll-pane h-full bg-window">
-      {/* Full-Width Adaptive Canvas — fills 100% of any laptop or wide monitor cleanly */}
+    <div className="mg-scroll-pane h-full mg-stage-canvas">
+      {/* Full-Width Porcelain Canvas — pure elevated white cards with top optical sheen */}
       <div className="w-full px-6 py-5 space-y-5">
         <div className="space-y-3">
           <div>
@@ -190,37 +198,62 @@ export function OverviewView({
                   </div>
                 </div>
 
-                <div
-                  role="tablist"
-                  aria-label="切换图表维度"
-                  className="inline-flex items-center rounded-sm border border-line bg-sidebar p-0.5 text-2xs"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={chartMode === 'memory'}
-                    onClick={() => setChartMode('memory')}
-                    className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
-                      chartMode === 'memory'
-                        ? 'bg-window text-ink-primary shadow-sm'
-                        : 'text-ink-tertiary hover:text-ink-primary'
-                    }`}
+                <div className="flex items-center gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="切换图表时间窗口"
+                    className="hidden sm:inline-flex items-center rounded-sm border border-line bg-sidebar p-0.5 text-2xs font-num"
                   >
-                    内存与 CPU
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={chartMode === 'network'}
-                    onClick={() => setChartMode('network')}
-                    className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
-                      chartMode === 'network'
-                        ? 'bg-window text-ink-primary shadow-sm'
-                        : 'text-ink-tertiary hover:text-ink-primary'
-                    }`}
+                    {([30, 60] as const).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        role="tab"
+                        aria-selected={chartSlots === n}
+                        onClick={() => setChartSlots(n)}
+                        className={`rounded-xs px-2 py-1 font-medium transition-colors mg-focus ${
+                          chartSlots === n
+                            ? 'bg-window text-ink-primary shadow-sm'
+                            : 'text-ink-tertiary hover:text-ink-primary'
+                        }`}
+                      >
+                        {n}点
+                      </button>
+                    ))}
+                  </div>
+
+                  <div
+                    role="tablist"
+                    aria-label="切换图表维度"
+                    className="inline-flex items-center rounded-sm border border-line bg-sidebar p-0.5 text-2xs"
                   >
-                    网络流量
-                  </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={chartMode === 'memory'}
+                      onClick={() => setChartMode('memory')}
+                      className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
+                        chartMode === 'memory'
+                          ? 'bg-window text-ink-primary shadow-sm'
+                          : 'text-ink-tertiary hover:text-ink-primary'
+                      }`}
+                    >
+                      内存与 CPU
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={chartMode === 'network'}
+                      onClick={() => setChartMode('network')}
+                      className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
+                        chartMode === 'network'
+                          ? 'bg-window text-ink-primary shadow-sm'
+                          : 'text-ink-tertiary hover:text-ink-primary'
+                      }`}
+                    >
+                      网络流量
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -231,7 +264,7 @@ export function OverviewView({
                         overview && overview.swapUsedBytes > 0
                           ? ` · Swap ${formatBytes(overview.swapUsedBytes)}`
                           : ''
-                      } · 移动光标查看时间点`
+                      } · CPU 均 ${cpuStats.avg.toFixed(0)}% / 峰 ${cpuStats.peak.toFixed(0)}%`
                     : '基于系统原生接口统计 · 移动光标查看速率'}
                 </span>
 
@@ -261,18 +294,30 @@ export function OverviewView({
               </div>
             </div>
 
-            <div className="mt-5">
+            <div className="mt-4 space-y-3">
               {chartMode === 'memory' ? (
-                <MercuryAreaChart
-                  primaryValues={memSeries}
-                  secondaryValues={cpuSeries}
-                  timestamps={labels}
-                  primaryLabel="物理内存"
-                  secondaryLabel="CPU"
-                  formatValue={(v) => `${v.toFixed(1)}%`}
-                  yMax={100}
-                  heightClass="h-44"
-                />
+                <>
+                  <MercuryAreaChart
+                    primaryValues={memSeries}
+                    secondaryValues={cpuSeries}
+                    timestamps={labels}
+                    primaryLabel="物理内存"
+                    secondaryLabel="CPU"
+                    formatValue={(v) => `${v.toFixed(1)}%`}
+                    yMax={100}
+                    slots={chartSlots}
+                    heightClass="h-44"
+                  />
+                  {overview && (
+                    <MemoryBreakdownBar
+                      totalBytes={overview.memoryTotalBytes}
+                      activeBytes={overview.memActiveBytes}
+                      wiredBytes={overview.memWiredBytes}
+                      compressedBytes={overview.memCompressedBytes}
+                      formatBytesFn={formatBytes}
+                    />
+                  )}
+                </>
               ) : (
                 <MercuryAreaChart
                   primaryValues={downSeries}
@@ -281,6 +326,7 @@ export function OverviewView({
                   primaryLabel="下载"
                   secondaryLabel="上传"
                   formatValue={(v) => formatRate(v)}
+                  slots={chartSlots}
                   heightClass="h-44"
                 />
               )}
@@ -386,16 +432,16 @@ export function OverviewView({
           </div>
         </section>
 
-        {/* Row 2: 4-Column Full-Width Laptop Management Pillars */}
+        {/* Row 2: 4-Column Full-Width Laptop Management Pillars (Tactile Sheen + Semantic Icon Chips) */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* Pillar 1: Battery & Power */}
-          <div className="mg-card p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">电池与功耗</span>
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-ok-soft text-ok border border-ok-bd">
                   {overview?.batteryCharging ? (
-                    <BatteryCharging className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                    <BatteryCharging className="h-3.5 w-3.5" strokeWidth={1.75} />
                   ) : (
                     <BatteryMedium className="h-3.5 w-3.5" strokeWidth={1.75} />
                   )}
@@ -443,11 +489,11 @@ export function OverviewView({
           </div>
 
           {/* Pillar 2: SSD Storage */}
-          <div className="mg-card p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">磁盘空间</span>
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-sky-soft text-sky border border-line-hairline">
                   <Database className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
               </div>
@@ -484,11 +530,11 @@ export function OverviewView({
           </div>
 
           {/* Pillar 3: Security Checkup */}
-          <div className="mg-card p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">安全检查</span>
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-accent-soft text-accent border border-accent-bd">
                   <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
               </div>
@@ -518,11 +564,11 @@ export function OverviewView({
           </div>
 
           {/* Pillar 4: Ports & Startups */}
-          <div className="mg-card p-5 flex flex-col justify-between">
+          <div className="mg-card-interactive p-5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-secondary">端口与启动项</span>
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-subtle text-ink-secondary">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-sm bg-violet-soft text-violet border border-line-hairline">
                   <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </span>
               </div>

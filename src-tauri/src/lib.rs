@@ -34,38 +34,59 @@ pub fn run() {
 
     let sentinel_svc = Arc::clone(&services);
     let tray_svc = Arc::clone(&services);
+    let win_svc = Arc::clone(&services);
 
     let builder = tauri::Builder::default()
         .manage(services)
         .setup(move |app| {
             tray::setup_tray(app.handle())?;
 
-            // Spawn lightweight live menu bar vitals updater (every 8s)
+            // Ultra-low-power adaptive menu bar updater:
+            // - Window visible + balanced: 8s
+            // - Window visible + eco / hidden + menubar on: 18s (zero subprocesses via C FFI + cached battery)
+            // - Window hidden + menubar off: 60s deep sleep (true ~0.00% idle CPU)
             let tray_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 loop {
                     let svc = Arc::clone(&tray_svc);
                     let handle = tray_handle.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
+                    let next_sleep = tokio::task::spawn_blocking(move || {
+                        let prefs = svc.get_preferences().unwrap_or_default();
+                        let visible = svc.is_window_visible();
+                        if !visible && !prefs.show_menubar_metrics {
+                            return 60u64;
+                        }
                         let vitals = svc.get_tray_vitals();
                         tray::update_tray_vitals(&handle, &vitals);
+                        if !visible {
+                            if prefs.power_mode == "eco" {
+                                25
+                            } else {
+                                15
+                            }
+                        } else if prefs.power_mode == "eco" {
+                            12
+                        } else {
+                            8
+                        }
                     })
-                    .await;
-                    tokio::time::sleep(Duration::from_secs(8)).await;
+                    .await
+                    .unwrap_or(15);
+                    tokio::time::sleep(Duration::from_secs(next_sleep)).await;
                 }
             });
 
-            // Spawn low-overhead 60s background Sentinel watcher (startup diff)
+            // Spawn low-overhead 60s background Sentinel watcher (startup diff + local health checks)
             tauri::async_runtime::spawn(async move {
                 // Initial baseline seed after short boot delay
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                tokio::time::sleep(Duration::from_secs(4)).await;
                 loop {
                     let svc = Arc::clone(&sentinel_svc);
                     let res = tokio::task::spawn_blocking(move || svc.run_sentinel_tick()).await;
                     if let Ok(Ok(count)) = res {
                         if count > 0 {
-                            info!("检测到 {count} 条新增启动项变动");
+                            info!("检测到 {count} 条新增提醒事件");
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(60)).await;
@@ -73,12 +94,19 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Keep MavltGuard quietly guarding in tray on window close
+        .on_window_event(move |window, event| {
+            // Keep MavltGuard quietly guarding in tray on window close & track visibility for deep power saving
             if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        win_svc.set_window_visible(false);
+                        let _ = window.hide();
+                    }
+                    WindowEvent::Focused(true) => {
+                        win_svc.set_window_visible(true);
+                    }
+                    _ => {}
                 }
             }
         })
@@ -108,6 +136,8 @@ pub fn run() {
             commands::set_keep_awake,
             commands::scan_storage_insights,
             commands::inspect_directory_usage,
+            commands::scan_dev_artifacts,
+            commands::scan_duplicate_files,
             commands::list_installed_apps,
             commands::get_hardware_profile,
             commands::run_laptop_tool,

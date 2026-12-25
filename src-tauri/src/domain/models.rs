@@ -19,6 +19,10 @@ pub struct SystemOverview {
     pub memory_used_bytes: u64,
     pub memory_total_bytes: u64,
     pub memory_percent: f32,
+    pub mem_active_bytes: u64,
+    pub mem_wired_bytes: u64,
+    pub mem_compressed_bytes: u64,
+    pub mem_purgeable_bytes: u64,
     pub swap_used_bytes: u64,
     pub swap_total_bytes: u64,
     pub memory_pressure_percent: u8,
@@ -307,6 +311,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_power_mode() -> String {
+    "eco".to_string()
+}
+
+fn default_low_disk_gb() -> u32 {
+    15
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
@@ -317,17 +329,26 @@ pub struct AppPreferences {
     pub trusted_labels: Vec<String>,
     #[serde(default = "default_true")]
     pub show_menubar_metrics: bool,
+    #[serde(default = "default_power_mode")]
+    pub power_mode: String,
+    #[serde(default = "default_true")]
+    pub health_alerts_enabled: bool,
+    #[serde(default = "default_low_disk_gb")]
+    pub low_disk_alert_gb: u32,
 }
 
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
             theme: "auto".to_string(),
-            poll_interval_sec: 3,
+            poll_interval_sec: 5,
             sentinel_enabled: true,
             upload_alert_mb_per_min: 10,
             trusted_labels: Vec::new(),
             show_menubar_metrics: true,
+            power_mode: "eco".to_string(),
+            health_alerts_enabled: true,
+            low_disk_alert_gb: 15,
         }
     }
 }
@@ -477,6 +498,62 @@ pub struct InstalledAppSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DevArtifactItem {
+    pub id: String,
+    pub project_name: String,
+    pub kind: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub idle_days: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateFileMember {
+    pub name: String,
+    pub path: String,
+    pub modified_at: String,
+    pub folder_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateFileGroup {
+    pub sha256: String,
+    pub file_size_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub files: Vec<DuplicateFileMember>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateScanSnapshot {
+    pub groups: Vec<DuplicateFileGroup>,
+    pub total_duplicate_files: usize,
+    pub total_reclaimable_bytes: u64,
+    pub scanned_files: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MountedVolumeInfo {
+    pub name: String,
+    pub mount_point: String,
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+    pub used_percent: f32,
+    pub is_internal: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeripheralBatteryInfo {
+    pub name: String,
+    pub battery_percent: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HardwareProfile {
     pub chip_brand: String,
     pub model_identifier: String,
@@ -496,6 +573,8 @@ pub struct HardwareProfile {
     pub screenshot_format: String,
     pub caffeinate_active: bool,
     pub dns_flush_command: String,
+    pub volumes: Vec<MountedVolumeInfo>,
+    pub peripherals: Vec<PeripheralBatteryInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
