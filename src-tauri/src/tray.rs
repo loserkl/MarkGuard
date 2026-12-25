@@ -120,19 +120,42 @@ pub fn update_tray_vitals<R: Runtime>(app: &AppHandle<R>, vitals: &TrayVitals) {
 
     #[cfg(target_os = "macos")]
     {
-        if vitals.show_menubar_metrics {
+        if !vitals.show_menubar_metrics || vitals.menubar_style == "icon_only" {
+            let _ = tray.set_title(Some(""));
+        } else {
             let mem_gb = vitals.memory_used_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-            let mut title = format!(" {:.0}% · {:.1}G", vitals.cpu_percent, mem_gb);
-            if let Some(pct) = vitals.battery_percent {
-                let bolt = if vitals.battery_charging { "⚡" } else { "" };
-                title.push_str(&format!(" · {bolt}{pct}%"));
-            }
+            let mut title = match vitals.menubar_style.as_str() {
+                "cpu_mem" => format!(" {:.0}% · {:.1}G", vitals.cpu_percent, mem_gb),
+                "network" => format!(
+                    " ↓{} ↑{}",
+                    fmt_compact_rate(vitals.download_bps),
+                    fmt_compact_rate(vitals.upload_bps)
+                ),
+                "power" => {
+                    if let Some(pct) = vitals.battery_percent {
+                        let bolt = if vitals.battery_charging { "⚡" } else { "" };
+                        let watts = vitals
+                            .battery_power_watts
+                            .map(|w| format!(" · {:.1}W", w.abs()))
+                            .unwrap_or_default();
+                        format!(" {bolt}{pct}%{watts}")
+                    } else {
+                        format!(" {:.0}% · {:.1}G", vitals.cpu_percent, mem_gb)
+                    }
+                }
+                _ => {
+                    let mut base = format!(" {:.0}% · {:.1}G", vitals.cpu_percent, mem_gb);
+                    if let Some(pct) = vitals.battery_percent {
+                        let bolt = if vitals.battery_charging { "⚡" } else { "" };
+                        base.push_str(&format!(" · {bolt}{pct}%"));
+                    }
+                    base
+                }
+            };
             if vitals.caffeinate_active {
                 title.push_str(" · 常亮");
             }
             let _ = tray.set_title(Some(&title));
-        } else {
-            let _ = tray.set_title(Some(""));
         }
     }
 
@@ -242,5 +265,158 @@ fn toggle_main_window_ergonomically<R: Runtime>(app: &AppHandle<R>) {
         } else {
             reveal_main_window(app);
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn fmt_compact_rate(bps: u64) -> String {
+    if bps >= 1024 * 1024 {
+        format!("{:.1}M", bps as f64 / (1024.0 * 1024.0))
+    } else if bps >= 1024 {
+        format!("{:.0}K", bps as f64 / 1024.0)
+    } else {
+        format!("{bps}B")
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_hotkey {
+    use std::ffi::c_void;
+    use std::sync::{Mutex, OnceLock};
+    use tauri::AppHandle;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct EventTypeSpec {
+        event_class: u32,
+        event_kind: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct EventHotKeyID {
+        signature: u32,
+        id: u32,
+    }
+
+    type EventHandlerUPP =
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32>;
+
+    #[link(name = "Carbon", kind = "framework")]
+    extern "C" {
+        fn GetApplicationEventTarget() -> *mut c_void;
+        fn InstallEventHandler(
+            in_target: *mut c_void,
+            in_handler: EventHandlerUPP,
+            in_num_types: u32,
+            in_list: *const EventTypeSpec,
+            in_user_data: *mut c_void,
+            out_ref: *mut *mut c_void,
+        ) -> i32;
+        fn RegisterEventHotKey(
+            in_hot_key_code: u32,
+            in_hot_key_modifiers: u32,
+            in_hot_key_id: EventHotKeyID,
+            in_target: *mut c_void,
+            in_options: u32,
+            out_ref: *mut *mut c_void,
+        ) -> i32;
+        fn UnregisterEventHotKey(in_hot_key: *mut c_void) -> i32;
+    }
+
+    const K_EVENT_CLASS_KEYBOARD: u32 = 0x6B65_7962; // 'keyb'
+    const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
+    const HOTKEY_SIGNATURE: u32 = 0x4D47_484B; // 'MGHK'
+    const CMD_KEY: u32 = 1 << 8;
+    const SHIFT_KEY: u32 = 1 << 9;
+    const OPTION_KEY: u32 = 1 << 11;
+
+    static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+    static HANDLER_INSTALLED: OnceLock<bool> = OnceLock::new();
+    static CURRENT_HOTKEY_REF: Mutex<usize> = Mutex::new(0);
+
+    unsafe extern "C" fn hotkey_callback(
+        _next_handler: *mut c_void,
+        _event: *mut c_void,
+        _user_data: *mut c_void,
+    ) -> i32 {
+        if let Some(app) = APP_HANDLE.get() {
+            super::toggle_main_window_ergonomically(app);
+        }
+        0
+    }
+
+    pub fn configure(app: &AppHandle, preset: &str) {
+        let _ = APP_HANDLE.set(app.clone());
+        HANDLER_INSTALLED.get_or_init(|| {
+            let spec = EventTypeSpec {
+                event_class: K_EVENT_CLASS_KEYBOARD,
+                event_kind: K_EVENT_HOT_KEY_PRESSED,
+            };
+            let mut handler_ref: *mut c_void = std::ptr::null_mut();
+            // SAFETY: installs a static process-lifetime Carbon hotkey handler on the main target.
+            let status = unsafe {
+                InstallEventHandler(
+                    GetApplicationEventTarget(),
+                    Some(hotkey_callback),
+                    1,
+                    &spec,
+                    std::ptr::null_mut(),
+                    &mut handler_ref,
+                )
+            };
+            status == 0
+        });
+
+        let Ok(mut slot) = CURRENT_HOTKEY_REF.lock() else {
+            return;
+        };
+        if *slot != 0 {
+            // SAFETY: pointer came from RegisterEventHotKey and is cleared immediately.
+            unsafe {
+                let _ = UnregisterEventHotKey(*slot as *mut c_void);
+            }
+            *slot = 0;
+        }
+
+        let combo = match preset {
+            "opt_shift_g" => Some((5u32, OPTION_KEY | SHIFT_KEY)),
+            "cmd_shift_m" => Some((46u32, CMD_KEY | SHIFT_KEY)),
+            "opt_space" => Some((49u32, OPTION_KEY)),
+            _ => None,
+        };
+
+        if let Some((keycode, mods)) = combo {
+            let mut hotkey_ref: *mut c_void = std::ptr::null_mut();
+            let hk_id = EventHotKeyID {
+                signature: HOTKEY_SIGNATURE,
+                id: 1,
+            };
+            // SAFETY: registers a Carbon global hotkey on the application event target.
+            let status = unsafe {
+                RegisterEventHotKey(
+                    keycode,
+                    mods,
+                    hk_id,
+                    GetApplicationEventTarget(),
+                    0,
+                    &mut hotkey_ref,
+                )
+            };
+            if status == 0 && !hotkey_ref.is_null() {
+                *slot = hotkey_ref as usize;
+            }
+        }
+    }
+}
+
+pub fn configure_global_hotkey(app: &AppHandle, preset: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        macos_hotkey::configure(app, preset);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, preset);
     }
 }

@@ -8,8 +8,9 @@ use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
     HardwareProfile, InstalledAppSummary, LaptopToolResult, NetworkEnvSnapshot,
-    NetworkRadarSnapshot, ProcessesAndPortsSnapshot, RollbackRecord, SelfDiagnostics,
-    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
+    NetworkRadarSnapshot, ProcessInspectDetails, ProcessesAndPortsSnapshot, RollbackRecord,
+    SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
+    WeeklyNetworkStats,
 };
 use crate::services::{actions, GuardServices};
 
@@ -303,9 +304,11 @@ pub fn save_prefs(
     state: State<'_, Arc<GuardServices>>,
     prefs: AppPreferences,
 ) -> CmdResult<()> {
+    let hotkey = prefs.global_hotkey.clone();
     state
         .save_preferences(prefs)
         .map_err(IpcErrorPayload::from)?;
+    crate::tray::configure_global_hotkey(&app, &hotkey);
     let svc = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || {
         let vitals = svc.get_tray_vitals();
@@ -548,6 +551,34 @@ pub async fn get_network_environment(
         .map_err(|e| IpcErrorPayload {
             code: "JOIN_ERROR",
             message: format!("读取本机网络配置中断: {e}"),
+        })
+}
+
+#[tauri::command]
+pub async fn get_weekly_network_stats(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<WeeklyNetworkStats> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.get_weekly_network_stats())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("读取 7 日流量统计中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn inspect_process_details(
+    state: State<'_, Arc<GuardServices>>,
+    pid: u32,
+) -> CmdResult<ProcessInspectDetails> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.inspect_process_details(pid))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("读取进程详情中断: {e}"),
         })
 }
 

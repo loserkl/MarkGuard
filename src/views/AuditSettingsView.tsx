@@ -18,6 +18,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { formatBytes, formatTimeShort } from '../lib/format'
+import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type { NavView, RollbackRecord, SelfDiagnostics, SentinelEvent } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -44,7 +45,14 @@ interface AuditSettingsViewProps {
   onRevealPath: (path: string) => void
   onOpenSettings: () => void
   onNavigate: (view: NavView) => void
+  onOpenStartupItem: (itemId: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
+}
+
+function daysSince(iso: string): number {
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return 0
+  return Math.max(0, Math.floor((Date.now() - ts) / 86_400_000))
 }
 
 function actionTypeLabel(actionType: string): string {
@@ -74,6 +82,7 @@ export function AuditSettingsView({
   onRevealPath,
   onOpenSettings,
   onNavigate,
+  onOpenStartupItem,
   onNotify
 }: AuditSettingsViewProps) {
   const [tab, setTab] = useState<AuditTab>('rollback')
@@ -183,6 +192,22 @@ export function AuditSettingsView({
     if (filteredEvents.length === 0) return null
     return filteredEvents.find((e) => e.id === activeEventId) ?? filteredEvents[0]
   }, [filteredEvents, activeEventId])
+
+  useListKeyboardNav({
+    items: filteredRecords,
+    activeId: activeRecord?.id ?? null,
+    getId: (r) => r.id,
+    onSelect: (r) => setActiveRecordId(r.id),
+    enabled: tab === 'rollback'
+  })
+
+  useListKeyboardNav({
+    items: filteredEvents,
+    activeId: activeEvent?.id ?? null,
+    getId: (e) => e.id,
+    onSelect: (e) => setActiveEventId(e.id),
+    enabled: tab === 'sentinel'
+  })
 
   const toggleSelectAllQuarantined = () => {
     const visibleQ = filteredRecords.filter((r) => r.status === 'quarantined')
@@ -415,6 +440,7 @@ export function AuditSettingsView({
                     />
                     <input
                       type="text"
+                      data-view-search="true"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder="筛选名称或原路径…"
@@ -493,6 +519,7 @@ export function AuditSettingsView({
                     />
                     <input
                       type="text"
+                      data-view-search="true"
                       value={eventQuery}
                       onChange={(e) => setEventQuery(e.target.value)}
                       placeholder="搜索变更标题或详情…"
@@ -590,8 +617,18 @@ export function AuditSettingsView({
                               )}
                               {renderRecordIcon(rec.status)}
                               <div className="min-w-0">
-                                <div className="truncate text-xs font-semibold text-ink-primary">
-                                  {rec.targetLabel}
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate text-xs font-semibold text-ink-primary">
+                                    {rec.targetLabel}
+                                  </span>
+                                  {rec.status === 'quarantined' && (() => {
+                                    const age = daysSince(rec.createdAt)
+                                    return (
+                                      <Badge tone={age >= 30 ? 'warn' : 'neutral'}>
+                                        {age === 0 ? '今日暂存' : `已暂存 ${age} 天`}
+                                      </Badge>
+                                    )
+                                  })()}
                                 </div>
                                 <div className="truncate font-mono-code text-2xs text-ink-tertiary">
                                   {rec.originalPath}
@@ -944,6 +981,45 @@ export function AuditSettingsView({
                   </div>
 
                   <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-line-hairline">
+                    {(() => {
+                      const canJumpStartup =
+                        (activeEvent.eventType === 'new_startup_item' ||
+                          activeEvent.eventType === 'modified_startup_item') &&
+                        !!activeEvent.targetId
+                      const jumpView: NavView | null =
+                        activeEvent.eventType === 'health_low_disk'
+                          ? 'storage'
+                          : activeEvent.eventType === 'health_memory_pressure'
+                            ? 'processes'
+                            : activeEvent.eventType === 'health_low_battery'
+                              ? 'battery'
+                              : activeEvent.eventType === 'high_upload_alert'
+                                ? 'network'
+                                : null
+                      if (canJumpStartup) {
+                        return (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onOpenStartupItem(activeEvent.targetId ?? '')}
+                          >
+                            定位启动项
+                          </Button>
+                        )
+                      }
+                      if (jumpView) {
+                        return (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onNavigate(jumpView)}
+                          >
+                            前往处理
+                          </Button>
+                        )
+                      }
+                      return null
+                    })()}
                     <Button
                       size="sm"
                       variant="secondary"

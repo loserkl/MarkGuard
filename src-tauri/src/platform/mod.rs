@@ -4,8 +4,8 @@ use crate::domain::error::GuardResult;
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
     DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, ListeningPort, NetworkEnvSnapshot, ProcessEntry, SleepAssertion,
-    StartupItem, StorageInsightSnapshot,
+    InstalledAppSummary, ListeningPort, NetworkEnvSnapshot, ProcessEntry, ProcessInspectDetails,
+    SleepAssertion, StartupItem, StorageInsightSnapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -120,6 +120,7 @@ pub trait PlatformProbe: Send + Sync {
             low_power_mode: None,
             power_nap: None,
             system_sleep_mins: None,
+            health_history: Vec::new(),
             sleep_assertions: Vec::new(),
         }
     }
@@ -325,6 +326,16 @@ pub trait PlatformProbe: Send + Sync {
     }
     fn strip_clipboard_formatting(&self) -> GuardResult<usize> {
         Ok(0)
+    }
+    fn send_desktop_notification(&self, _title: &str, _body: &str) {}
+    fn inspect_process_details(&self, pid: u32) -> ProcessInspectDetails {
+        ProcessInspectDetails {
+            pid,
+            working_dir: None,
+            open_files_count: 0,
+            parent_pid: 0,
+            parent_name: None,
+        }
     }
 }
 

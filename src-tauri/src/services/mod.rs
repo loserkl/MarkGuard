@@ -18,8 +18,9 @@ use crate::domain::models::{
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
     HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult, ListeningPort,
     NetworkAppSummary, NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot, ProcessEntry,
-    ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, SelfDiagnostics, SentinelEvent,
-    SleepAssertion, StartupItem, StorageInsightSnapshot, SystemOverview,
+    ProcessInspectDetails, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, RollbackStatus,
+    SelfDiagnostics, SentinelEvent, SleepAssertion, StartupItem, StorageInsightSnapshot,
+    SystemOverview, WeeklyNetworkStats,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -54,9 +55,12 @@ struct KeepAwakeState {
 #[derive(Debug, Clone)]
 pub struct TrayVitals {
     pub show_menubar_metrics: bool,
+    pub menubar_style: String,
     pub cpu_percent: f32,
     pub memory_used_bytes: u64,
     pub memory_pressure_level: String,
+    pub upload_bps: u64,
+    pub download_bps: u64,
     pub battery_percent: Option<u8>,
     pub battery_charging: bool,
     pub battery_power_watts: Option<f32>,
@@ -467,6 +471,36 @@ impl GuardServices {
 
         let net_local = self.platform.get_local_network_summary();
 
+        if let Ok(prefs) = self.db.load_preferences() {
+            if prefs.health_alerts_enabled && prefs.upload_alert_mb_per_min > 0 {
+                let threshold_bps =
+                    u64::from(prefs.upload_alert_mb_per_min).saturating_mul(1024 * 1024) / 60;
+                for app in &apps {
+                    if app.has_public_connections
+                        && app.upload_bytes_per_sec >= threshold_bps.max(1)
+                        && self.should_emit_health_alert(&format!("upload:{}", app.app_key), 1800)
+                    {
+                        let mb_per_min =
+                            (app.upload_bytes_per_sec as f64 * 60.0) / (1024.0 * 1024.0);
+                        let event = SentinelEvent {
+                            id: Uuid::new_v4().to_string(),
+                            event_type: "high_upload_alert".to_string(),
+                            severity: RiskLevel::Warn,
+                            title: format!("后台上传偏高：{}", app.display_name),
+                            detail: format!(
+                                "当前公网上传速率约 {mb_per_min:.1} MB/分钟（超过阈值 {} MB/分钟），请确认是否正常同步。",
+                                prefs.upload_alert_mb_per_min
+                            ),
+                            target_id: Some(app.app_key.clone()),
+                            created_at: Utc::now().to_rfc3339(),
+                            dismissed: false,
+                        };
+                        let _ = self.emit_sentinel_event(&prefs, &event);
+                    }
+                }
+            }
+        }
+
         Ok(NetworkRadarSnapshot {
             total_upload_bytes_per_sec: total_up_bps,
             total_download_bytes_per_sec: total_down_bps,
@@ -499,8 +533,21 @@ impl GuardServices {
         true
     }
 
+    fn emit_sentinel_event(
+        &self,
+        prefs: &AppPreferences,
+        event: &SentinelEvent,
+    ) -> GuardResult<()> {
+        self.db.insert_sentinel_event(event)?;
+        if prefs.desktop_notifications_enabled {
+            self.platform
+                .send_desktop_notification(&event.title, &event.detail);
+        }
+        Ok(())
+    }
+
     /// Low-overhead background Sentinel tick (invoked every 60s).
-    /// Detects newly registered startup items AND optional local laptop health thresholds (disk/memory/battery).
+    /// Detects newly registered or tampered startup items, quarantine aging, and local laptop health thresholds.
     pub fn run_sentinel_tick(&self) -> GuardResult<usize> {
         let prefs = self.db.load_preferences()?;
         let mut new_events = 0usize;
@@ -512,25 +559,42 @@ impl GuardServices {
             let trusted: HashSet<&str> = prefs.trusted_labels.iter().map(String::as_str).collect();
 
             for item in &current_items {
-                if !is_first_seed
-                    && !baseline.contains_key(&item.id)
-                    && !trusted.contains(item.label.as_str())
-                {
-                    let event = SentinelEvent {
-                        id: Uuid::new_v4().to_string(),
-                        event_type: "new_startup_item".to_string(),
-                        severity: RiskLevel::Warn,
-                        title: format!("新增开机启动项：{}", item.display_name),
-                        detail: format!(
-                            "路径 {} 新加入了开机启动，如非本人操作，可在「应用与启动项」中禁用并随时恢复。",
-                            item.plist_or_source_path
-                        ),
-                        target_id: Some(item.id.clone()),
-                        created_at: Utc::now().to_rfc3339(),
-                        dismissed: false,
-                    };
-                    self.db.insert_sentinel_event(&event)?;
-                    new_events += 1;
+                if !is_first_seed && !trusted.contains(item.label.as_str()) {
+                    if let Some(prev_hash) = baseline.get(&item.id) {
+                        if !item.content_hash.is_empty() && prev_hash != &item.content_hash {
+                            let event = SentinelEvent {
+                                id: Uuid::new_v4().to_string(),
+                                event_type: "modified_startup_item".to_string(),
+                                severity: RiskLevel::Danger,
+                                title: format!("启动项内容变更：{}", item.display_name),
+                                detail: format!(
+                                    "路径 {} 的哈希已与基线不一致，可能被软件静默修改了启动参数或执行文件。",
+                                    item.plist_or_source_path
+                                ),
+                                target_id: Some(item.id.clone()),
+                                created_at: Utc::now().to_rfc3339(),
+                                dismissed: false,
+                            };
+                            self.emit_sentinel_event(&prefs, &event)?;
+                            new_events += 1;
+                        }
+                    } else {
+                        let event = SentinelEvent {
+                            id: Uuid::new_v4().to_string(),
+                            event_type: "new_startup_item".to_string(),
+                            severity: RiskLevel::Warn,
+                            title: format!("新增开机启动项：{}", item.display_name),
+                            detail: format!(
+                                "路径 {} 新加入了开机启动，如非本人操作，可在「应用与启动项」中禁用并随时恢复。",
+                                item.plist_or_source_path
+                            ),
+                            target_id: Some(item.id.clone()),
+                            created_at: Utc::now().to_rfc3339(),
+                            dismissed: false,
+                        };
+                        self.emit_sentinel_event(&prefs, &event)?;
+                        new_events += 1;
+                    }
                 }
                 self.db.upsert_startup_snapshot(
                     &item.id,
@@ -538,6 +602,54 @@ impl GuardServices {
                     &item.plist_or_source_path,
                     &item.content_hash,
                 )?;
+            }
+        }
+
+        // Daily battery health snapshot (zero extra forks: reuses cached read)
+        let batt = self.platform.get_battery_power_cached(30);
+        if batt.present && batt.design_capacity_mah > 0 {
+            let today = Local::now().format("%Y-%m-%d").to_string();
+            let _ = self.db.upsert_battery_health_daily(
+                &today,
+                batt.health_percent,
+                batt.max_capacity_mah,
+                batt.design_capacity_mah,
+                batt.cycle_count,
+            );
+        }
+
+        // Quarantine aging reminder (never deletes silently)
+        if prefs.quarantine_remind_days > 0 {
+            if let Ok(records) = self.db.list_rollback_records(200) {
+                let cutoff = Utc::now()
+                    - chrono::Duration::days(i64::from(prefs.quarantine_remind_days.clamp(1, 365)));
+                let aged_count = records
+                    .iter()
+                    .filter(|r| {
+                        r.status == RollbackStatus::Quarantined
+                            && chrono::DateTime::parse_from_rfc3339(&r.created_at)
+                                .map(|dt| dt.with_timezone(&Utc) < cutoff)
+                                .unwrap_or(false)
+                    })
+                    .count();
+                if aged_count > 0 && self.should_emit_health_alert("quarantine_aging", 24 * 3600) {
+                    let event = SentinelEvent {
+                        id: Uuid::new_v4().to_string(),
+                        event_type: "quarantine_aging".to_string(),
+                        severity: RiskLevel::Info,
+                        title: format!(
+                            "隔离箱有 {aged_count} 项暂存超过 {} 天",
+                            prefs.quarantine_remind_days
+                        ),
+                        detail: "如已确认无需恢复，可在「隔离箱」中手动清空以释放磁盘空间。"
+                            .to_string(),
+                        target_id: None,
+                        created_at: Utc::now().to_rfc3339(),
+                        dismissed: false,
+                    };
+                    self.emit_sentinel_event(&prefs, &event)?;
+                    new_events += 1;
+                }
             }
         }
 
@@ -561,7 +673,7 @@ impl GuardServices {
                     created_at: Utc::now().to_rfc3339(),
                     dismissed: false,
                 };
-                self.db.insert_sentinel_event(&event)?;
+                self.emit_sentinel_event(&prefs, &event)?;
                 new_events += 1;
             }
 
@@ -580,11 +692,10 @@ impl GuardServices {
                     created_at: Utc::now().to_rfc3339(),
                     dismissed: false,
                 };
-                self.db.insert_sentinel_event(&event)?;
+                self.emit_sentinel_event(&prefs, &event)?;
                 new_events += 1;
             }
 
-            let batt = self.platform.get_battery_power_cached(30);
             if batt.present
                 && !batt.external_connected
                 && batt.charge_percent <= 15
@@ -601,7 +712,7 @@ impl GuardServices {
                     created_at: Utc::now().to_rfc3339(),
                     dismissed: false,
                 };
-                self.db.insert_sentinel_event(&event)?;
+                self.emit_sentinel_event(&prefs, &event)?;
                 new_events += 1;
             }
         }
@@ -642,6 +753,16 @@ impl GuardServices {
             },
             health_alerts_enabled: prefs.health_alerts_enabled,
             low_disk_alert_gb: prefs.low_disk_alert_gb.clamp(5, 200),
+            desktop_notifications_enabled: prefs.desktop_notifications_enabled,
+            menubar_style: match prefs.menubar_style.as_str() {
+                "compact" | "cpu_mem" | "network" | "power" | "icon_only" => prefs.menubar_style,
+                _ => "compact".to_string(),
+            },
+            quarantine_remind_days: prefs.quarantine_remind_days.min(365),
+            global_hotkey: match prefs.global_hotkey.as_str() {
+                "off" | "opt_shift_g" | "cmd_shift_m" | "opt_space" => prefs.global_hotkey,
+                _ => "opt_shift_g".to_string(),
+            },
         };
         self.db.save_preferences(&clamped)
     }
@@ -727,11 +848,19 @@ impl GuardServices {
         let disk = self.platform.get_disk_volume();
         let show_desktop_icons = self.platform.cached_desktop_icons_visible();
         let (caffeinate_active, _, _) = self.keep_awake_status();
+        let (upload_bps, download_bps) = self
+            .net_tracker
+            .lock()
+            .map(|t| (t.last_total_up_bps, t.last_total_down_bps))
+            .unwrap_or((0, 0));
         TrayVitals {
             show_menubar_metrics: prefs.show_menubar_metrics,
+            menubar_style: prefs.menubar_style,
             cpu_percent: hw.cpu_percent,
             memory_used_bytes: hw.memory_used_bytes,
             memory_pressure_level: mem.pressure_level,
+            upload_bps,
+            download_bps,
             battery_percent: batt.present.then_some(batt.charge_percent),
             battery_charging: batt.is_charging,
             battery_power_watts: batt.present.then_some(batt.power_watts),
@@ -739,6 +868,24 @@ impl GuardServices {
             caffeinate_active,
             show_desktop_icons,
         }
+    }
+
+    pub fn get_weekly_network_stats(&self) -> GuardResult<WeeklyNetworkStats> {
+        self.db.query_weekly_network_stats(7)
+    }
+
+    pub fn inspect_process_details(&self, pid: u32) -> ProcessInspectDetails {
+        let mut details = self.platform.inspect_process_details(pid);
+        if let Ok(procs) = self.cached_processes(4) {
+            if let Some(me) = procs.iter().find(|p| p.pid == pid) {
+                details.parent_pid = me.ppid;
+                details.parent_name = procs
+                    .iter()
+                    .find(|p| p.pid == me.ppid)
+                    .map(|p| p.name.clone());
+            }
+        }
+        details
     }
 
     pub fn get_network_environment(&self) -> NetworkEnvSnapshot {
@@ -751,6 +898,17 @@ impl GuardServices {
 
     pub fn get_battery_power(&self) -> BatteryPowerSnapshot {
         let mut snap = self.platform.get_battery_power();
+        if snap.present && snap.design_capacity_mah > 0 {
+            let today = Local::now().format("%Y-%m-%d").to_string();
+            let _ = self.db.upsert_battery_health_daily(
+                &today,
+                snap.health_percent,
+                snap.max_capacity_mah,
+                snap.design_capacity_mah,
+                snap.cycle_count,
+            );
+        }
+        snap.health_history = self.db.list_battery_health_history(30).unwrap_or_default();
         let (active, mode, rem) = self.keep_awake_status();
         snap.caffeinate_active = active;
         snap.caffeinate_mode = mode;

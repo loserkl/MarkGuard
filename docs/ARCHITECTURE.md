@@ -19,14 +19,14 @@ flowchart TD
 
 | 层级 | 目录/文件 | 职责与边界约束 |
 | :--- | :--- | :--- |
-| **L0** | `src-tauri/src/domain/` | 纯 Rust 数据结构、进程按应用归组算法、常见进程人话词典、系统关键进程/路径/标签硬编码保护表、端口与外连风险评级。**零 OS API / 零 IO / 零 UI 依赖**。 |
-| **L1** | `src-tauri/src/platform/` | 跨平台 `PlatformProbe` Trait，按 `cfg(target_os)` 分发至 `macos.rs`（`libproc` + `nettop` + `pmset` + `plist` + `lsof` + `scutil` + `ifconfig` + `diskutil` + `osascript` + `networksetup` + `socketfilterfw` + `pbpaste`/`pbcopy`）与 `windows.rs`（Win32/IPHelper/Registry/TaskScheduler）。内置有界 `icon_cache`（128 项）、`sig_cache`（512 项）与 15s `muted_cache`，支持 `get_network_environment`（DNS/接口/Hosts）、`open_app_bundle`（严格 `.app` canonicalize 白名单）、废纸篓只读摘要、`Power Nap` / 系统休眠解析及 `toggle_finder_pathbar` / `toggle_dock_autohide` / `toggle_mute` / `strip_clipboard_formatting`。全部系统工具调用采用固定白名单参数、URI 枚举与规范化路径校验。 |
-| **L2** | `src-tauri/src/storage/` | 捆绑版 `rusqlite`（WAL 模式 + `foreign_keys=ON` + `busy_timeout=5000`），只增不改表结构：`startup_snapshots`、`sentinel_events`、`action_rollback_journal`、`network_daily_stats`、`app_prefs`。 |
+| **L0** | `src-tauri/src/domain/` | 纯 Rust 数据结构、进程按应用归组算法、常见进程人话词典、常见开发/系统端口语义识别（`describe_well_known_port`）、系统关键进程/路径/标签硬编码保护表、端口与外连风险评级。**零 OS API / 零 IO / 零 UI 依赖**。 |
+| **L1** | `src-tauri/src/platform/` | 跨平台 `PlatformProbe` Trait，按 `cfg(target_os)` 分发至已拆分的 `macos/{mod,storage,network,system}.rs`（4 模块，`libproc` + `nettop` + `pmset` + `plist` + `crontab -l` + `lsof` cwd/句柄 + `scutil` + `ifconfig` + `diskutil` + `osascript` 原生通知 + `networksetup` + `socketfilterfw` + `pbpaste`/`pbcopy`）与补齐基础探针的 `windows.rs`（`sysinfo::Disks`、内存、硬件、DNS/Hosts、端口打开、剪贴板与 DNS 刷新）。内置有界 `icon_cache`（128 项）、`sig_cache`（512 项）与 15s `muted_cache`，全部系统工具调用采用固定白名单参数与规范化路径校验。 |
+| **L2** | `src-tauri/src/storage/` | 捆绑版 `rusqlite`（WAL 模式 + `foreign_keys=ON` + `busy_timeout=5000`），只增不改表结构：`startup_snapshots`、`sentinel_events`、`action_rollback_journal`、`network_daily_stats`（新增 `query_weekly_network_stats` 7 日聚合）、`app_prefs`、`battery_health_daily`（每日电池健康历史曲线）。 |
 | **L2** | `src-tauri/src/quarantine/` | 安全隔离区 `~/.mavltguard/quarantine/<rollback_id>/`，跨设备原子移动 + SHA-256 校验 + 一键原路还原，严禁静默 `rm -rf`。 |
 | **L2** | `src-tauri/src/geoip/` | 离线 IP 分类引擎（回环、局域网、`198.18.0.0/15` Fake-IP 代理网段、常见主流云厂商/DNS CIDR 画像）。 |
-| **L3** | `src-tauri/src/services/` | 采样与速率差分计算、短 TTL 合并缓存（`processes_cache` 2s / `ports_cache` 3s / `sleep_cache` 4s / `startup_cache` 30s）、60s 低开销自启变动哨兵、一键安全体检评分、受 L0 安全护栏约束的操作执行器（含批量应用退出 `stop_app_group`、系统低电量模式、防火墙规则查询与解除、网络环境读取 `get_network_environment`、应用安全启动 `open_app_bundle` 及全部工具箱动作）。 |
-| **L4** | `src-tauri/src/commands.rs` & `tray.rs` | 极薄 IPC 路由与系统托盘控制（含 `stop_app_group`、`open_local_port`、`set_low_power_mode`、`list_firewall_apps`、`unblock_app_firewall`、`get_network_environment`、`open_app_bundle` 以及托盘息屏/刷新 DNS 快捷项），无业务逻辑。 |
-| **L4** | `src/` | React 19 + TS + Tailwind + Studio Design System v1（`tokens.css` 四层景深 + `ui/` 原子原语 + `components/Sidebar.tsx` 窄版折叠导航 + `components/CommandPalette.tsx` 含快捷操作指令 + `⌘1-8` 切页 + 业务视图）。前端图标采用有界 LRU（160 项）与按 key 精准订阅，非活跃存储重扫描结果 2 分钟自动释放，主窗隐藏时自动暂停前端高频轮询。 |
+| **L3** | `src-tauri/src/services/` | 采样与速率差分计算、短 TTL 合并缓存（`processes_cache` 2s / `ports_cache` 3s / `sleep_cache` 4s / `startup_cache` 30s）、60s 低开销哨兵（新增启动项 + **SHA-256 静默篡改检测** + 磁盘/内存/低电量 + **异常上传告警** + **隔离箱久存提醒** + **电池健康日快照** + 可选系统原生弹窗通知）、一键安全体检评分、`get_weekly_network_stats`、`inspect_process_details` 及受 L0 护栏约束的操作执行器。 |
+| **L4** | `src-tauri/src/commands.rs` & `tray.rs` | 极薄 IPC 路由（含 `stop_app_group`、`open_local_port`、`set_low_power_mode`、`list_firewall_apps`、`unblock_app_firewall`、`get_network_environment`、`open_app_bundle`、`get_weekly_network_stats`、`inspect_process_details`）、可自定义菜单栏显示模板（`compact/cpu_mem/network/power/icon_only`）以及 macOS 原生 Carbon 全局唤起快捷键（`opt_shift_g/cmd_shift_m/opt_space/off`）。 |
+| **L4** | `src/` | React 19 + TS + Tailwind + Studio Design System v1（`tokens.css` 四层景深 + `ui/` 原子原语 + `hooks/useKeyboardNav.ts` 列表 `↑/↓` 导航 + `React.lazy` 按需懒加载次级视图 + `⌘K` / `⌘F` / `⌘R` / `⌘1-8` 快捷键）。前端图标采用有界 LRU（160 项）与按 key 精准订阅，非活跃存储重扫描结果 2 分钟自动释放，主窗隐藏时自动暂停前端高频轮询。 |
 
 ## 3. 安全不变量
 

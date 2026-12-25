@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { buildStartupSections } from '../lib/classify'
 import { formatBytes, residueKindLabel, startupScopeLabel } from '../lib/format'
+import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   AppProcessGroup,
   AppResidueGroup,
@@ -229,6 +230,22 @@ export function StartupView({
     [filteredStartups]
   )
 
+  useListKeyboardNav({
+    items: filteredApps,
+    activeId: activeInstalledApp?.id ?? null,
+    getId: (a) => a.id,
+    onSelect: (a) => setSelectedAppId(a.id),
+    enabled: tab === 'apps'
+  })
+
+  useListKeyboardNav({
+    items: filteredStartups,
+    activeId: selectedStartupId,
+    getId: (s) => s.id,
+    onSelect: (s) => setSelectedStartupId(s.id),
+    enabled: tab === 'startup'
+  })
+
   const filteredResidues = useMemo(() => {
     return residueGroups.filter((g) => {
       if ((filter === 'orphan' || residueOrphanOnly) && !g.isOrphan) return false
@@ -400,6 +417,7 @@ export function StartupView({
               />
               <input
                 type="text"
+                data-view-search="true"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={
@@ -1166,6 +1184,56 @@ export function StartupView({
                           >
                             {trustedLabels.includes(activeStartup.label) ? '移出信任' : '加入信任'}
                           </Button>
+                        </div>
+                      )}
+
+                      {(activeStartup.runAtLoad !== undefined ||
+                        activeStartup.keepAlive !== undefined ||
+                        activeStartup.startIntervalSecs !== undefined ||
+                        (activeStartup.programArguments?.length ?? 0) > 0) && (
+                        <div className="mg-inset-card p-3 space-y-2 text-2xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-ink-primary">
+                              启动配置透视
+                            </span>
+                            {(activeStartup.programArguments?.length ?? 0) > 0 && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  void copyText(
+                                    'args',
+                                    (activeStartup.programArguments ?? []).join(' '),
+                                    '已复制启动参数'
+                                  )
+                                }
+                              >
+                                {copiedKey === 'args' ? '已复制' : '复制参数'}
+                              </Button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {activeStartup.runAtLoad !== null && activeStartup.runAtLoad !== undefined && (
+                              <Badge tone={activeStartup.runAtLoad ? 'info' : 'neutral'}>
+                                开机自启：{activeStartup.runAtLoad ? '是' : '否'}
+                              </Badge>
+                            )}
+                            {activeStartup.keepAlive !== null && activeStartup.keepAlive !== undefined && (
+                              <Badge tone={activeStartup.keepAlive ? 'warn' : 'neutral'}>
+                                自动重启守护：{activeStartup.keepAlive ? '是' : '否'}
+                              </Badge>
+                            )}
+                            {activeStartup.startIntervalSecs !== null && activeStartup.startIntervalSecs !== undefined && (
+                              <Badge tone="neutral">
+                                定时周期：每 {activeStartup.startIntervalSecs} 秒
+                              </Badge>
+                            )}
+                          </div>
+                          {(activeStartup.programArguments?.length ?? 0) > 0 && (
+                            <div className="mg-subtile p-2 font-mono-code text-ink-secondary break-all select-all">
+                              {(activeStartup.programArguments ?? []).join(' ')}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

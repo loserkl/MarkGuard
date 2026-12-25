@@ -84,6 +84,8 @@ pub fn run() {
             }
 
             tray::setup_tray(app.handle())?;
+            let boot_prefs = tray_svc.get_preferences().unwrap_or_default();
+            tray::configure_global_hotkey(app.handle(), &boot_prefs.global_hotkey);
 
             // Ultra-low-power adaptive menu bar updater:
             // - Window visible + balanced: 8s
@@ -195,6 +197,8 @@ pub fn run() {
             commands::set_launch_at_login,
             commands::get_network_environment,
             commands::open_app_bundle,
+            commands::get_weekly_network_stats,
+            commands::inspect_process_details,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

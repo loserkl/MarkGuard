@@ -94,6 +94,8 @@ pub struct ListeningPort {
     pub risk: RiskLevel,
     pub risk_reason: String,
     pub is_protected: bool,
+    #[serde(default)]
+    pub service_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +127,7 @@ pub enum StartupScope {
     RegistryRun,
     ScheduledTask,
     ThirdPartyService,
+    CronJob,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +148,14 @@ pub struct StartupItem {
     pub risk: RiskLevel,
     pub risk_reason: String,
     pub content_hash: String,
+    #[serde(default)]
+    pub program_arguments: Vec<String>,
+    #[serde(default)]
+    pub run_at_load: Option<bool>,
+    #[serde(default)]
+    pub keep_alive: Option<bool>,
+    #[serde(default)]
+    pub start_interval_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +330,18 @@ fn default_low_disk_gb() -> u32 {
     15
 }
 
+fn default_menubar_style() -> String {
+    "compact".to_string()
+}
+
+fn default_quarantine_remind_days() -> u32 {
+    30
+}
+
+fn default_global_hotkey() -> String {
+    "opt_shift_g".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
@@ -335,6 +358,14 @@ pub struct AppPreferences {
     pub health_alerts_enabled: bool,
     #[serde(default = "default_low_disk_gb")]
     pub low_disk_alert_gb: u32,
+    #[serde(default = "default_true")]
+    pub desktop_notifications_enabled: bool,
+    #[serde(default = "default_menubar_style")]
+    pub menubar_style: String,
+    #[serde(default = "default_quarantine_remind_days")]
+    pub quarantine_remind_days: u32,
+    #[serde(default = "default_global_hotkey")]
+    pub global_hotkey: String,
 }
 
 impl Default for AppPreferences {
@@ -349,8 +380,59 @@ impl Default for AppPreferences {
             power_mode: "eco".to_string(),
             health_alerts_enabled: true,
             low_disk_alert_gb: 15,
+            desktop_notifications_enabled: true,
+            menubar_style: "compact".to_string(),
+            quarantine_remind_days: 30,
+            global_hotkey: "opt_shift_g".to_string(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyTrafficDay {
+    pub day: String,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeeklyAppTraffic {
+    pub app_key: String,
+    pub display_name: String,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeeklyNetworkStats {
+    pub days: Vec<DailyTrafficDay>,
+    pub top_apps: Vec<WeeklyAppTraffic>,
+    pub total_in_bytes: u64,
+    pub total_out_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryHealthPoint {
+    pub day: String,
+    pub health_percent: f32,
+    pub max_capacity_mah: u32,
+    pub design_capacity_mah: u32,
+    pub cycle_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessInspectDetails {
+    pub pid: u32,
+    pub working_dir: Option<String>,
+    pub open_files_count: usize,
+    pub parent_pid: u32,
+    pub parent_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -415,6 +497,8 @@ pub struct BatteryPowerSnapshot {
     pub power_nap: Option<bool>,
     #[serde(default)]
     pub system_sleep_mins: Option<u32>,
+    #[serde(default)]
+    pub health_history: Vec<BatteryHealthPoint>,
     pub sleep_assertions: Vec<SleepAssertion>,
 }
 

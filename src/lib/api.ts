@@ -14,13 +14,15 @@ import type {
   LaptopToolResult,
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
+  ProcessInspectDetails,
   ProcessesAndPortsSnapshot,
   RollbackRecord,
   SelfDiagnostics,
   SentinelEvent,
   StartupItem,
   StorageInsightSnapshot,
-  SystemOverview
+  SystemOverview,
+  WeeklyNetworkStats
 } from './types'
 
 export interface GuardIpcError {
@@ -94,5 +96,8 @@ export const guardApi = {
   getLaunchAtLogin: () => invoke<boolean>('get_launch_at_login'),
   setLaunchAtLogin: (enabled: boolean) => invoke<boolean>('set_launch_at_login', { enabled }),
   getNetworkEnvironment: () => invoke<NetworkEnvSnapshot>('get_network_environment'),
-  openAppBundle: (appPath: string) => invoke<void>('open_app_bundle', { appPath })
+  openAppBundle: (appPath: string) => invoke<void>('open_app_bundle', { appPath }),
+  getWeeklyNetworkStats: () => invoke<WeeklyNetworkStats>('get_weekly_network_stats'),
+  inspectProcessDetails: (pid: number) =>
+    invoke<ProcessInspectDetails>('inspect_process_details', { pid })
 }

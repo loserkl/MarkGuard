@@ -94,6 +94,7 @@ export interface ListeningPort {
   risk: RiskLevel
   riskReason: string
   isProtected: boolean
+  serviceLabel?: string | null
 }
 
 export interface SleepAssertion {
@@ -127,6 +128,10 @@ export interface StartupItem {
   risk: RiskLevel
   riskReason: string
   contentHash: string
+  programArguments?: string[]
+  runAtLoad?: boolean | null
+  keepAlive?: boolean | null
+  startIntervalSecs?: number | null
 }
 
 export interface ResidueEntry {
@@ -253,6 +258,47 @@ export interface AppPreferences {
   powerMode: 'eco' | 'balanced'
   healthAlertsEnabled: boolean
   lowDiskAlertGb: number
+  desktopNotificationsEnabled: boolean
+  menubarStyle: 'compact' | 'cpu_mem' | 'network' | 'power' | 'icon_only'
+  quarantineRemindDays: number
+  globalHotkey: 'off' | 'opt_shift_g' | 'cmd_shift_m' | 'opt_space'
+}
+
+export interface DailyTrafficDay {
+  day: string
+  bytesIn: number
+  bytesOut: number
+}
+
+export interface WeeklyAppTraffic {
+  appKey: string
+  displayName: string
+  bytesIn: number
+  bytesOut: number
+  totalBytes: number
+}
+
+export interface WeeklyNetworkStats {
+  days: DailyTrafficDay[]
+  topApps: WeeklyAppTraffic[]
+  totalInBytes: number
+  totalOutBytes: number
+}
+
+export interface BatteryHealthPoint {
+  day: string
+  healthPercent: number
+  maxCapacityMah: number
+  designCapacityMah: number
+  cycleCount: number
+}
+
+export interface ProcessInspectDetails {
+  pid: number
+  workingDir: string | null
+  openFilesCount: number
+  parentPid: number
+  parentName: string | null
 }
 
 export interface FirewallBlockedApp {
@@ -307,6 +353,7 @@ export interface BatteryPowerSnapshot {
   lowPowerMode: boolean | null
   powerNap: boolean | null
   systemSleepMins: number | null
+  healthHistory: BatteryHealthPoint[]
   sleepAssertions: SleepAssertion[]
 }
 

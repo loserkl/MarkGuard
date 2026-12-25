@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, Monitor, Moon, Pause, Play, RefreshCw, Search, Sun } from 'lucide-react'
 import { CommandPalette } from './components/CommandPalette'
 import { ALL_NAV, Sidebar } from './components/Sidebar'
@@ -25,22 +25,40 @@ import type {
   StartupItem,
   StorageInsightSnapshot,
   SystemOverview,
-  TelemetrySample
+  TelemetrySample,
+  WeeklyNetworkStats
 } from './lib/types'
 import { Button } from './ui/Button'
 import { GlobalContextMenu } from './ui/ContextMenu'
 import { IconButton } from './ui/IconButton'
 import { ToastStack, type ToastMessage } from './ui/Toast'
 import { TooltipProvider } from './ui/Tooltip'
-import { AuditSettingsView } from './views/AuditSettingsView'
-import { BatteryView } from './views/BatteryView'
-import { NetworkView } from './views/NetworkView'
 import { OverviewView } from './views/OverviewView'
-import { ProcessesView } from './views/ProcessesView'
-import { SettingsModal } from './views/SettingsModal'
-import { StartupView } from './views/StartupView'
-import { StorageView } from './views/StorageView'
-import { ToolboxView } from './views/ToolboxView'
+
+const ProcessesView = lazy(() =>
+  import('./views/ProcessesView').then((m) => ({ default: m.ProcessesView }))
+)
+const BatteryView = lazy(() =>
+  import('./views/BatteryView').then((m) => ({ default: m.BatteryView }))
+)
+const StorageView = lazy(() =>
+  import('./views/StorageView').then((m) => ({ default: m.StorageView }))
+)
+const ToolboxView = lazy(() =>
+  import('./views/ToolboxView').then((m) => ({ default: m.ToolboxView }))
+)
+const StartupView = lazy(() =>
+  import('./views/StartupView').then((m) => ({ default: m.StartupView }))
+)
+const NetworkView = lazy(() =>
+  import('./views/NetworkView').then((m) => ({ default: m.NetworkView }))
+)
+const AuditSettingsView = lazy(() =>
+  import('./views/AuditSettingsView').then((m) => ({ default: m.AuditSettingsView }))
+)
+const SettingsModal = lazy(() =>
+  import('./views/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+)
 
 const DEFAULT_PREFS: AppPreferences = {
   theme: 'auto',
@@ -51,7 +69,11 @@ const DEFAULT_PREFS: AppPreferences = {
   showMenubarMetrics: true,
   powerMode: 'eco',
   healthAlertsEnabled: true,
-  lowDiskAlertGb: 15
+  lowDiskAlertGb: 15,
+  desktopNotificationsEnabled: true,
+  menubarStyle: 'compact',
+  quarantineRemindDays: 30,
+  globalHotkey: 'opt_shift_g'
 }
 
 function nowClockLabel(): string {
@@ -108,6 +130,7 @@ export function App() {
   const [networkSnap, setNetworkSnap] = useState<NetworkRadarSnapshot | null>(null)
   const [networkEnv, setNetworkEnv] = useState<NetworkEnvSnapshot | null>(null)
   const [loadingNetworkEnv, setLoadingNetworkEnv] = useState(false)
+  const [weeklyNetStats, setWeeklyNetStats] = useState<WeeklyNetworkStats | null>(null)
   const [firewallApps, setFirewallApps] = useState<FirewallBlockedApp[]>([])
   const [events, setEvents] = useState<SentinelEvent[]>([])
   const [rollbackRecords, setRollbackRecords] = useState<RollbackRecord[]>([])
@@ -239,6 +262,16 @@ export function App() {
           if (next) void loadSettingsMeta()
           return next
         })
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        const searchEl = document.querySelector<HTMLInputElement>('input[data-view-search="true"]')
+        if (searchEl) {
+          e.preventDefault()
+          searchEl.focus()
+          searchEl.select()
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'r') {
+        e.preventDefault()
+        refreshCurrentRef.current()
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const idx = Number(e.key) - 1
         if (idx >= 0 && idx < ALL_NAV.length && /^[1-8]$/.test(e.key)) {
@@ -440,6 +473,8 @@ export function App() {
     }
   }, [])
 
+  const refreshCurrentRef = useRef<() => void>(() => {})
+
   const loadNetworkEnv = useCallback(async () => {
     setLoadingNetworkEnv(true)
     try {
@@ -449,6 +484,15 @@ export function App() {
       // Non-fatal
     } finally {
       setLoadingNetworkEnv(false)
+    }
+  }, [])
+
+  const loadWeeklyNetStats = useCallback(async () => {
+    try {
+      const stats = await guardApi.getWeeklyNetworkStats()
+      setWeeklyNetStats(stats)
+    } catch {
+      // Non-fatal
     }
   }, [])
 
@@ -536,6 +580,7 @@ export function App() {
     } else if (view === 'network') {
       if (!networkSnap) void loadNetwork(false)
       if (!networkEnv) void loadNetworkEnv()
+      void loadWeeklyNetStats()
       void loadFirewallApps()
     } else if (view === 'audit') void loadAudit()
   }, [
@@ -556,6 +601,7 @@ export function App() {
     loadStartup,
     loadNetwork,
     loadNetworkEnv,
+    loadWeeklyNetStats,
     loadFirewallApps,
     loadAudit
   ])
@@ -996,11 +1042,13 @@ export function App() {
     } else if (view === 'network') {
       void loadNetwork(false)
       void loadNetworkEnv()
+      void loadWeeklyNetStats()
       void loadFirewallApps()
     } else {
       void loadAudit()
     }
   }
+  refreshCurrentRef.current = handleManualRefreshCurrent
 
   const cycleTheme = () => {
     const next = prefs.theme === 'light' ? 'dark' : prefs.theme === 'dark' ? 'auto' : 'light'
@@ -1147,6 +1195,14 @@ export function App() {
           </header>
 
           <main key={view} className="mg-view-enter min-h-0 flex-1 overflow-hidden bg-window">
+            <Suspense
+              fallback={
+                <div className="p-4 space-y-2.5">
+                  <div className="mg-skeleton h-24 w-full" />
+                  <div className="mg-skeleton h-64 w-full" />
+                </div>
+              }
+            >
             {view === 'overview' && (
               <OverviewView
                 overview={overview}
@@ -1274,6 +1330,7 @@ export function App() {
               <NetworkView
                 snapshot={networkSnap}
                 networkEnv={networkEnv}
+                weeklyStats={weeklyNetStats}
                 loadingEnv={loadingNetworkEnv}
                 firewallApps={firewallApps}
                 firewallEnabled={checkup?.firewallEnabled ?? null}
@@ -1284,6 +1341,7 @@ export function App() {
                 onRefresh={() => {
                   void loadNetwork(false)
                   void loadNetworkEnv()
+                  void loadWeeklyNetStats()
                   void loadFirewallApps()
                 }}
                 onFlushDns={() => void handleRunLaptopTool('flush_dns')}
@@ -1310,9 +1368,11 @@ export function App() {
                 onRevealPath={handleRevealPath}
                 onOpenSettings={openSettingsModal}
                 onNavigate={navigateTo}
+                onOpenStartupItem={(id) => jumpToStartup(id, 'all', 'startup')}
                 onNotify={notify}
               />
             )}
+            </Suspense>
           </main>
         </div>
 
@@ -1334,21 +1394,25 @@ export function App() {
           onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
         />
 
-        <SettingsModal
-          open={settingsOpen}
-          onOpenChange={(next) => {
-            setSettingsOpen(next)
-            if (next) void loadSettingsMeta()
-          }}
-          prefs={prefs}
-          diagnostics={diagnostics}
-          launchAtLogin={launchAtLogin}
-          onSavePrefs={handleSavePrefs}
-          onToggleLaunchAtLogin={handleToggleLaunchAtLogin}
-          onResetPrefs={handleResetPrefs}
-          onRevealPath={handleRevealPath}
-          onOpenAudit={() => navigateTo('audit')}
-        />
+        {settingsOpen && (
+          <Suspense fallback={null}>
+            <SettingsModal
+              open={settingsOpen}
+              onOpenChange={(next) => {
+                setSettingsOpen(next)
+                if (next) void loadSettingsMeta()
+              }}
+              prefs={prefs}
+              diagnostics={diagnostics}
+              launchAtLogin={launchAtLogin}
+              onSavePrefs={handleSavePrefs}
+              onToggleLaunchAtLogin={handleToggleLaunchAtLogin}
+              onResetPrefs={handleResetPrefs}
+              onRevealPath={handleRevealPath}
+              onOpenAudit={() => navigateTo('audit')}
+            />
+          </Suspense>
+        )}
         <ToastStack
           items={toasts}
           onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}

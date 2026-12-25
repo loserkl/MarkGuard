@@ -59,6 +59,7 @@ export function BatteryView({
   const [busyAwake, setBusyAwake] = useState(false)
   const [busyLpm, setBusyLpm] = useState(false)
   const [awakeMode, setAwakeMode] = useState<'display' | 'system'>('display')
+  const [chartTab, setChartTab] = useState<'power' | 'health'>('power')
   const [customMins, setCustomMins] = useState('90')
   const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
@@ -428,47 +429,117 @@ export function BatteryView({
             )}
           </div>
 
-          {/* Right: Real-time Power Consumption Curve */}
+          {/* Right: Real-time Power Consumption Curve / Battery Health History */}
           <div className="mg-card overflow-hidden lg:col-span-6 flex flex-col justify-between">
-            <div className="flex items-center justify-between border-b border-line bg-chrome/60 px-3 py-2">
+            <div className="flex items-center justify-between gap-2 border-b border-line bg-chrome/60 px-3 py-2">
               <div className="flex items-center gap-2">
                 <Zap className="h-4 w-4 text-accent" strokeWidth={1.75} />
-                <h2 className="text-sm font-semibold text-ink-primary">实时功耗走势</h2>
+                <h2 className="text-sm font-semibold text-ink-primary">
+                  {chartTab === 'power' ? '实时功耗走势' : '健康度轨迹'}
+                </h2>
               </div>
-              <span className="text-2xs text-ink-tertiary font-num">
-                {powerHistory.length} 个采样点
-              </span>
+              <div
+                role="tablist"
+                aria-label="切换电池图表"
+                className="inline-flex items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartTab === 'power'}
+                  onClick={() => setChartTab('power')}
+                  className={`rounded-xs px-2 py-0.5 font-medium transition-colors mg-focus ${
+                    chartTab === 'power'
+                      ? 'bg-segActive text-ink-primary shadow-sm'
+                      : 'text-ink-tertiary hover:text-ink-primary'
+                  }`}
+                >
+                  实时功耗
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartTab === 'health'}
+                  onClick={() => setChartTab('health')}
+                  className={`rounded-xs px-2 py-0.5 font-medium transition-colors mg-focus ${
+                    chartTab === 'health'
+                      ? 'bg-segActive text-ink-primary shadow-sm'
+                      : 'text-ink-tertiary hover:text-ink-primary'
+                  }`}
+                >
+                  健康度轨迹
+                </button>
+              </div>
             </div>
 
             <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
-              <MercuryAreaChart
-                primaryValues={
-                  powerHistory.length > 0 ? powerHistory.map((p) => p.watts) : [powerAbs]
-                }
-                timestamps={
-                  powerHistory.length > 0 ? powerHistory.map((p) => p.label) : ['当前']
-                }
-                primaryLabel="功率"
-                formatValue={(v) => `${v.toFixed(1)} W`}
-                heightClass="h-32"
-              />
+              {chartTab === 'power' ? (
+                <MercuryAreaChart
+                  primaryValues={
+                    powerHistory.length > 0 ? powerHistory.map((p) => p.watts) : [powerAbs]
+                  }
+                  timestamps={
+                    powerHistory.length > 0 ? powerHistory.map((p) => p.label) : ['当前']
+                  }
+                  primaryLabel="功率"
+                  formatValue={(v) => `${v.toFixed(1)} W`}
+                  heightClass="h-32"
+                />
+              ) : (snapshot?.healthHistory?.length ?? 0) > 0 ? (
+                <MercuryAreaChart
+                  primaryValues={(snapshot?.healthHistory ?? []).map((p) => p.healthPercent)}
+                  timestamps={(snapshot?.healthHistory ?? []).map((p) => p.day.slice(5))}
+                  primaryLabel="健康度"
+                  formatValue={(v) => `${v.toFixed(1)}%`}
+                  yMax={100}
+                  heightClass="h-32"
+                />
+              ) : (
+                <div className="flex h-32 items-center justify-center text-xs text-ink-tertiary">
+                  每日自动记录 1 条电池健康快照，积累后展示长期衰减曲线
+                </div>
+              )}
               <div className="grid grid-cols-3 gap-2 font-num">
-                <div className="mg-subtile px-2.5 py-1.5">
-                  <div className="text-2xs text-ink-tertiary">当前功耗</div>
-                  <div className="text-xs font-semibold text-ink-primary">
-                    {snapshot?.present ? `${powerAbs.toFixed(1)} W` : '—'}
-                  </div>
-                </div>
-                <div className="mg-subtile px-2.5 py-1.5">
-                  <div className="text-2xs text-ink-tertiary">采样峰值</div>
-                  <div className="text-xs font-semibold text-ink-primary">
-                    {powerHistory.length > 0
-                      ? `${Math.max(...powerHistory.map((p) => p.watts)).toFixed(1)} W`
-                      : snapshot?.present
-                        ? `${powerAbs.toFixed(1)} W`
-                        : '—'}
-                  </div>
-                </div>
+                {chartTab === 'power' ? (
+                  <>
+                    <div className="mg-subtile px-2.5 py-1.5">
+                      <div className="text-2xs text-ink-tertiary">当前功耗</div>
+                      <div className="text-xs font-semibold text-ink-primary">
+                        {snapshot?.present ? `${powerAbs.toFixed(1)} W` : '—'}
+                      </div>
+                    </div>
+                    <div className="mg-subtile px-2.5 py-1.5">
+                      <div className="text-2xs text-ink-tertiary">采样峰值</div>
+                      <div className="text-xs font-semibold text-ink-primary">
+                        {powerHistory.length > 0
+                          ? `${Math.max(...powerHistory.map((p) => p.watts)).toFixed(1)} W`
+                          : snapshot?.present
+                            ? `${powerAbs.toFixed(1)} W`
+                            : '—'}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="mg-subtile px-2.5 py-1.5">
+                      <div className="text-2xs text-ink-tertiary">记录天数</div>
+                      <div className="text-xs font-semibold text-ink-primary">
+                        {snapshot?.healthHistory?.length ?? 0} 天
+                      </div>
+                    </div>
+                    <div className="mg-subtile px-2.5 py-1.5">
+                      <div className="text-2xs text-ink-tertiary">周期变化</div>
+                      <div className="text-xs font-semibold text-ink-primary">
+                        {snapshot && snapshot.healthHistory.length >= 2
+                          ? `${(
+                              snapshot.healthHistory[snapshot.healthHistory.length - 1]
+                                .healthPercent - snapshot.healthHistory[0].healthPercent
+                            ).toFixed(1)}%`
+                          : '持平'}
+                      </div>
+                    </div>
+                  </>
+                )}
                 <div className="mg-subtile px-2.5 py-1.5">
                   <div className="text-2xs text-ink-tertiary">息屏 / 休眠</div>
                   <div className="text-xs font-semibold text-ink-primary">

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
   FolderOpen,
   Globe,
   Info,
@@ -13,11 +14,13 @@ import {
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
 import { formatBytes, formatRate } from '../lib/format'
+import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   FirewallBlockedApp,
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
-  TelemetrySample
+  TelemetrySample,
+  WeeklyNetworkStats
 } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
@@ -29,13 +32,14 @@ import { EmptyState } from '../ui/EmptyState'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type NetFilter = 'all' | 'public' | 'proxy' | 'firewall' | 'env'
+type NetFilter = 'all' | 'public' | 'proxy' | 'firewall' | 'env' | 'weekly'
 type NetSort = 'traffic' | 'rate' | 'conns' | 'name'
 type DrawerTab = 'clusters' | 'about'
 
 interface NetworkViewProps {
   snapshot: NetworkRadarSnapshot | null
   networkEnv: NetworkEnvSnapshot | null
+  weeklyStats: WeeklyNetworkStats | null
   loadingEnv: boolean
   firewallApps: FirewallBlockedApp[]
   firewallEnabled: boolean | null
@@ -56,6 +60,7 @@ interface NetworkViewProps {
 export function NetworkView({
   snapshot,
   networkEnv,
+  weeklyStats,
   loadingEnv,
   firewallApps,
   firewallEnabled,
@@ -142,6 +147,14 @@ export function NetworkView({
     if (filteredApps.length === 0) return null
     return filteredApps.find((a) => a.appKey === selectedKey) ?? filteredApps[0]
   }, [filteredApps, selectedKey])
+
+  useListKeyboardNav({
+    items: filteredApps,
+    activeId: activeApp?.appKey ?? null,
+    getId: (a) => a.appKey,
+    onSelect: (a) => setSelectedKey(a.appKey),
+    enabled: filter === 'all' || filter === 'public' || filter === 'proxy'
+  })
 
   const providerClusters = useMemo(
     () => (activeApp ? groupConnectionsByProvider(activeApp.connections) : []),
@@ -241,6 +254,12 @@ export function NetworkView({
                   label: '本机配置',
                   count: networkEnv?.dnsServers.length ?? 0,
                   icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'weekly',
+                  label: '7日统计',
+                  count: weeklyStats?.days.length ?? 0,
+                  icon: <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.75} />
                 }
               ]}
             />
@@ -265,13 +284,14 @@ export function NetworkView({
                 />
                 <input
                   type="text"
+                  data-view-search="true"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="筛选应用、IP 或服务商…"
                   className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                 />
               </div>
-              {filter !== 'firewall' && filter !== 'env' && (
+              {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && (
                 <DropdownSelect
                   ariaLabel="联网排序方式"
                   value={sortBy}
@@ -288,7 +308,7 @@ export function NetworkView({
                 />
               )}
             </div>
-            {filter !== 'firewall' && filter !== 'env' && (
+            {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && (
               <div className="flex items-center gap-3 text-2xs text-ink-tertiary">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-accent" />
@@ -302,7 +322,7 @@ export function NetworkView({
             )}
           </div>
 
-          {filter !== 'firewall' && filter !== 'env' && snapshot && (
+          {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && snapshot && (
             <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
               <div className="mg-subtile flex items-center justify-between px-2.5 py-1 text-2xs">
                 <span className="text-ink-tertiary">实时上传</span>
@@ -342,8 +362,110 @@ export function NetworkView({
           )}
         </div>
 
-        {/* Firewall Rules List, Local Network Env, OR Live Chart + Active Apps */}
-        {filter === 'env' ? (
+        {/* Firewall Rules List, Local Network Env, Weekly Stats OR Live Chart + Active Apps */}
+        {filter === 'weekly' ? (
+          <div className="mg-scroll-pane flex-1 border-t border-line p-3.5 space-y-3">
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 font-num">
+              <div className="mg-subtile px-3 py-2">
+                <div className="text-2xs text-ink-tertiary">7日总下载</div>
+                <div className="mt-0.5 text-sm font-semibold text-emerald">
+                  {formatBytes(weeklyStats?.totalInBytes ?? 0)}
+                </div>
+              </div>
+              <div className="mg-subtile px-3 py-2">
+                <div className="text-2xs text-ink-tertiary">7日总上传</div>
+                <div className="mt-0.5 text-sm font-semibold text-accent">
+                  {formatBytes(weeklyStats?.totalOutBytes ?? 0)}
+                </div>
+              </div>
+              <div className="mg-subtile px-3 py-2">
+                <div className="text-2xs text-ink-tertiary">7日总计</div>
+                <div className="mt-0.5 text-sm font-semibold text-ink-primary">
+                  {formatBytes((weeklyStats?.totalInBytes ?? 0) + (weeklyStats?.totalOutBytes ?? 0))}
+                </div>
+              </div>
+              <div className="mg-subtile px-3 py-2">
+                <div className="text-2xs text-ink-tertiary">活跃应用数</div>
+                <div className="mt-0.5 text-sm font-semibold text-ink-primary">
+                  {weeklyStats?.topApps.length ?? 0} 个
+                </div>
+              </div>
+            </div>
+
+            <section className="mg-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-line bg-card-foot px-3 py-2">
+                <h2 className="text-sm font-semibold text-ink-primary">每日流量走势</h2>
+                <span className="text-2xs text-ink-tertiary font-num">
+                  近 7 天本地持久化统计
+                </span>
+              </div>
+              {(weeklyStats?.days.length ?? 0) === 0 ? (
+                <div className="p-4 text-xs text-ink-tertiary">暂无近 7 天累计流量记录</div>
+              ) : (
+                <div className="divide-y divide-line-hairline p-3 space-y-2 font-num">
+                  {(() => {
+                    const maxDay = Math.max(
+                      1,
+                      ...(weeklyStats?.days.map((d) => d.bytesIn + d.bytesOut) ?? [1])
+                    )
+                    return (weeklyStats?.days ?? []).map((d) => {
+                      const tot = d.bytesIn + d.bytesOut
+                      return (
+                        <div key={d.day} className="space-y-1 pt-1.5 first:pt-0">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-mono-code text-ink-primary">{d.day}</span>
+                            <span className="text-2xs text-ink-tertiary">
+                              ↓ {formatBytes(d.bytesIn)} · ↑ {formatBytes(d.bytesOut)} ·{' '}
+                              <span className="font-semibold text-ink-primary">
+                                {formatBytes(tot)}
+                              </span>
+                            </span>
+                          </div>
+                          <MicroBar percent={(tot / maxDay) * 100} tone="accent" />
+                        </div>
+                      )
+                    })
+                  })()}
+                </div>
+              )}
+            </section>
+
+            <section className="mg-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-line bg-card-foot px-3 py-2">
+                <h2 className="text-sm font-semibold text-ink-primary">7日应用流量排行</h2>
+                <span className="text-2xs text-ink-tertiary">Top 15</span>
+              </div>
+              {(weeklyStats?.topApps.length ?? 0) === 0 ? (
+                <div className="p-4 text-xs text-ink-tertiary">暂无应用排行数据</div>
+              ) : (
+                <div className="divide-y divide-line-hairline px-3 font-num">
+                  {(() => {
+                    const maxApp = Math.max(
+                      1,
+                      ...(weeklyStats?.topApps.map((a) => a.totalBytes) ?? [1])
+                    )
+                    return (weeklyStats?.topApps ?? []).map((a) => (
+                      <div key={a.appKey} className="py-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-medium text-ink-primary">
+                            {a.displayName}
+                          </span>
+                          <span className="shrink-0 text-2xs text-ink-tertiary">
+                            ↓ {formatBytes(a.bytesIn)} · ↑ {formatBytes(a.bytesOut)} ·{' '}
+                            <span className="font-semibold text-ink-primary">
+                              {formatBytes(a.totalBytes)}
+                            </span>
+                          </span>
+                        </div>
+                        <MicroBar percent={(a.totalBytes / maxApp) * 100} tone="ink" />
+                      </div>
+                    ))
+                  })()}
+                </div>
+              )}
+            </section>
+          </div>
+        ) : filter === 'env' ? (
           <div className="mg-scroll-pane flex-1 border-t border-line p-3.5 space-y-3">
             <section className="mg-card p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -621,7 +743,95 @@ export function NetworkView({
 
       {/* Pure-White Right Detail Drawer */}
       <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
-        {filter === 'env' ? (
+        {filter === 'weekly' ? (
+          <div className="p-3 space-y-2.5">
+            <div className="mg-inset-card p-3 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-accent" strokeWidth={1.75} />
+                <h2 className="text-sm font-semibold text-ink-primary">7日统计摘要</h2>
+              </div>
+              {(() => {
+                const days = weeklyStats?.days ?? []
+                const totalIn = weeklyStats?.totalInBytes ?? 0
+                const totalOut = weeklyStats?.totalOutBytes ?? 0
+                const total = totalIn + totalOut
+                const downRatio = total > 0 ? (totalIn / total) * 100 : 0
+                const peakDay =
+                  days.length > 0
+                    ? [...days].sort((a, b) => b.bytesIn + b.bytesOut - (a.bytesIn + a.bytesOut))[0]
+                    : null
+                const topApp = weeklyStats?.topApps[0] ?? null
+                return (
+                  <div className="space-y-2.5 text-xs font-num">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="mg-subtile px-2.5 py-2">
+                        <div className="text-2xs text-ink-tertiary">峰值日期</div>
+                        <div className="mt-0.5 font-mono-code font-semibold text-ink-primary">
+                          {peakDay ? peakDay.day.slice(5) : '—'}
+                        </div>
+                        <div className="text-2xs text-ink-tertiary">
+                          {peakDay ? formatBytes(peakDay.bytesIn + peakDay.bytesOut) : '暂无数据'}
+                        </div>
+                      </div>
+                      <div className="mg-subtile px-2.5 py-2">
+                        <div className="text-2xs text-ink-tertiary">Top 应用</div>
+                        <div className="mt-0.5 truncate font-semibold text-ink-primary">
+                          {topApp ? topApp.displayName : '—'}
+                        </div>
+                        <div className="text-2xs text-ink-tertiary">
+                          {topApp ? formatBytes(topApp.totalBytes) : '暂无数据'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-2xs">
+                        <span className="text-emerald">下载 {downRatio.toFixed(0)}%</span>
+                        <span className="text-accent">
+                          上传 {(total > 0 ? 100 - downRatio : 0).toFixed(0)}%
+                        </span>
+                      </div>
+                      <MicroBar percent={downRatio} tone="emerald" />
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="w-full"
+                      disabled={!weeklyStats || total === 0}
+                      onClick={() => {
+                        const md = [
+                          `# MavltGuard 7 日网络流量报告`,
+                          `- 7日总下载：${formatBytes(totalIn)}`,
+                          `- 7日总上传：${formatBytes(totalOut)}`,
+                          `- 7日合计：${formatBytes(total)}`,
+                          ``,
+                          `## 每日汇总`,
+                          ...days.map(
+                            (d) =>
+                              `- ${d.day}：↓ ${formatBytes(d.bytesIn)} · ↑ ${formatBytes(d.bytesOut)}`
+                          ),
+                          ``,
+                          `## 应用排行`,
+                          ...(weeklyStats?.topApps ?? []).map(
+                            (a, i) => `${i + 1}. ${a.displayName} — ${formatBytes(a.totalBytes)}`
+                          )
+                        ].join('\n')
+                        void navigator.clipboard.writeText(md)
+                        onNotify('ok', '已复制 7 日网络流量报告')
+                      }}
+                    >
+                      复制 7 日报告
+                    </Button>
+                  </div>
+                )
+              })()}
+            </div>
+            <div className="mg-inset-card p-3 text-2xs leading-relaxed text-ink-secondary">
+              流量数据由本地 SQLite `network_daily_stats` 按天累加统计，零数据上传。
+            </div>
+          </div>
+        ) : filter === 'env' ? (
           <div className="p-3 space-y-2.5">
             <div className="mg-inset-card p-3 space-y-2">
               <div className="flex items-center gap-2">

@@ -211,6 +211,57 @@ export function SettingsModal({
 
                     <div className="flex items-center justify-between gap-4 py-3">
                       <div>
+                        <div className="font-medium text-ink-primary">菜单栏显示模板</div>
+                        <div className="text-2xs text-ink-tertiary">
+                          按习惯自定义菜单栏显示的指标组合
+                        </div>
+                      </div>
+                      <DropdownSelect
+                        ariaLabel="选择菜单栏显示模板"
+                        value={prefs.menubarStyle}
+                        options={[
+                          { value: 'compact', label: 'CPU · 内存 · 电量' },
+                          { value: 'cpu_mem', label: '仅 CPU 与内存' },
+                          { value: 'network', label: '实时网速 (↓ ↑)' },
+                          { value: 'power', label: '电量与功耗 (W)' },
+                          { value: 'icon_only', label: '仅显示图标' }
+                        ]}
+                        onChange={(menubarStyle) =>
+                          void onSavePrefs({
+                            ...prefs,
+                            menubarStyle: menubarStyle as typeof prefs.menubarStyle
+                          })
+                        }
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 py-3">
+                      <div>
+                        <div className="font-medium text-ink-primary">全局唤起快捷键</div>
+                        <div className="text-2xs text-ink-tertiary">
+                          任意界面快速唤起或隐藏 MavltGuard 主窗
+                        </div>
+                      </div>
+                      <DropdownSelect
+                        ariaLabel="选择全局唤起快捷键"
+                        value={prefs.globalHotkey}
+                        options={[
+                          { value: 'opt_shift_g', label: '⌥ ⇧ G（推荐）' },
+                          { value: 'cmd_shift_m', label: '⌘ ⇧ M' },
+                          { value: 'opt_space', label: '⌥ Space' },
+                          { value: 'off', label: '关闭全局热键' }
+                        ]}
+                        onChange={(globalHotkey) =>
+                          void onSavePrefs({
+                            ...prefs,
+                            globalHotkey: globalHotkey as typeof prefs.globalHotkey
+                          })
+                        }
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 py-3">
+                      <div>
                         <div className="font-medium text-ink-primary">登录系统时自动启动</div>
                         <div className="text-2xs text-ink-tertiary">
                           开机登录后静默在菜单栏守护本机状态
@@ -285,6 +336,44 @@ export function SettingsModal({
                           checked={prefs.healthAlertsEnabled}
                           onChange={(healthAlertsEnabled) =>
                             void onSavePrefs({ ...prefs, healthAlertsEnabled })
+                          }
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 py-3">
+                        <div>
+                          <div className="font-medium text-ink-primary">系统弹窗通知</div>
+                          <div className="text-2xs text-ink-tertiary">
+                            异常启动项、上传超阈值或健康告警时推送原生通知
+                          </div>
+                        </div>
+                        <Switch
+                          label="切换系统弹窗通知"
+                          checked={prefs.desktopNotificationsEnabled}
+                          onChange={(desktopNotificationsEnabled) =>
+                            void onSavePrefs({ ...prefs, desktopNotificationsEnabled })
+                          }
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 py-3">
+                        <div>
+                          <div className="font-medium text-ink-primary">隔离箱久存提醒</div>
+                          <div className="text-2xs text-ink-tertiary">
+                            仅提醒确认，绝不会自动删除任何文件
+                          </div>
+                        </div>
+                        <DropdownSelect
+                          ariaLabel="选择隔离箱久存提醒周期"
+                          value={String(prefs.quarantineRemindDays)}
+                          options={[
+                            { value: '0', label: '关闭提醒' },
+                            { value: '14', label: '超过 14 天' },
+                            { value: '30', label: '超过 30 天' },
+                            { value: '60', label: '超过 60 天' }
+                          ]}
+                          onChange={(val) =>
+                            void onSavePrefs({ ...prefs, quarantineRemindDays: Number(val) })
                           }
                         />
                       </div>

@@ -63,6 +63,8 @@ export function startupScopeLabel(scope: string): string {
       return '计划任务'
     case 'third_party_service':
       return '系统服务'
+    case 'cron_job':
+      return '定时任务 (Cron)'
     default:
       return scope
   }

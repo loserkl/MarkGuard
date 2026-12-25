@@ -405,10 +405,43 @@ fn normalize_helper_name(raw: &str) -> String {
     trimmed.to_string()
 }
 
+/// Maps common developer and system listening ports to concise Chinese labels.
+pub fn describe_well_known_port(port: u16, _process_name: &str) -> Option<&'static str> {
+    match port {
+        22 => Some("SSH 远程"),
+        53 => Some("DNS 解析"),
+        80 => Some("HTTP"),
+        443 => Some("HTTPS"),
+        1420 => Some("Tauri Dev"),
+        3000 | 3001 => Some("Node / Web 开发"),
+        3306 => Some("MySQL"),
+        4200 => Some("Angular 开发"),
+        5000 => Some("Web / AirPlay"),
+        5173 | 5174 => Some("Vite 开发"),
+        5432 => Some("PostgreSQL"),
+        6379 => Some("Redis"),
+        7890 | 7897 => Some("本地代理"),
+        8000 | 8080 | 8443 | 8888 => Some("Web / API 服务"),
+        9000 => Some("服务管理端口"),
+        9222 => Some("Chrome DevTools"),
+        11434 => Some("Ollama 模型服务"),
+        27017 => Some("MongoDB"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifies_common_dev_ports() {
+        assert_eq!(describe_well_known_port(5173, "node"), Some("Vite 开发"));
+        assert_eq!(describe_well_known_port(3306, "mysqld"), Some("MySQL"));
+        assert_eq!(describe_well_known_port(7897, "clash"), Some("本地代理"));
+        assert_eq!(describe_well_known_port(49999, "custom"), None);
+    }
 
     #[test]
     fn folds_outermost_macos_app_helpers_into_single_group() {

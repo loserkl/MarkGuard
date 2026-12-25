@@ -3,12 +3,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppPreferences, RiskLevel, RollbackRecord, RollbackStatus, SentinelEvent,
+    AppPreferences, BatteryHealthPoint, DailyTrafficDay, RiskLevel, RollbackRecord, RollbackStatus,
+    SentinelEvent, WeeklyAppTraffic, WeeklyNetworkStats,
 };
 
 pub struct GuardDb {
@@ -92,6 +93,15 @@ impl GuardDb {
                 key TEXT PRIMARY KEY,
                 value_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS battery_health_daily (
+                day TEXT PRIMARY KEY,
+                health_percent REAL NOT NULL,
+                max_capacity_mah INTEGER NOT NULL,
+                design_capacity_mah INTEGER NOT NULL,
+                cycle_count INTEGER NOT NULL,
+                recorded_at TEXT NOT NULL
             );",
         )?;
         Ok(())
@@ -306,6 +316,130 @@ impl GuardDb {
         ))
     }
 
+    pub fn query_weekly_network_stats(&self, days: usize) -> GuardResult<WeeklyNetworkStats> {
+        let span = days.clamp(1, 30) as i64;
+        let cutoff = (Utc::now() - Duration::days(span - 1))
+            .format("%Y-%m-%d")
+            .to_string();
+        let conn = self.lock_conn()?;
+
+        let mut day_stmt = conn.prepare(
+            "SELECT day, SUM(bytes_in), SUM(bytes_out)
+             FROM network_daily_stats
+             WHERE day >= ?1
+             GROUP BY day
+             ORDER BY day ASC",
+        )?;
+        let day_rows = day_stmt.query_map(params![cutoff], |r| {
+            Ok(DailyTrafficDay {
+                day: r.get(0)?,
+                bytes_in: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                bytes_out: u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+            })
+        })?;
+        let mut day_list = Vec::new();
+        let mut total_in_bytes = 0u64;
+        let mut total_out_bytes = 0u64;
+        for row in day_rows {
+            let item = row?;
+            total_in_bytes = total_in_bytes.saturating_add(item.bytes_in);
+            total_out_bytes = total_out_bytes.saturating_add(item.bytes_out);
+            day_list.push(item);
+        }
+
+        let mut app_stmt = conn.prepare(
+            "SELECT app_key, SUM(bytes_in), SUM(bytes_out)
+             FROM network_daily_stats
+             WHERE day >= ?1
+             GROUP BY app_key
+             ORDER BY (SUM(bytes_in) + SUM(bytes_out)) DESC
+             LIMIT 15",
+        )?;
+        let app_rows = app_stmt.query_map(params![cutoff], |r| {
+            let app_key: String = r.get(0)?;
+            let bytes_in = u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0);
+            let bytes_out = u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0);
+            let display_name = app_key.strip_prefix("app:").unwrap_or(&app_key).to_string();
+            Ok(WeeklyAppTraffic {
+                app_key,
+                display_name,
+                bytes_in,
+                bytes_out,
+                total_bytes: bytes_in.saturating_add(bytes_out),
+            })
+        })?;
+        let mut top_apps = Vec::new();
+        for row in app_rows {
+            top_apps.push(row?);
+        }
+
+        Ok(WeeklyNetworkStats {
+            days: day_list,
+            top_apps,
+            total_in_bytes,
+            total_out_bytes,
+        })
+    }
+
+    pub fn upsert_battery_health_daily(
+        &self,
+        day: &str,
+        health_percent: f32,
+        max_capacity_mah: u32,
+        design_capacity_mah: u32,
+        cycle_count: u32,
+    ) -> GuardResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO battery_health_daily (day, health_percent, max_capacity_mah, design_capacity_mah, cycle_count, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(day) DO UPDATE SET
+               health_percent = excluded.health_percent,
+               max_capacity_mah = excluded.max_capacity_mah,
+               design_capacity_mah = excluded.design_capacity_mah,
+               cycle_count = excluded.cycle_count,
+               recorded_at = excluded.recorded_at",
+            params![
+                day,
+                f64::from(health_percent),
+                i64::from(max_capacity_mah),
+                i64::from(design_capacity_mah),
+                i64::from(cycle_count),
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_battery_health_history(
+        &self,
+        limit: usize,
+    ) -> GuardResult<Vec<BatteryHealthPoint>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT day, health_percent, max_capacity_mah, design_capacity_mah, cycle_count
+             FROM battery_health_daily
+             ORDER BY day DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| {
+            Ok(BatteryHealthPoint {
+                day: r.get(0)?,
+                health_percent: r.get::<_, f64>(1)? as f32,
+                max_capacity_mah: u32::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                design_capacity_mah: u32::try_from(r.get::<_, i64>(3)?).unwrap_or(0),
+                cycle_count: u32::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        out.reverse();
+        Ok(out)
+    }
+
     pub fn load_preferences(&self) -> GuardResult<AppPreferences> {
         let conn = self.lock_conn()?;
         let json: Option<String> = conn
@@ -412,19 +546,37 @@ mod tests {
             power_mode: "eco".into(),
             health_alerts_enabled: true,
             low_disk_alert_gb: 15,
+            desktop_notifications_enabled: true,
+            menubar_style: "network".into(),
+            quarantine_remind_days: 30,
+            global_hotkey: "opt_shift_g".into(),
         };
         db.save_preferences(&prefs).unwrap();
         let loaded = db.load_preferences().unwrap();
         assert_eq!(loaded.theme, "dark");
         assert_eq!(loaded.poll_interval_sec, 5);
+        assert_eq!(loaded.menubar_style, "network");
 
+        let today = Utc::now().format("%Y-%m-%d").to_string();
         let (tin, tout) = db
-            .add_daily_network_delta("2026-12-25", "app:demo", 100, 250)
+            .add_daily_network_delta(&today, "app:demo", 100, 250)
             .unwrap();
         assert_eq!((tin, tout), (100, 250));
         let (tin2, tout2) = db
-            .add_daily_network_delta("2026-12-25", "app:demo", 50, 50)
+            .add_daily_network_delta(&today, "app:demo", 50, 50)
             .unwrap();
         assert_eq!((tin2, tout2), (150, 300));
+
+        let weekly = db.query_weekly_network_stats(7).unwrap();
+        assert_eq!(weekly.total_in_bytes, 150);
+        assert_eq!(weekly.total_out_bytes, 300);
+        assert_eq!(weekly.top_apps.len(), 1);
+        assert_eq!(weekly.top_apps[0].display_name, "demo");
+
+        db.upsert_battery_health_daily(&today, 86.5, 4325, 5000, 210)
+            .unwrap();
+        let hist = db.list_battery_health_history(10).unwrap();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].cycle_count, 210);
     }
 }

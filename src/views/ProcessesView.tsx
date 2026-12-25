@@ -22,11 +22,13 @@ import {
   type ProcessBucketKey
 } from '../lib/classify'
 import { formatBytes, formatPercent } from '../lib/format'
-import type { ProcessesAndPortsSnapshot } from '../lib/types'
+import { guardApi } from '../lib/api'
+import { useListKeyboardNav } from '../hooks/useKeyboardNav'
+import type { ProcessInspectDetails, ProcessesAndPortsSnapshot } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { MicroBar } from '../ui/Charts'
+import { MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
@@ -81,6 +83,7 @@ export function ProcessesView({
   })
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
   const [selectedPortKey, setSelectedPortKey] = useState<string | null>(null)
+  const [procDetails, setProcDetails] = useState<ProcessInspectDetails | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [confirmTarget, setConfirmTarget] = useState<{
     pid: number
@@ -102,6 +105,32 @@ export function ProcessesView({
   }, [initialTab, initialGroupId, onClearInitialFocus])
 
   const frozenOrderRef = useRef<Map<string, number>>(new Map())
+  const groupHistoryRef = useRef<Map<string, { label: string; memMb: number; cpu: number }[]>>(
+    new Map()
+  )
+
+  useEffect(() => {
+    if (!snapshot?.groups) return
+    const label = new Date().toLocaleTimeString('zh-CN', {
+      hour12: false,
+      minute: '2-digit',
+      second: '2-digit'
+    })
+    const liveIds = new Set(snapshot.groups.map((g) => g.groupId))
+    for (const key of groupHistoryRef.current.keys()) {
+      if (!liveIds.has(key)) groupHistoryRef.current.delete(key)
+    }
+    for (const g of snapshot.groups) {
+      const hist = groupHistoryRef.current.get(g.groupId) ?? []
+      hist.push({
+        label,
+        memMb: g.totalMemoryBytes / (1024 * 1024),
+        cpu: g.totalCpuPercent
+      })
+      if (hist.length > 20) hist.splice(0, hist.length - 20)
+      groupHistoryRef.current.set(g.groupId, hist)
+    }
+  }, [snapshot])
 
   const q = query.trim().toLowerCase()
   const allGroups = useMemo(() => snapshot?.groups ?? [], [snapshot])
@@ -214,6 +243,53 @@ export function ProcessesView({
 
   const sleepList = snapshot?.sleepAssertions ?? []
 
+  const activePid = activeGroup?.processes[0]?.pid ?? 0
+  useEffect(() => {
+    if (tab !== 'apps' || !activePid) {
+      setProcDetails(null)
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void guardApi
+        .inspectProcessDetails(activePid)
+        .then((d) => {
+          if (!cancelled) setProcDetails(d)
+        })
+        .catch(() => {
+          if (!cancelled) setProcDetails(null)
+        })
+    }, 120)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [tab, activePid])
+
+  const visibleAppsFlat = useMemo(
+    () => sections.flatMap((s) => s.groups.slice(0, 80)),
+    [sections]
+  )
+
+  useListKeyboardNav({
+    items: visibleAppsFlat,
+    activeId: activeGroup?.groupId ?? null,
+    getId: (g) => g.groupId,
+    onSelect: (g) => setSelectedGroupId(g.groupId),
+    enabled: tab === 'apps'
+  })
+
+  useListKeyboardNav({
+    items: filteredPorts,
+    activeId: activePort
+      ? `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
+      : null,
+    getId: (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`,
+    onSelect: (p) =>
+      setSelectedPortKey(`${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`),
+    enabled: tab === 'ports'
+  })
+
   const copyValue = async (key: string, value: string) => {
     await navigator.clipboard.writeText(value)
     setCopiedKey(key)
@@ -303,6 +379,7 @@ export function ProcessesView({
               />
               <input
                 type="text"
+                data-view-search="true"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="筛选应用、端口或 PID…"
@@ -585,10 +662,10 @@ export function ProcessesView({
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
                           >
-                            <div className="font-mono-code font-semibold text-ink-primary tabular-nums">
-                              :{item.port}
+                            <div className="flex items-center gap-1.5 font-mono-code font-semibold text-ink-primary tabular-nums">
+                              <span>:{item.port}</span>
                             </div>
-                            <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
                               <AppGlyph
                                 name={item.processName}
                                 category="开发"
@@ -598,6 +675,9 @@ export function ProcessesView({
                               <span className="truncate font-medium text-ink-primary">
                                 {item.processName}
                               </span>
+                              {item.serviceLabel && (
+                                <Badge tone="info">{item.serviceLabel}</Badge>
+                              )}
                               <span className="shrink-0 font-mono-code text-2xs text-ink-tertiary tabular-nums">
                                 #{item.pid}
                               </span>
@@ -809,6 +889,78 @@ export function ProcessesView({
                           {activeGroup.humanDescription}
                         </p>
                       </div>
+
+                      {(() => {
+                        const hist = groupHistoryRef.current.get(activeGroup.groupId) ?? []
+                        if (hist.length < 2) return null
+                        return (
+                          <div className="mg-inset-card p-3 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <h3 className="font-semibold text-ink-primary">近 20 次采样走势</h3>
+                              <span className="font-num text-2xs text-ink-tertiary">内存 (MB)</span>
+                            </div>
+                            <MercuryAreaChart
+                              primaryValues={hist.map((h) => h.memMb)}
+                              timestamps={hist.map((h) => h.label)}
+                              primaryLabel="内存"
+                              formatValue={(v) => `${v.toFixed(0)} MB`}
+                              heightClass="h-24"
+                            />
+                          </div>
+                        )
+                      })()}
+
+                      {procDetails && (
+                        <div className="mg-inset-card p-3 space-y-1.5 text-2xs">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-semibold text-ink-primary">运行环境</h3>
+                            <span className="font-num text-ink-tertiary">
+                              打开句柄 {procDetails.openFilesCount}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-ink-tertiary shrink-0">父进程</span>
+                            <span className="truncate font-mono-code text-ink-primary">
+                              {procDetails.parentName
+                                ? `${procDetails.parentName} #${procDetails.parentPid}`
+                                : `#${procDetails.parentPid}`}
+                            </span>
+                          </div>
+                          {procDetails.workingDir && (
+                            <div className="space-y-1 pt-0.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-ink-tertiary">工作目录</span>
+                                <div className="flex items-center gap-0.5">
+                                  <IconButton
+                                    label="复制工作目录"
+                                    onClick={() =>
+                                      void copyValue('cwd', procDetails.workingDir ?? '')
+                                    }
+                                  >
+                                    {copiedKey === 'cwd' ? (
+                                      <Check className="h-3 w-3 text-ok" strokeWidth={2} />
+                                    ) : (
+                                      <Copy className="h-3 w-3" strokeWidth={1.75} />
+                                    )}
+                                  </IconButton>
+                                  <IconButton
+                                    label="在访达中打开工作目录"
+                                    onClick={() =>
+                                      procDetails.workingDir &&
+                                      onRevealPath(procDetails.workingDir)
+                                    }
+                                  >
+                                    <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
+                                  </IconButton>
+                                </div>
+                              </div>
+                              <div className="mg-subtile p-2 font-mono-code text-ink-secondary break-all select-all">
+                                {procDetails.workingDir}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {(() => {
                         const groupPorts = (snapshot?.ports ?? []).filter((p) =>
@@ -1179,7 +1331,7 @@ export function ProcessesView({
                         })
                       }
                     >
-                      停止并释放端口
+                      释放端口 :{activePort.port}
                     </Button>
                   </>
                 )}

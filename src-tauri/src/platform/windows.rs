@@ -1,23 +1,25 @@
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{Disks, Pid, ProcessesToUpdate, System};
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
 
-use crate::domain::dictionary::describe_process;
+use crate::domain::dictionary::{describe_process, describe_well_known_port};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppResidueGroup, FirewallRuleSuggestion, ListeningPort, ProcessEntry, RiskLevel,
-    SleepAssertion, StartupItem, StartupScope,
+    AppResidueGroup, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile, HostsFileEntry,
+    ListeningPort, MountedVolumeInfo, NetworkEnvSnapshot, ProcessEntry, RiskLevel, SleepAssertion,
+    StartupItem, StartupScope,
 };
 use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
 use crate::platform::{
-    HostHardwareSnapshot, OsSecurityPosture, PlatformProbe, RawNetworkProcess, RawNetworkSnapshot,
-    RawSocketEntry,
+    HostHardwareSnapshot, LocalNetworkSummary, OsSecurityPosture, PlatformProbe, RawNetworkProcess,
+    RawNetworkSnapshot, RawSocketEntry,
 };
 
 pub struct WindowsPlatform {
@@ -100,6 +102,10 @@ impl WindowsPlatform {
                     "登记于 Windows 注册表 Run 自启项".to_string()
                 },
                 content_hash,
+                program_arguments: vec![cmd],
+                run_at_load: Some(true),
+                keep_alive: Some(false),
+                start_interval_secs: None,
             });
         }
         items
@@ -208,6 +214,7 @@ impl PlatformProbe for WindowsPlatform {
                     .map(|(n, e, p)| ((*n).to_string(), (*e).to_string(), *p))
                     .unwrap_or_else(|| (format!("PID {pid}"), String::new(), pid <= 4));
                 let (exposure, risk, risk_reason) = assess_port_risk(&clean_bind, port, &name);
+                let service_label = describe_well_known_port(port, &name).map(ToString::to_string);
                 ports.push(ListeningPort {
                     protocol: "TCP".to_string(),
                     bind_address: clean_bind,
@@ -219,6 +226,7 @@ impl PlatformProbe for WindowsPlatform {
                     risk,
                     risk_reason,
                     is_protected: prot,
+                    service_label,
                 });
             }
         }
@@ -368,7 +376,194 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn self_memory_bytes(&self) -> u64 {
-        0
+        let Ok(mut sys) = self.lock_sys() else {
+            return 0;
+        };
+        let pid = Pid::from_u32(std::process::id());
+        sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        sys.process(pid).map(|p| p.memory()).unwrap_or(0)
+    }
+
+    fn get_disk_volume(&self) -> DiskVolumeInfo {
+        let disks = Disks::new_with_refreshed_list();
+        let disk = disks
+            .list()
+            .iter()
+            .find(|d| d.mount_point().to_string_lossy().starts_with('C'))
+            .or_else(|| disks.list().first());
+        if let Some(d) = disk {
+            let total_bytes = d.total_space();
+            let available_bytes = d.available_space();
+            let used_bytes = total_bytes.saturating_sub(available_bytes);
+            let used_percent = if total_bytes > 0 {
+                (used_bytes as f64 / total_bytes as f64 * 100.0) as f32
+            } else {
+                0.0
+            };
+            DiskVolumeInfo {
+                mount_point: d.mount_point().to_string_lossy().into_owned(),
+                total_bytes,
+                used_bytes,
+                available_bytes,
+                used_percent,
+            }
+        } else {
+            DiskVolumeInfo {
+                mount_point: "C:\\".to_string(),
+                total_bytes: 0,
+                used_bytes: 0,
+                available_bytes: 0,
+                used_percent: 0.0,
+            }
+        }
+    }
+
+    fn get_hardware_profile(&self) -> HardwareProfile {
+        let hw = self.host_hardware();
+        let cpu_cores = self.lock_sys().map(|s| s.cpus().len()).unwrap_or(0);
+        let disks = Disks::new_with_refreshed_list();
+        let volumes = disks
+            .list()
+            .iter()
+            .map(|d| {
+                let total_bytes = d.total_space();
+                let available_bytes = d.available_space();
+                let used_bytes = total_bytes.saturating_sub(available_bytes);
+                let used_percent = if total_bytes > 0 {
+                    (used_bytes as f64 / total_bytes as f64 * 100.0) as f32
+                } else {
+                    0.0
+                };
+                MountedVolumeInfo {
+                    name: d.name().to_string_lossy().into_owned(),
+                    mount_point: d.mount_point().to_string_lossy().into_owned(),
+                    total_bytes,
+                    available_bytes,
+                    used_percent,
+                    is_internal: !d.is_removable(),
+                }
+            })
+            .collect();
+        HardwareProfile {
+            chip_brand: hw.os_name.clone(),
+            model_identifier: hw.host_name.clone(),
+            model_friendly: hw.host_name.clone(),
+            cpu_cores,
+            memory_total_bytes: hw.memory_total_bytes,
+            swap_used_bytes: 0,
+            swap_total_bytes: 0,
+            memory_pressure_level: "正常".to_string(),
+            os_version: hw.os_version,
+            host_name: hw.host_name,
+            uptime_secs: System::uptime(),
+            local_ip: "—".to_string(),
+            proxy_summary: None,
+            show_hidden_files: false,
+            show_desktop_icons: true,
+            screenshot_format: "png".to_string(),
+            system_dark_mode: false,
+            show_file_extensions: false,
+            disable_screenshot_shadow: false,
+            wifi_enabled: None,
+            show_finder_pathbar: false,
+            dock_autohide: false,
+            system_muted: None,
+            caffeinate_active: false,
+            dns_flush_command: "ipconfig /flushdns".to_string(),
+            volumes,
+            peripherals: Vec::new(),
+        }
+    }
+
+    fn get_local_network_summary(&self) -> LocalNetworkSummary {
+        LocalNetworkSummary {
+            local_ip: "127.0.0.1".to_string(),
+            proxy_summary: None,
+        }
+    }
+
+    fn get_network_environment(&self) -> NetworkEnvSnapshot {
+        let hosts_path = r"C:\Windows\System32\drivers\etc\hosts".to_string();
+        let hosts_raw = fs::read_to_string(&hosts_path).unwrap_or_default();
+        let mut hosts_entries = Vec::new();
+        for line in hosts_raw.lines() {
+            let stripped = line.split('#').next().unwrap_or("").trim();
+            if stripped.is_empty() {
+                continue;
+            }
+            let mut parts = stripped.split_whitespace();
+            let Some(ip) = parts.next() else { continue };
+            let hostnames: Vec<String> = parts.map(ToString::to_string).collect();
+            if !hostnames.is_empty() {
+                hosts_entries.push(HostsFileEntry {
+                    ip: ip.to_string(),
+                    hostnames,
+                });
+            }
+        }
+        let dns_raw = Command::new("ipconfig")
+            .arg("/all")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let mut dns_servers = Vec::new();
+        for line in dns_raw.lines() {
+            if line.contains("DNS Servers") {
+                if let Some((_, rhs)) = line.split_once(':') {
+                    let ip = rhs.trim();
+                    if !ip.is_empty() {
+                        dns_servers.push(ip.to_string());
+                    }
+                }
+            }
+        }
+        NetworkEnvSnapshot {
+            dns_servers,
+            interfaces: Vec::new(),
+            hosts_entries,
+            hosts_path,
+            proxy_summary: None,
+        }
+    }
+
+    fn open_local_port(&self, port: u16) -> GuardResult<()> {
+        let url = format!("http://127.0.0.1:{port}");
+        let status = Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("打开本地端口失败: {e}")))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(GuardError::ProbeFailed(
+                "未能调用默认浏览器打开".to_string(),
+            ))
+        }
+    }
+
+    fn flush_dns_cache(&self) -> GuardResult<()> {
+        let status = Command::new("ipconfig")
+            .arg("/flushdns")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("刷新 DNS 缓存失败: {e}")))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(GuardError::ProbeFailed("未能刷新 DNS 缓存".to_string()))
+        }
+    }
+
+    fn clear_clipboard(&self) -> GuardResult<()> {
+        let mut child = Command::new("clip")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| GuardError::ProbeFailed(format!("清空剪贴板失败: {e}")))?;
+        let _ = child.wait();
+        Ok(())
     }
 }
 

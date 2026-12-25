@@ -1,0 +1,547 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use sysinfo::ProcessesToUpdate;
+
+use super::storage::resolve_app_bundle_root;
+use super::MacOsPlatform;
+use crate::domain::error::{GuardError, GuardResult};
+use crate::domain::models::{
+    FirewallBlockedApp, FirewallRuleSuggestion, HostsFileEntry, NetworkEnvSnapshot,
+    NetworkInterfaceInfo,
+};
+use crate::domain::safety::is_protected_path;
+use crate::platform::{
+    LocalNetworkSummary, PlatformProbe, RawNetworkProcess, RawNetworkSnapshot, RawSocketEntry,
+};
+
+impl MacOsPlatform {
+    pub(super) fn collect_network_snapshot_impl(&self) -> GuardResult<RawNetworkSnapshot> {
+        let out = Self::run_cmd(
+            "/usr/bin/nettop",
+            &["-L", "1", "-J", "bytes_in,bytes_out", "-x"],
+        )?;
+        let processes = parse_nettop_output(&out);
+
+        // Enrich exe_path via sysinfo snapshot
+        let exe_map: HashMap<u32, String> = match self.lock_sys() {
+            Ok(mut sys) => {
+                sys.refresh_processes(ProcessesToUpdate::All, false);
+                sys.processes()
+                    .iter()
+                    .map(|(pid, p)| {
+                        (
+                            pid.as_u32(),
+                            p.exe()
+                                .map(|e| e.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        )
+                    })
+                    .collect()
+            }
+            Err(_) => HashMap::new(),
+        };
+
+        let enriched = processes
+            .into_iter()
+            .map(|mut np| {
+                if let Some(exe) = exe_map.get(&np.pid) {
+                    np.exe_path = exe.clone();
+                }
+                np
+            })
+            .collect();
+
+        Ok(RawNetworkSnapshot {
+            byte_counters_available: true,
+            collector_note: "基于 macOS 原生 nettop 实时采集".to_string(),
+            processes: enriched,
+        })
+    }
+
+    pub(super) fn firewall_block_suggestion_impl(
+        &self,
+        app_name: &str,
+        exe_path: &str,
+    ) -> FirewallRuleSuggestion {
+        let safe_target = if exe_path.is_empty() {
+            "/Applications/<AppName>.app"
+        } else {
+            exe_path
+        };
+        FirewallRuleSuggestion {
+            app_name: app_name.to_string(),
+            exe_path: exe_path.to_string(),
+            platform: "macOS".to_string(),
+            command: format!(
+                "sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add \"{safe_target}\" --blockapp \"{safe_target}\""
+            ),
+            explanation: "使用 macOS 内置防火墙拦截该应用的入站连接；如需立即中断当前连接，可先退出该进程或禁用其开机启动项。".to_string(),
+        }
+    }
+
+    pub(super) fn get_local_network_summary_impl(&self) -> LocalNetworkSummary {
+        if let Ok(cache) = self.network_local_cache.lock() {
+            if let Some((at, ref snap)) = *cache {
+                if at.elapsed() < Duration::from_secs(25) {
+                    return snap.clone();
+                }
+            }
+        }
+        let local_ip = ["en0", "en1", "en2"]
+            .iter()
+            .find_map(|iface| {
+                Self::run_cmd("/usr/sbin/ipconfig", &["getifaddr", iface])
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "未连接局域网".to_string());
+        let proxy_out = Self::run_cmd("/usr/sbin/scutil", &["--proxy"]).unwrap_or_default();
+        let proxy_summary = parse_macos_proxy(&proxy_out);
+        let summary = LocalNetworkSummary {
+            local_ip,
+            proxy_summary,
+        };
+        if let Ok(mut cache) = self.network_local_cache.lock() {
+            *cache = Some((Instant::now(), summary.clone()));
+        }
+        summary
+    }
+
+    pub(super) fn open_local_port_impl(&self, port: u16) -> GuardResult<()> {
+        if port == 0 {
+            return Err(GuardError::InvalidInput("无效端口号".to_string()));
+        }
+        let url = format!("http://127.0.0.1:{port}");
+        let status = Command::new("/usr/bin/open")
+            .arg(&url)
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("打开本地地址失败: {e}")))?;
+        if !status.success() {
+            return Err(GuardError::ProbeFailed(
+                "未能调用默认浏览器打开".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn list_firewall_apps_impl(&self) -> Vec<FirewallBlockedApp> {
+        Self::run_cmd(
+            "/usr/libexec/ApplicationFirewall/socketfilterfw",
+            &["--listapps"],
+        )
+        .ok()
+        .map(|out| parse_macos_firewall_apps(&out))
+        .unwrap_or_default()
+    }
+
+    pub(super) fn unblock_app_in_firewall_impl(&self, exe_path: &str) -> GuardResult<String> {
+        let trimmed = exe_path.trim();
+        if trimmed.is_empty()
+            || trimmed.contains('\0')
+            || trimmed.contains('\n')
+            || trimmed.contains('\r')
+        {
+            return Err(GuardError::InvalidInput(
+                "未获取到有效的防火墙规则路径".to_string(),
+            ));
+        }
+        let q = crate::quarantine::shell_quote(trimmed);
+        let cmd = format!(
+            "/usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp {q} && /usr/libexec/ApplicationFirewall/socketfilterfw --remove {q}"
+        );
+        crate::quarantine::run_macos_elevated_shell(
+            &cmd,
+            "已取消系统管理员授权，未移除防火墙规则",
+            "解除防火墙拦截失败",
+        )?;
+        let display_name = Path::new(trimmed)
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该应用");
+        Ok(format!("已解除「{display_name}」的防火墙拦截"))
+    }
+
+    pub(super) fn block_app_in_firewall_impl(&self, exe_path: &str) -> GuardResult<String> {
+        let trimmed = exe_path.trim();
+        if trimmed.is_empty() {
+            return Err(GuardError::InvalidInput(
+                "未获取到该应用的有效程序路径".to_string(),
+            ));
+        }
+        let target = resolve_app_bundle_root(trimmed).unwrap_or_else(|| PathBuf::from(trimmed));
+        if !target.exists() {
+            return Err(GuardError::NotFound(format!(
+                "目标程序不存在: {}",
+                target.display()
+            )));
+        }
+        let home = dirs::home_dir();
+        if is_protected_path(&target, home.as_deref()) {
+            return Err(GuardError::ProtectedResource(
+                "系统核心组件受保护，禁止加入防火墙拦截".to_string(),
+            ));
+        }
+        if target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.eq_ignore_ascii_case("MavltGuard.app"))
+            .unwrap_or(false)
+        {
+            return Err(GuardError::ProtectedResource(
+                "不能拦截 MavltGuard 自身".to_string(),
+            ));
+        }
+        let t = crate::quarantine::shell_quote(&target.to_string_lossy());
+        let cmd = format!(
+            "/usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on && /usr/libexec/ApplicationFirewall/socketfilterfw --add {t} && /usr/libexec/ApplicationFirewall/socketfilterfw --blockapp {t}"
+        );
+        crate::quarantine::run_macos_elevated_shell(
+            &cmd,
+            "已取消系统管理员授权，未修改防火墙规则",
+            "添加防火墙拦截失败",
+        )?;
+        let display_name = target
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该应用");
+        Ok(format!("已将「{display_name}」加入系统防火墙入站拦截列表"))
+    }
+
+    pub(super) fn get_network_environment_impl(&self) -> NetworkEnvSnapshot {
+        let dns_out = Self::run_cmd("/usr/sbin/scutil", &["--dns"]).unwrap_or_default();
+        let dns_servers = parse_scutil_dns(&dns_out);
+        let ifconfig_out = Self::run_cmd("/sbin/ifconfig", &[]).unwrap_or_default();
+        let interfaces = parse_ifconfig_interfaces(&ifconfig_out);
+        let hosts_path = "/etc/hosts".to_string();
+        let hosts_raw = fs::read_to_string(&hosts_path).unwrap_or_default();
+        let hosts_entries = parse_hosts_entries(&hosts_raw);
+        let proxy_summary = self.get_local_network_summary().proxy_summary;
+
+        NetworkEnvSnapshot {
+            dns_servers,
+            interfaces,
+            hosts_entries,
+            hosts_path,
+            proxy_summary,
+        }
+    }
+}
+
+pub(super) fn parse_macos_proxy(raw: &str) -> Option<String> {
+    let mut http_en = false;
+    let mut http_host = String::new();
+    let mut http_port = String::new();
+    let mut socks_en = false;
+    let mut socks_host = String::new();
+    let mut socks_port = String::new();
+
+    for line in raw.lines() {
+        let Some((lhs, rhs)) = line.split_once(':') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+        match key {
+            "HTTPEnable" => http_en = val == "1",
+            "HTTPProxy" => http_host = val.to_string(),
+            "HTTPPort" => http_port = val.to_string(),
+            "SOCKSEnable" => socks_en = val == "1",
+            "SOCKSProxy" => socks_host = val.to_string(),
+            "SOCKSPort" => socks_port = val.to_string(),
+            _ => {}
+        }
+    }
+
+    match (
+        http_en && !http_host.is_empty(),
+        socks_en && !socks_host.is_empty(),
+    ) {
+        (true, true) if http_host == socks_host && http_port == socks_port => {
+            Some(format!("{http_host}:{http_port} (HTTP/SOCKS)"))
+        }
+        (true, true) => Some(format!(
+            "HTTP {http_host}:{http_port} · SOCKS {socks_host}:{socks_port}"
+        )),
+        (true, false) => Some(format!("{http_host}:{http_port} (HTTP)")),
+        (false, true) => Some(format!("{socks_host}:{socks_port} (SOCKS)")),
+        (false, false) => None,
+    }
+}
+
+pub fn parse_nettop_output(output: &str) -> Vec<RawNetworkProcess> {
+    let mut result: Vec<RawNetworkProcess> = Vec::new();
+    let mut current: Option<RawNetworkProcess> = None;
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(",bytes_in") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split(',').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let first = parts[0].trim();
+        let bytes_in = parts[1].trim().parse::<u64>().unwrap_or(0);
+        let bytes_out = parts[2].trim().parse::<u64>().unwrap_or(0);
+
+        if first.starts_with("tcp4 ")
+            || first.starts_with("tcp6 ")
+            || first.starts_with("udp4 ")
+            || first.starts_with("udp6 ")
+        {
+            if let Some(ref mut proc_) = current {
+                if let Some((proto, addr_pair)) = first.split_once(' ') {
+                    if let Some((local_addr, remote_addr)) = addr_pair.split_once("<->") {
+                        proc_.sockets.push(RawSocketEntry {
+                            protocol: proto.to_string(),
+                            local_addr: local_addr.trim().to_string(),
+                            remote_addr: remote_addr.trim().to_string(),
+                            bytes_in,
+                            bytes_out,
+                        });
+                    }
+                }
+            }
+        } else if let Some((name_part, pid_part)) = first.rsplit_once('.') {
+            if let Ok(pid) = pid_part.parse::<u32>() {
+                if let Some(prev) = current.take() {
+                    result.push(prev);
+                }
+                current = Some(RawNetworkProcess {
+                    pid,
+                    name: name_part.to_string(),
+                    exe_path: String::new(),
+                    bytes_in,
+                    bytes_out,
+                    sockets: Vec::new(),
+                });
+            }
+        }
+    }
+
+    if let Some(last) = current {
+        result.push(last);
+    }
+    result
+}
+
+/// Parses `lsof -nP -iTCP -sTCP:LISTEN -F pcn`.
+pub fn parse_lsof_listeners(output: &str) -> Vec<(u32, String, String, u16)> {
+    let mut out = Vec::new();
+    let mut current_pid: Option<u32> = None;
+    let mut current_cmd = String::new();
+
+    for line in output.lines() {
+        if let Some(pid_str) = line.strip_prefix('p') {
+            current_pid = pid_str.trim().parse::<u32>().ok();
+        } else if let Some(cmd) = line.strip_prefix('c') {
+            current_cmd = cmd.trim().to_string();
+        } else if let Some(name) = line.strip_prefix('n') {
+            if let Some(pid) = current_pid {
+                if let Some((bind_addr, port)) = split_host_port(name.trim()) {
+                    out.push((pid, current_cmd.clone(), bind_addr, port));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Splits `127.0.0.1:3306`, `[::1]:8080`, `*:5173`, `198.18.0.1:51174` into `(host, port)`.
+pub fn split_host_port(raw: &str) -> Option<(String, u16)> {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (host, port_str) = rest.split_once("]:")?;
+        let port = port_str.parse::<u16>().ok()?;
+        return Some((host.to_string(), port));
+    }
+    // nettop IPv6 format uses `.` before port like `::1.51174` or `fe80::1.5353`
+    if trimmed.matches(':').count() > 1 {
+        let (host, port_str) = trimmed.rsplit_once('.')?;
+        let port = port_str.parse::<u16>().ok()?;
+        return Some((host.to_string(), port));
+    }
+    let (host, port_str) = trimmed.rsplit_once(':')?;
+    let port = port_str.parse::<u16>().ok()?;
+    let normalized_host = if host == "*" { "0.0.0.0" } else { host };
+    Some((normalized_host.to_string(), port))
+}
+
+pub(super) fn parse_macos_firewall_apps(output: &str) -> Vec<FirewallBlockedApp> {
+    let mut apps = Vec::new();
+    let mut pending_path: Option<String> = None;
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if let Some((_, rhs)) = line.split_once(" : ") {
+            let path = rhs.trim();
+            if path.starts_with('/') {
+                pending_path = Some(path.to_string());
+                continue;
+            }
+        }
+        if let Some(path) = pending_path.as_ref() {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("block incoming") || lower.contains("allow incoming") {
+                let is_blocked = lower.contains("block incoming");
+                let name = Path::new(path)
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("未知应用")
+                    .to_string();
+                apps.push(FirewallBlockedApp {
+                    name,
+                    path: path.clone(),
+                    is_blocked,
+                });
+                pending_path = None;
+            }
+        }
+    }
+
+    apps.sort_by(|a, b| {
+        b.is_blocked.cmp(&a.is_blocked).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
+    });
+    apps
+}
+
+pub(super) fn parse_scutil_dns(raw: &str) -> Vec<String> {
+    let mut servers = Vec::new();
+    let mut seen = HashSet::new();
+    let mut in_resolver = false;
+    let mut is_mdns = false;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("resolver #") {
+            in_resolver = true;
+            is_mdns = false;
+            continue;
+        }
+        if !in_resolver {
+            continue;
+        }
+        if trimmed.starts_with("options") && trimmed.contains("mdns") {
+            is_mdns = true;
+            continue;
+        }
+        if is_mdns {
+            continue;
+        }
+        if trimmed.starts_with("nameserver[") {
+            if let Some((_, rhs)) = trimmed.split_once(':') {
+                let ip = rhs.trim();
+                if !ip.is_empty() && seen.insert(ip.to_string()) {
+                    servers.push(ip.to_string());
+                }
+            }
+        }
+    }
+    servers
+}
+
+pub(super) fn parse_ifconfig_interfaces(raw: &str) -> Vec<NetworkInterfaceInfo> {
+    let mut out = Vec::new();
+    let mut current: Option<NetworkInterfaceInfo> = None;
+
+    let flush = |cur: &mut Option<NetworkInterfaceInfo>, dest: &mut Vec<NetworkInterfaceInfo>| {
+        if let Some(info) = cur.take() {
+            let interested = info.name.starts_with("en")
+                || info.name.starts_with("utun")
+                || info.name.starts_with("bridge")
+                || info.name == "lo0";
+            if interested && (info.ipv4.is_some() || info.ipv6.is_some() || info.status == "active")
+            {
+                dest.push(info);
+            }
+        }
+    };
+
+    for line in raw.lines() {
+        if !line.starts_with('\t') && !line.starts_with(' ') {
+            if let Some((name, _)) = line.split_once(':') {
+                let clean = name.trim();
+                if !clean.is_empty() {
+                    flush(&mut current, &mut out);
+                    current = Some(NetworkInterfaceInfo {
+                        name: clean.to_string(),
+                        ipv4: None,
+                        ipv6: None,
+                        status: "inactive".to_string(),
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(ref mut info) = current else {
+            continue;
+        };
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("inet ") {
+            if let Some(ip) = rest.split_whitespace().next() {
+                info.ipv4 = Some(ip.to_string());
+                if info.name.starts_with("utun") || info.name == "lo0" {
+                    info.status = "active".to_string();
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("inet6 ") {
+            if let Some(raw_ip) = rest.split_whitespace().next() {
+                let ip = raw_ip.split('%').next().unwrap_or(raw_ip);
+                let is_link_local = ip.starts_with("fe80:");
+                if info.ipv6.is_none()
+                    || (!is_link_local
+                        && info.ipv6.as_deref().is_some_and(|v| v.starts_with("fe80:")))
+                {
+                    info.ipv6 = Some(ip.to_string());
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("status:") {
+            let st = rest.trim().to_ascii_lowercase();
+            if st == "active" {
+                info.status = "active".to_string();
+            }
+        }
+    }
+    flush(&mut current, &mut out);
+    out
+}
+
+pub(super) fn parse_hosts_entries(raw: &str) -> Vec<HostsFileEntry> {
+    let mut entries = Vec::new();
+    for line in raw.lines() {
+        let stripped = line.split('#').next().unwrap_or("").trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let mut parts = stripped.split_whitespace();
+        let Some(ip) = parts.next() else {
+            continue;
+        };
+        let hostnames: Vec<String> = parts.map(ToString::to_string).collect();
+        if hostnames.is_empty() {
+            continue;
+        }
+        let trivial = (ip == "127.0.0.1" && hostnames == ["localhost"])
+            || (ip == "::1" && hostnames == ["localhost"])
+            || (ip == "255.255.255.255" && hostnames == ["broadcasthost"]);
+        if trivial {
+            continue;
+        }
+        entries.push(HostsFileEntry {
+            ip: ip.to_string(),
+            hostnames,
+        });
+    }
+    entries
+}
