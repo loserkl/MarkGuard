@@ -10,6 +10,9 @@ import type {
   FirewallBlockedApp,
   FirewallRuleSuggestion,
   HardwareProfile,
+  HotUpdateCheckResult,
+  HotUpdateManifest,
+  HotUpdateStatus,
   InstalledAppSummary,
   InstallerPackageItem,
   LaptopToolResult,
@@ -103,5 +106,11 @@ export const guardApi = {
     invoke<ProcessInspectDetails>('inspect_process_details', { pid }),
   setClamshellKeepAwake: (enabled: boolean, durationMinutes: number | null = null) =>
     invoke<BatteryPowerSnapshot>('set_clamshell_keep_awake', { enabled, durationMinutes }),
-  scanInstallerPackages: () => invoke<InstallerPackageItem[]>('scan_installer_packages')
+  scanInstallerPackages: () => invoke<InstallerPackageItem[]>('scan_installer_packages'),
+  getHotUpdateStatus: () => invoke<HotUpdateStatus>('get_hot_update_status'),
+  checkHotUpdate: () => invoke<HotUpdateCheckResult>('check_hot_update'),
+  applyHotUpdate: (manifest: HotUpdateManifest) =>
+    invoke<HotUpdateStatus>('apply_hot_update', { manifest }),
+  rollbackHotUpdate: () => invoke<HotUpdateStatus>('rollback_hot_update'),
+  openReleasePage: (url: string) => invoke<void>('open_release_page', { url })
 }

@@ -4,9 +4,12 @@ import {
   Bell,
   CheckCircle2,
   Database,
+  Download,
+  ExternalLink,
   FolderOpen,
   Gauge,
   Palette,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -14,7 +17,13 @@ import {
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
 import { formatGlobalHotkeyLabel, OPEN_IN_FM_LABEL } from '../lib/platform'
-import type { AppPreferences, SelfDiagnostics } from '../lib/types'
+import type {
+  AppPreferences,
+  HotUpdateCheckResult,
+  HotUpdateManifest,
+  HotUpdateStatus,
+  SelfDiagnostics
+} from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -31,17 +40,32 @@ const CATEGORIES: { id: SettingsCategory; label: string; title: string }[] = [
   { id: 'storage', label: '存储与关于', title: '存储与关于' }
 ]
 
+type UpdateUiState =
+  | { phase: 'idle' }
+  | { phase: 'checking' }
+  | { phase: 'up_to_date'; result: HotUpdateCheckResult }
+  | { phase: 'hot_available'; result: HotUpdateCheckResult; manifest: HotUpdateManifest }
+  | { phase: 'full_required'; result: HotUpdateCheckResult }
+  | { phase: 'applying'; targetVersion: string }
+  | { phase: 'error'; message: string }
+
 interface SettingsModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   prefs: AppPreferences
   diagnostics: SelfDiagnostics | null
+  hotUpdateStatus: HotUpdateStatus | null
   launchAtLogin: boolean
   onSavePrefs: (next: AppPreferences) => Promise<void>
   onToggleLaunchAtLogin: (enabled: boolean) => Promise<void>
+  onCheckHotUpdate: () => Promise<HotUpdateCheckResult>
+  onApplyHotUpdate: (manifest: HotUpdateManifest) => Promise<HotUpdateStatus>
+  onRollbackHotUpdate: () => Promise<HotUpdateStatus>
+  onOpenReleasePage: (url: string) => Promise<void>
   onResetPrefs: () => Promise<void>
   onRevealPath: (path: string) => void
   onOpenAudit: () => void
+  onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 function CategoryIcon({ id, active }: { id: SettingsCategory; active: boolean }) {
@@ -63,16 +87,78 @@ export function SettingsModal({
   onOpenChange,
   prefs,
   diagnostics,
+  hotUpdateStatus,
   launchAtLogin,
   onSavePrefs,
   onToggleLaunchAtLogin,
+  onCheckHotUpdate,
+  onApplyHotUpdate,
+  onRollbackHotUpdate,
+  onOpenReleasePage,
   onResetPrefs,
   onRevealPath,
-  onOpenAudit
+  onOpenAudit,
+  onNotify
 }: SettingsModalProps) {
   const [category, setCategory] = useState<SettingsCategory>('appearance')
   const [confirmReset, setConfirmReset] = useState(false)
+  const [confirmRollback, setConfirmRollback] = useState(false)
   const [busyLogin, setBusyLogin] = useState(false)
+  const [updateState, setUpdateState] = useState<UpdateUiState>({ phase: 'idle' })
+
+  const handleCheckUpdate = async () => {
+    setUpdateState({ phase: 'checking' })
+    try {
+      const result = await onCheckHotUpdate()
+      if (result.status === 'hot_available' && result.manifest) {
+        setUpdateState({ phase: 'hot_available', result, manifest: result.manifest })
+      } else if (result.status === 'full_required') {
+        setUpdateState({ phase: 'full_required', result })
+      } else {
+        setUpdateState({ phase: 'up_to_date', result })
+      }
+    } catch (err) {
+      const message =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : String(err)
+      setUpdateState({ phase: 'error', message })
+    }
+  }
+
+  const handleApplyUpdate = async (manifest: HotUpdateManifest) => {
+    setUpdateState({ phase: 'applying', targetVersion: manifest.version })
+    try {
+      await onApplyHotUpdate(manifest)
+      onNotify('ok', `已更新至 v${manifest.version}，正在重载界面…`)
+      window.setTimeout(() => {
+        window.location.reload()
+      }, 350)
+    } catch (err) {
+      const message =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : String(err)
+      setUpdateState({ phase: 'error', message })
+    }
+  }
+
+  const handleRollbackBundle = async () => {
+    try {
+      await onRollbackHotUpdate()
+      setConfirmRollback(false)
+      onNotify('info', '已回滚至内置版本，正在重载界面…')
+      window.setTimeout(() => {
+        window.location.reload()
+      }, 350)
+    } catch (err) {
+      const message =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : String(err)
+      onNotify('danger', message)
+    }
+  }
 
   const handleLaunchToggle = async (enabled: boolean) => {
     setBusyLogin(true)
@@ -524,6 +610,131 @@ export function SettingsModal({
                     )}
 
                     {diagnostics && (
+                      <div className="rounded-md border border-line bg-card px-3.5 py-3 space-y-2.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-medium text-ink-primary">应用热更新</span>
+                            <span className="font-num text-ink-secondary">
+                              v{hotUpdateStatus?.activeVersion ?? diagnostics.version}
+                            </span>
+                            <Badge tone={hotUpdateStatus?.usingHotBundle ? 'accent' : 'neutral'}>
+                              {hotUpdateStatus?.usingHotBundle ? '热更新生效中' : '内置版本'}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {hotUpdateStatus?.usingHotBundle && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={updateState.phase === 'applying'}
+                                onClick={() => setConfirmRollback(true)}
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                回滚内置版本
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={
+                                updateState.phase === 'checking' || updateState.phase === 'applying'
+                              }
+                              onClick={() => void handleCheckUpdate()}
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${
+                                  updateState.phase === 'checking' ? 'animate-spin' : ''
+                                }`}
+                                strokeWidth={1.75}
+                              />
+                              {updateState.phase === 'checking' ? '检查中…' : '检查更新'}
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="text-2xs text-ink-tertiary">
+                          仅在手动点击「检查更新」时访问 Gitee Releases，默认保持纯本地零外联。热更新包经 Ed25519 签名校验，不改动系统应用签名。
+                        </div>
+
+                        {updateState.phase === 'up_to_date' && (
+                          <div className="rounded-sm border border-line-hairline bg-stage px-2.5 py-2 text-2xs text-ink-secondary flex items-center justify-between gap-2">
+                            <span>
+                              {updateState.result.notes || `当前 v${updateState.result.currentVersion} 已是最新版本`}
+                            </span>
+                            <Badge tone="safe">已最新</Badge>
+                          </div>
+                        )}
+
+                        {updateState.phase === 'hot_available' && (
+                          <div className="rounded-sm border border-accent-bd bg-accent-soft px-3 py-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="font-medium text-ink-primary font-num">
+                                发现热更新 v{updateState.result.latestVersion}
+                                {updateState.result.bundleSize
+                                  ? ` · ${formatBytes(updateState.result.bundleSize)}`
+                                  : ''}
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => void handleApplyUpdate(updateState.manifest)}
+                              >
+                                <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                立即热更新
+                              </Button>
+                            </div>
+                            {updateState.result.notes && (
+                              <div className="text-2xs text-ink-secondary whitespace-pre-line">
+                                {updateState.result.notes}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {updateState.phase === 'applying' && (
+                          <div className="rounded-sm border border-accent-bd bg-accent-soft px-3 py-2 text-2xs text-ink-primary font-num">
+                            正在下载并校验 Ed25519 签名（v{updateState.targetVersion}）…
+                          </div>
+                        )}
+
+                        {updateState.phase === 'full_required' && (
+                          <div className="rounded-sm border border-warn-bd bg-warn-soft px-3 py-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-ink-primary font-medium font-num">
+                                发现主版本 v{updateState.result.latestVersion}（需安装完整更新包）
+                              </div>
+                              {updateState.result.releaseUrl && (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    if (updateState.result.releaseUrl) {
+                                      void onOpenReleasePage(updateState.result.releaseUrl)
+                                    }
+                                  }}
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  前往下载页面
+                                </Button>
+                              )}
+                            </div>
+                            {updateState.result.notes && (
+                              <div className="text-2xs text-ink-secondary whitespace-pre-line">
+                                {updateState.result.notes}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {updateState.phase === 'error' && (
+                          <div className="rounded-sm border border-danger-bd bg-danger-soft px-3 py-2 text-2xs text-danger">
+                            {updateState.message}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {diagnostics && (
                       <div className="rounded-md border border-line bg-card divide-y divide-line-hairline px-3.5">
                         <div className="flex items-center justify-between gap-3 py-3">
                           <div className="min-w-0">
@@ -590,6 +801,15 @@ export function SettingsModal({
           setConfirmReset(false)
         }}
         onCancel={() => setConfirmReset(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmRollback}
+        title="确认回滚至内置版本"
+        description="将停用当前加载的热更新前端资源包，并立即重载恢复为安装包自带的内置界面。"
+        confirmLabel="立即回滚"
+        onConfirm={handleRollbackBundle}
+        onCancel={() => setConfirmRollback(false)}
       />
     </>
   )

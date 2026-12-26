@@ -6,6 +6,7 @@ pub mod quarantine;
 pub mod services;
 pub mod storage;
 pub mod tray;
+pub mod updater;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +33,8 @@ pub fn run() {
         }
     };
 
+    let hot_updater = Arc::new(updater::HotUpdateManager::initialize());
+    let protocol_updater = Arc::clone(&hot_updater);
     let sentinel_svc = Arc::clone(&services);
     let tray_svc = Arc::clone(&services);
     let win_svc = Arc::clone(&services);
@@ -39,7 +42,21 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .manage(services)
+        .manage(hot_updater)
+        .register_uri_scheme_protocol(updater::PROTOCOL_SCHEME, move |ctx, request| {
+            updater::handle_protocol_request(ctx.app_handle(), &protocol_updater, request)
+        })
         .setup(move |app| {
+            if let Some(base_cfg) = app.config().app.windows.first() {
+                #[allow(unused_mut)]
+                let mut win_cfg = base_cfg.clone();
+                #[cfg(not(dev))]
+                {
+                    win_cfg.url = updater::webview_protocol_url()
+                        .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+                }
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?.build()?;
+            }
             #[cfg(target_os = "macos")]
             {
                 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
@@ -218,6 +235,11 @@ pub fn run() {
             commands::inspect_process_details,
             commands::set_clamshell_keep_awake,
             commands::scan_installer_packages,
+            commands::get_hot_update_status,
+            commands::check_hot_update,
+            commands::apply_hot_update,
+            commands::rollback_hot_update,
+            commands::open_release_page,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

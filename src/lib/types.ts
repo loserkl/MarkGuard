@@ -561,3 +561,42 @@ export interface LaptopToolResult {
   dockAutohide: boolean | null
   systemMuted: boolean | null
 }
+
+export interface HotUpdateBundleSpec {
+  url: string
+  sha256: string
+  size: number
+  signature: string
+}
+
+export interface HotUpdateManifest {
+  schemaVersion: number
+  version: string
+  minNativeVersion: string
+  publishedAt: string | null
+  notes: string
+  releaseUrl: string | null
+  bundle: HotUpdateBundleSpec | null
+}
+
+export interface HotUpdateStatus {
+  nativeVersion: string
+  activeVersion: string
+  usingHotBundle: boolean
+  hotBundleInstalledAt: string | null
+  feedRepo: string
+  signingConfigured: boolean
+}
+
+export interface HotUpdateCheckResult {
+  status: 'up_to_date' | 'hot_available' | 'full_required'
+  currentVersion: string
+  nativeVersion: string
+  latestVersion: string
+  minNativeVersion: string | null
+  publishedAt: string | null
+  notes: string
+  releaseUrl: string | null
+  bundleSize: number | null
+  manifest: HotUpdateManifest | null
+}

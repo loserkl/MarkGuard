@@ -15,6 +15,8 @@ import type {
   DuplicateScanSnapshot,
   FirewallBlockedApp,
   HardwareProfile,
+  HotUpdateManifest,
+  HotUpdateStatus,
   InstalledAppSummary,
   InstallerPackageItem,
   NavView,
@@ -160,6 +162,7 @@ export function App() {
   const [events, setEvents] = useState<SentinelEvent[]>([])
   const [rollbackRecords, setRollbackRecords] = useState<RollbackRecord[]>([])
   const [diagnostics, setDiagnostics] = useState<SelfDiagnostics | null>(null)
+  const [hotUpdateStatus, setHotUpdateStatus] = useState<HotUpdateStatus | null>(null)
 
   const [loadingProcesses, setLoadingProcesses] = useState(false)
   const [loadingBattery, setLoadingBattery] = useState(false)
@@ -260,12 +263,14 @@ export function App() {
 
   const loadSettingsMeta = useCallback(async () => {
     try {
-      const [diag, login] = await Promise.all([
+      const [diag, login, upd] = await Promise.all([
         guardApi.getSelfDiagnostics(),
-        guardApi.getLaunchAtLogin()
+        guardApi.getLaunchAtLogin(),
+        guardApi.getHotUpdateStatus()
       ])
       setDiagnostics(diag)
       setLaunchAtLogin(login)
+      setHotUpdateStatus(upd)
     } catch {
       // Non-fatal
     }
@@ -1570,12 +1575,26 @@ export function App() {
               }}
               prefs={prefs}
               diagnostics={diagnostics}
+              hotUpdateStatus={hotUpdateStatus}
               launchAtLogin={launchAtLogin}
               onSavePrefs={handleSavePrefs}
               onToggleLaunchAtLogin={handleToggleLaunchAtLogin}
+              onCheckHotUpdate={() => guardApi.checkHotUpdate()}
+              onApplyHotUpdate={async (manifest: HotUpdateManifest) => {
+                const next = await guardApi.applyHotUpdate(manifest)
+                setHotUpdateStatus(next)
+                return next
+              }}
+              onRollbackHotUpdate={async () => {
+                const next = await guardApi.rollbackHotUpdate()
+                setHotUpdateStatus(next)
+                return next
+              }}
+              onOpenReleasePage={(url) => guardApi.openReleasePage(url)}
               onResetPrefs={handleResetPrefs}
               onRevealPath={handleRevealPath}
               onOpenAudit={() => navigateTo('audit')}
+              onNotify={notify}
             />
           </Suspense>
         )}

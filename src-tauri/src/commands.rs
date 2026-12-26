@@ -13,6 +13,7 @@ use crate::domain::models::{
     SystemOverview, WeeklyNetworkStats,
 };
 use crate::services::{actions, GuardServices};
+use crate::updater::{HotUpdateCheckResult, HotUpdateManager, HotUpdateManifest, HotUpdateStatus};
 
 type CmdResult<T> = Result<T, IpcErrorPayload>;
 
@@ -624,5 +625,45 @@ pub async fn scan_installer_packages(
             code: "JOIN_ERROR",
             message: format!("扫描安装包任务中断: {e}"),
         })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub fn get_hot_update_status(
+    updater: State<'_, Arc<HotUpdateManager>>,
+) -> CmdResult<HotUpdateStatus> {
+    Ok(updater.status())
+}
+
+#[tauri::command]
+pub async fn check_hot_update(
+    updater: State<'_, Arc<HotUpdateManager>>,
+) -> CmdResult<HotUpdateCheckResult> {
+    let mgr = Arc::clone(&updater);
+    mgr.check_for_updates().await.map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn apply_hot_update(
+    updater: State<'_, Arc<HotUpdateManager>>,
+    manifest: HotUpdateManifest,
+) -> CmdResult<HotUpdateStatus> {
+    let mgr = Arc::clone(&updater);
+    mgr.apply_hot_update(manifest)
+        .await
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub fn rollback_hot_update(
+    updater: State<'_, Arc<HotUpdateManager>>,
+) -> CmdResult<HotUpdateStatus> {
+    updater.rollback_to_builtin().map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub fn open_release_page(updater: State<'_, Arc<HotUpdateManager>>, url: String) -> CmdResult<()> {
+    updater
+        .open_release_page(&url)
         .map_err(IpcErrorPayload::from)
 }
