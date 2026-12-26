@@ -79,8 +79,13 @@ interface StartupViewProps {
   onDisableOrphanStartups: (itemIds: string[]) => Promise<void>
   onQuarantineResidues: (appName: string, paths: string[]) => Promise<boolean>
   onToggleTrustedLabel: (label: string) => Promise<void>
-  onStopAppGroup: (appName: string, pids: number[], force: boolean) => Promise<void>
-  onOpenAppBundle: (appPath: string) => void
+  onStopAppGroup: (
+    appName: string,
+    pids: number[],
+    force: boolean,
+    silent?: boolean
+  ) => Promise<void>
+  onOpenAppBundle: (appPath: string, silent?: boolean) => Promise<boolean> | void
   onOpenSystemPane: (pane: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -171,7 +176,12 @@ export function StartupView({
     if (!initialSubTab && !initialStartupId && !initialFilter) { return }
     if (initialSubTab) {
       setTab(initialSubTab)
-      if (initialSubTab === 'apps' && installedApps.length === 0) { onRefreshApps() }
+      if (
+        (initialSubTab === 'apps' || initialSubTab === 'profiles') &&
+        installedApps.length === 0
+      ) {
+        onRefreshApps()
+      }
       if (initialSubTab === 'residue' && residueGroups.length === 0) { onScanResidues() }
     } else if (initialStartupId || initialFilter) {
       setTab('startup')
@@ -405,7 +415,7 @@ export function StartupView({
     setBusy(true)
     try {
       for (const g of selectedPurgeGroups) {
-        await onStopAppGroup(g.displayName, g.pids, false)
+        await onStopAppGroup(g.displayName, g.pids, false, true)
       }
       setPurgeSelection({})
       setConfirmBatchPurge(false)
@@ -424,10 +434,18 @@ export function StartupView({
     }
     setBusyBatchLaunch(true)
     try {
+      let launchedCount = 0
       for (const item of pendingLaunchApps) {
-        onOpenAppBundle(item.appPath)
+        const res = await onOpenAppBundle(item.appPath, true)
+        if (res !== false) {
+          launchedCount += 1
+        }
       }
-      onNotify('ok', `已一键启动 ${pendingLaunchApps.length} 款开工常用应用`)
+      if (launchedCount > 0) {
+        onNotify('ok', `已一键启动 ${launchedCount} 款开工常用应用`)
+      } else {
+        onNotify('danger', '未能启动所选应用，请检查应用路径是否有效')
+      }
     } finally {
       setBusyBatchLaunch(false)
     }

@@ -596,17 +596,28 @@ pub fn normalize_app_match_token(raw: &str) -> String {
                 }
             }
         }
-        let cleaned = seg
-            .replace("usersetup", "")
-            .replace("setup", "")
-            .replace("installer", "")
-            .replace("mac", "");
-        let token = if cleaned.is_empty() {
-            seg.to_string()
-        } else {
-            cleaned
-        };
-        if token.chars().count() >= 1 && !noise.contains(&token.as_str()) {
+        let mut token = seg.to_string();
+        for suffix in [
+            "usersetup",
+            "installer",
+            "install",
+            "setup",
+            "macos",
+            "mac",
+            "win64",
+            "win32",
+            "win",
+        ] {
+            if let Some(stem) = token.strip_suffix(suffix) {
+                let stem_chars = stem.chars().count();
+                let is_cjk = !stem.is_ascii();
+                if stem_chars >= 3 || (is_cjk && stem_chars >= 1) {
+                    token = stem.to_string();
+                    break;
+                }
+            }
+        }
+        if !token.is_empty() && !noise.contains(&token.as_str()) {
             kept.push(token);
         }
     }
@@ -740,6 +751,7 @@ mod tests {
                 "Node.js".to_string(),
                 "C:\\Program Files\\nodejs\\node.exe".to_string(),
             ),
+            ("Maccy".to_string(), "/Applications/Maccy.app".to_string()),
         ];
         assert_eq!(
             match_installer_to_installed_app("WeChatMac-4.0.dmg", &installed).map(|(n, _)| n),
@@ -753,6 +765,14 @@ mod tests {
         assert_eq!(
             match_installer_to_installed_app("node-v22.12.0-x64.msi", &installed).map(|(n, _)| n),
             Some("Node.js".to_string())
+        );
+        assert_eq!(
+            match_installer_to_installed_app("Maccy-2.1.0.dmg", &installed).map(|(n, _)| n),
+            Some("Maccy".to_string())
+        );
+        assert_eq!(
+            match_installer_to_installed_app("Cyberduck-9.0.dmg", &installed),
+            None
         );
         assert_eq!(
             match_installer_to_installed_app("UnknownApp-1.0.dmg", &installed),

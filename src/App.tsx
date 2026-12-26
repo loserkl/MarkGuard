@@ -788,15 +788,22 @@ export function App() {
     }
   }
 
-  const handleStopAppGroup = async (appName: string, pids: number[], force: boolean) => {
+  const handleStopAppGroup = async (
+    appName: string,
+    pids: number[],
+    force: boolean,
+    silent = false
+  ) => {
     try {
       const [stopped, skipped] = await guardApi.stopAppGroup(pids, force)
-      notify(
-        'ok',
-        skipped > 0
-          ? `已退出「${appName}」的 ${stopped} 个进程（跳过 ${skipped} 个系统保护进程）`
-          : `已退出「${appName}」的全部 ${stopped} 个进程`
-      )
+      if (!silent) {
+        notify(
+          'ok',
+          skipped > 0
+            ? `已退出「${appName}」的 ${stopped} 个进程（跳过 ${skipped} 个系统保护进程）`
+            : `已退出「${appName}」的全部 ${stopped} 个进程`
+        )
+      }
       await loadProcesses(true)
       if (view === 'overview') { await loadOverview(false) }
     } catch (err) {
@@ -925,12 +932,16 @@ export function App() {
     await handleRunLaptopTool(actionId)
   }
 
-  const handleOpenAppBundle = async (appPath: string) => {
+  const handleOpenAppBundle = async (appPath: string, silent = false): Promise<boolean> => {
     try {
       await guardApi.openAppBundle(appPath)
-      notify('ok', '正在启动应用')
+      if (!silent) {
+        notify('ok', '正在启动应用')
+      }
+      return true
     } catch (err) {
       notify('danger', extractErrorMessage(err))
+      return false
     }
   }
 
@@ -1474,7 +1485,7 @@ export function App() {
                 onQuarantineResidues={handleQuarantineResidues}
                 onToggleTrustedLabel={handleToggleTrustedLabel}
                 onStopAppGroup={handleStopAppGroup}
-                onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
+                onOpenAppBundle={(p, silent) => handleOpenAppBundle(p, silent)}
                 onOpenSystemPane={handleOpenSystemPane}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}

@@ -52,17 +52,37 @@ impl MacOsPlatform {
     }
 
     pub(super) fn get_battery_power_cached_impl(&self, max_age_secs: u64) -> BatteryPowerSnapshot {
-        if let Ok(cache) = self.battery_cache.lock() {
+        let prev_policy = if let Ok(cache) = self.battery_cache.lock() {
             if let Some((at, ref snap)) = *cache {
                 if at.elapsed() < Duration::from_secs(max_age_secs) {
                     return snap.clone();
                 }
+                Some((
+                    snap.battery_display_sleep_mins,
+                    snap.ac_display_sleep_mins,
+                    snap.low_power_mode,
+                    snap.power_nap,
+                    snap.system_sleep_mins,
+                    snap.clamshell_keep_awake,
+                ))
+            } else {
+                None
             }
-        }
+        } else {
+            None
+        };
         // Lightweight refresh: only ioreg (skip pmset policy/therm on routine ticks)
         let ioreg_out = Self::run_cmd("/usr/sbin/ioreg", &["-rw0", "-c", "AppleSmartBattery"])
             .unwrap_or_default();
-        let snap = parse_macos_battery(&ioreg_out, "");
+        let mut snap = parse_macos_battery(&ioreg_out, "");
+        if let Some((bat_disp, ac_disp, lpm, pnap, sys_sleep, clamshell)) = prev_policy {
+            snap.battery_display_sleep_mins = bat_disp;
+            snap.ac_display_sleep_mins = ac_disp;
+            snap.low_power_mode = lpm;
+            snap.power_nap = pnap;
+            snap.system_sleep_mins = sys_sleep;
+            snap.clamshell_keep_awake = clamshell;
+        }
         if let Ok(mut cache) = self.battery_cache.lock() {
             *cache = Some((Instant::now(), snap.clone()));
         }

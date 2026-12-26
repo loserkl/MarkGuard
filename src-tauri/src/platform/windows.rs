@@ -595,6 +595,36 @@ impl PlatformProbe for WindowsPlatform {
                 "仅支持启动 .exe 或 .lnk 快捷方式".to_string(),
             ));
         }
+        let canon_lower = canonical.to_string_lossy().to_ascii_lowercase();
+        if let Ok(windir) = std::env::var("WINDIR") {
+            let win_lower = windir.to_ascii_lowercase();
+            if !win_lower.is_empty() && canon_lower.starts_with(&win_lower) {
+                return Err(GuardError::ProtectedResource(
+                    "安全限制：禁止直接启动系统目录下的可执行文件".to_string(),
+                ));
+            }
+        }
+        let allowed_roots: Vec<PathBuf> = [
+            std::env::var("ProgramFiles").ok().map(PathBuf::from),
+            std::env::var("ProgramFiles(x86)").ok().map(PathBuf::from),
+            std::env::var("LOCALAPPDATA").ok().map(PathBuf::from),
+            std::env::var("APPDATA")
+                .ok()
+                .map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu")),
+            std::env::var("ProgramData")
+                .ok()
+                .map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu")),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
+        let allowed = allowed_roots.iter().any(|root| canonical.starts_with(root));
+        if !allowed {
+            return Err(GuardError::UnsafePath(
+                "安全限制：仅允许启动系统或用户应用目录下的程序".to_string(),
+            ));
+        }
         if ext == "lnk" {
             Command::new("explorer")
                 .arg(&canonical)
@@ -866,8 +896,28 @@ fn resolve_win_app_exe(display_icon: &str, install_location: &str) -> String {
     if cleaned_icon.to_ascii_lowercase().ends_with(".exe") && Path::new(cleaned_icon).is_file() {
         return cleaned_icon.to_string();
     }
-    if !install_location.trim().is_empty() {
-        return install_location.trim().to_string();
+    let dir = Path::new(install_location.trim());
+    if !install_location.trim().is_empty() && dir.is_dir() {
+        let mut best: Option<(u64, String)> = None;
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if !fname.ends_with(".exe") || fname.contains("unins") || fname.contains("卸载") {
+                    continue;
+                }
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                if best.as_ref().map(|(s, _)| size > *s).unwrap_or(true) {
+                    best = Some((size, path.to_string_lossy().into_owned()));
+                }
+            }
+        }
+        if let Some((_, exe)) = best {
+            return exe;
+        }
     }
     String::new()
 }
