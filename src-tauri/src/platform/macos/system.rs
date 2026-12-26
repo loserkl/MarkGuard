@@ -11,7 +11,150 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     BatteryPowerSnapshot, HardwareProfile, PeripheralBatteryInfo, SleepAssertion,
 };
-use crate::platform::PlatformProbe;
+use crate::platform::{ClamshellDisplayState, PlatformProbe};
+
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOServiceMatching(name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    fn IOServiceGetMatchingService(main_port: u32, matching: *mut std::ffi::c_void) -> u32;
+    fn IORegistryEntryCreateCFProperty(
+        entry: u32,
+        key: *const std::ffi::c_void,
+        allocator: *const std::ffi::c_void,
+        options: u32,
+    ) -> *const std::ffi::c_void;
+    fn IOObjectRelease(object: u32) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFStringCreateWithBytes(
+        alloc: *const std::ffi::c_void,
+        bytes: *const u8,
+        num_bytes: isize,
+        encoding: u32,
+        is_external_representation: u8,
+    ) -> *const std::ffi::c_void;
+    fn CFGetTypeID(cf: *const std::ffi::c_void) -> usize;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(boolean: *const std::ffi::c_void) -> u8;
+    fn CFRelease(cf: *const std::ffi::c_void);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGGetOnlineDisplayList(
+        max_displays: u32,
+        online_displays: *mut u32,
+        display_count: *mut u32,
+    ) -> i32;
+    fn CGDisplayIsBuiltin(display: u32) -> i32;
+    fn CGDisplayIsActive(display: u32) -> i32;
+    fn CGDisplayIsAsleep(display: u32) -> i32;
+    fn CGMainDisplayID() -> u32;
+}
+
+const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+fn native_is_clamshell_closed() -> Option<bool> {
+    let key = b"AppleClamshellState";
+    let (entry, cf_key, prop) = unsafe {
+        let matching = IOServiceMatching(c"IOPMrootDomain".as_ptr());
+        if matching.is_null() {
+            return None;
+        }
+        // IOServiceGetMatchingService consumes `matching`; do not CFRelease it.
+        let entry = IOServiceGetMatchingService(0, matching);
+        if entry == 0 {
+            return None;
+        }
+        let cf_key = CFStringCreateWithBytes(
+            std::ptr::null(),
+            key.as_ptr(),
+            key.len() as isize,
+            K_CF_STRING_ENCODING_UTF8,
+            0,
+        );
+        if cf_key.is_null() {
+            IOObjectRelease(entry);
+            return None;
+        }
+        let prop = IORegistryEntryCreateCFProperty(entry, cf_key, std::ptr::null(), 0);
+        (entry, cf_key, prop)
+    };
+    let result = if !prop.is_null() {
+        unsafe {
+            if CFGetTypeID(prop) == CFBooleanGetTypeID() {
+                Some(CFBooleanGetValue(prop) != 0)
+            } else {
+                None
+            }
+        }
+    } else {
+        None
+    };
+    unsafe {
+        if !prop.is_null() {
+            CFRelease(prop);
+        }
+        CFRelease(cf_key);
+        IOObjectRelease(entry);
+    }
+    result
+}
+
+fn native_query_display_topology() -> (bool, bool) {
+    let mut displays = [0u32; 16];
+    let mut count: u32 = 0;
+    let status =
+        unsafe { CGGetOnlineDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count) };
+    let mut saw_builtin = false;
+    let mut builtin_awake = false;
+    let mut has_external = false;
+    if status == 0 {
+        let len = (count as usize).min(displays.len());
+        for &display_id in &displays[..len] {
+            let is_builtin = unsafe { CGDisplayIsBuiltin(display_id) != 0 };
+            if is_builtin {
+                saw_builtin = true;
+                if unsafe { CGDisplayIsAsleep(display_id) == 0 } {
+                    builtin_awake = true;
+                }
+            } else if unsafe { CGDisplayIsActive(display_id) != 0 } {
+                has_external = true;
+            }
+        }
+    }
+    if !saw_builtin {
+        let main_id = unsafe { CGMainDisplayID() };
+        if main_id != 0
+            && unsafe { CGDisplayIsBuiltin(main_id) != 0 }
+            && unsafe { CGDisplayIsAsleep(main_id) == 0 }
+        {
+            builtin_awake = true;
+        }
+    }
+    (builtin_awake, has_external)
+}
+
+pub fn parse_ioreg_clamshell_closed(raw: &str) -> Option<bool> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let Some((lhs, rhs)) = trimmed.split_once(" = ") else {
+            continue;
+        };
+        if lhs.trim().trim_matches('"') == "AppleClamshellState" {
+            let val = rhs.trim();
+            if val.eq_ignore_ascii_case("yes") || val.eq_ignore_ascii_case("true") {
+                return Some(true);
+            }
+            if val.eq_ignore_ascii_case("no") || val.eq_ignore_ascii_case("false") {
+                return Some(false);
+            }
+        }
+    }
+    None
+}
 
 impl MacOsPlatform {
     pub(super) fn get_battery_power_impl(&self) -> BatteryPowerSnapshot {
@@ -49,6 +192,35 @@ impl MacOsPlatform {
             *cache = None;
         }
         Ok(enabled)
+    }
+
+    pub(super) fn is_clamshell_keep_awake_active_impl(&self) -> bool {
+        if let Ok(cache) = self.battery_cache.lock() {
+            if let Some((_, ref snap)) = *cache {
+                if let Some(flag) = snap.clamshell_keep_awake {
+                    return flag;
+                }
+            }
+        }
+        let global_out = Self::run_cmd("/usr/bin/pmset", &["-g"]).unwrap_or_default();
+        parse_pmset_sleep_disabled(&global_out) == Some(true)
+    }
+
+    pub(super) fn query_clamshell_display_state_impl(&self) -> Option<ClamshellDisplayState> {
+        let lid_closed = native_is_clamshell_closed().or_else(|| {
+            let raw = Self::run_cmd(
+                "/usr/sbin/ioreg",
+                &["-r", "-c", "IOPMrootDomain", "-d", "1"],
+            )
+            .ok()?;
+            parse_ioreg_clamshell_closed(&raw)
+        })?;
+        let (builtin_display_awake, has_external_display) = native_query_display_topology();
+        Some(ClamshellDisplayState {
+            lid_closed,
+            builtin_display_awake,
+            has_external_display,
+        })
     }
 
     pub(super) fn get_battery_power_cached_impl(&self, max_age_secs: u64) -> BatteryPowerSnapshot {
@@ -1300,5 +1472,23 @@ Total number of apps = 3
             Some(false)
         );
         assert_eq!(parse_pmset_sleep_disabled("no matching field"), None);
+    }
+
+    #[test]
+    fn parses_ioreg_clamshell_state_and_queries_native_apis() {
+        assert_eq!(
+            parse_ioreg_clamshell_closed(
+                "  \"AppleClamshellCausesSleep\" = Yes\n  \"AppleClamshellState\" = Yes\n"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            parse_ioreg_clamshell_closed("  \"AppleClamshellState\" = No\n"),
+            Some(false)
+        );
+        assert_eq!(parse_ioreg_clamshell_closed("unrelated"), None);
+        // Smoke-check zero-subprocess IOKit + CoreGraphics probes on host macOS
+        assert!(native_is_clamshell_closed().is_some());
+        let _ = native_query_display_topology();
     }
 }

@@ -43,6 +43,7 @@ interface BatteryViewProps {
     mode: 'display' | 'system'
   ) => Promise<void>
   onSetClamshellKeepAwake?: (enabled: boolean) => Promise<void>
+  onSleepDisplay?: () => void
   onSetLowPowerMode: (enabled: boolean) => Promise<void>
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onOpenSystemPane: (pane: string) => void
@@ -57,6 +58,7 @@ export function BatteryView({
   onOpenWorkspaceProfiles,
   onSetKeepAwake,
   onSetClamshellKeepAwake,
+  onSleepDisplay,
   onSetLowPowerMode,
   onStopProcess,
   onOpenSystemPane,
@@ -516,13 +518,20 @@ export function BatteryView({
                   />
                 </div>
                 {snapshot?.clamshellKeepAwake === true && (
-                  <div className="flex items-center justify-between gap-2 border-t border-warn-bd pt-1.5 text-2xs text-warn">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-warn-bd pt-1.5 text-2xs text-warn">
                     <span>请保持散热通风并建议插电；放入电脑包前务必关闭！</span>
-                    {onOpenWorkspaceProfiles && (
-                      <Button size="sm" variant="secondary" onClick={onOpenWorkspaceProfiles}>
-                        清场腾内存
-                      </Button>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {onSleepDisplay && (
+                        <Button size="sm" variant="secondary" onClick={onSleepDisplay}>
+                          立即息屏
+                        </Button>
+                      )}
+                      {onOpenWorkspaceProfiles && (
+                        <Button size="sm" variant="secondary" onClick={onOpenWorkspaceProfiles}>
+                          清场腾内存
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

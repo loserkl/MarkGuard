@@ -35,6 +35,7 @@ pub fn run() {
     let sentinel_svc = Arc::clone(&services);
     let tray_svc = Arc::clone(&services);
     let win_svc = Arc::clone(&services);
+    let clamshell_svc = Arc::clone(&services);
 
     let builder = tauri::Builder::default()
         .manage(services)
@@ -136,6 +137,22 @@ pub fn run() {
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+            });
+
+            // Clamshell lid-close display guard: zero work when off, ~4µs FFI poll every 400ms when active
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    if !clamshell_svc.is_clamshell_keep_awake_enabled() {
+                        tokio::time::sleep(Duration::from_millis(2500)).await;
+                        continue;
+                    }
+                    let svc = Arc::clone(&clamshell_svc);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        svc.tick_clamshell_display_guard();
+                    })
+                    .await;
+                    tokio::time::sleep(Duration::from_millis(400)).await;
                 }
             });
             Ok(())

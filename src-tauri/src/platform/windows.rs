@@ -850,6 +850,28 @@ impl PlatformProbe for WindowsPlatform {
         let _ = child.wait();
         Ok(())
     }
+
+    fn sleep_display(&self) -> GuardResult<()> {
+        let ps_script = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name 'WinMon' -Namespace 'MavltGuard' -PassThru | Out-Null; [MavltGuard.WinMon]::SendMessage(-1, 0x0112, 0xF170, 2) | Out-Null";
+        let status = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                ps_script,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("触发息屏失败: {e}")))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(GuardError::ProbeFailed("未能触发显示器息屏".to_string()))
+        }
+    }
 }
 
 fn extract_win_binary(cmd: &str) -> Option<String> {

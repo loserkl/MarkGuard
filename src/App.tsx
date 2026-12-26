@@ -1419,6 +1419,7 @@ export function App() {
                 onOpenWorkspaceProfiles={() => jumpToStartup(undefined, undefined, 'profiles')}
                 onSetKeepAwake={handleSetKeepAwake}
                 onSetClamshellKeepAwake={handleSetClamshellKeepAwake}
+                onSleepDisplay={() => void handleRunLaptopTool('sleep_display')}
                 onSetLowPowerMode={handleSetLowPowerMode}
                 onStopProcess={handleStopProcess}
                 onOpenSystemPane={handleOpenSystemPane}

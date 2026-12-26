@@ -24,7 +24,7 @@ use crate::domain::models::{
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
-use crate::platform::{create_platform_probe, PlatformProbe};
+use crate::platform::{create_platform_probe, ClamshellDisplayState, PlatformProbe};
 use crate::quarantine::QuarantineVault;
 use crate::storage::GuardDb;
 
@@ -50,6 +50,73 @@ struct KeepAwakeState {
     child: Option<Child>,
     expires_at: Option<Instant>,
     mode: String,
+}
+
+#[derive(Debug, Default)]
+struct ClamshellGuardTracker {
+    was_lid_closed: bool,
+    confirmed_asleep: bool,
+    retry_count: u8,
+    last_sleep_at: Option<Instant>,
+}
+
+impl ClamshellGuardTracker {
+    fn reset(&mut self) {
+        self.was_lid_closed = false;
+        self.confirmed_asleep = false;
+        self.retry_count = 0;
+        self.last_sleep_at = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClamshellSleepDecision {
+    Noop,
+    InitialLidClose,
+    ReSleepWakeup,
+}
+
+fn decide_clamshell_sleep_action(
+    tracker: &mut ClamshellGuardTracker,
+    state: ClamshellDisplayState,
+    now: Instant,
+) -> ClamshellSleepDecision {
+    if !state.lid_closed || state.has_external_display {
+        tracker.reset();
+        return ClamshellSleepDecision::Noop;
+    }
+    if !tracker.was_lid_closed {
+        return ClamshellSleepDecision::InitialLidClose;
+    }
+    if !state.builtin_display_awake {
+        tracker.confirmed_asleep = true;
+        tracker.retry_count = 0;
+        return ClamshellSleepDecision::Noop;
+    }
+    let elapsed = tracker
+        .last_sleep_at
+        .map(|t| now.saturating_duration_since(t));
+    if tracker.confirmed_asleep {
+        let ready = elapsed
+            .map(|d| d >= Duration::from_millis(800))
+            .unwrap_or(true);
+        if ready {
+            tracker.confirmed_asleep = false;
+            tracker.retry_count = 0;
+            tracker.last_sleep_at = Some(now);
+            return ClamshellSleepDecision::ReSleepWakeup;
+        }
+        return ClamshellSleepDecision::Noop;
+    }
+    let retry_ready = elapsed
+        .map(|d| d >= Duration::from_millis(900))
+        .unwrap_or(true);
+    if tracker.retry_count < 3 && retry_ready {
+        tracker.retry_count = tracker.retry_count.saturating_add(1);
+        tracker.last_sleep_at = Some(now);
+        return ClamshellSleepDecision::ReSleepWakeup;
+    }
+    ClamshellSleepDecision::Noop
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +157,8 @@ pub struct GuardServices {
     startup_cache: Mutex<Option<(Instant, Vec<StartupItem>)>>,
     alert_cooldowns: Mutex<HashMap<String, Instant>>,
     window_visible: AtomicBool,
+    clamshell_enabled: AtomicBool,
+    clamshell_tracker: Mutex<ClamshellGuardTracker>,
 }
 
 impl GuardServices {
@@ -100,8 +169,9 @@ impl GuardServices {
         let db = Arc::new(GuardDb::open(base_dir.join("mavltguard.db"))?);
         let quarantine = Arc::new(QuarantineVault::new(base_dir.join("quarantine"))?);
         let platform = Arc::new(create_platform_probe());
+        let initial_clamshell = platform.is_clamshell_keep_awake_active();
 
-        Ok(Self {
+        let services = Self {
             db,
             quarantine,
             platform,
@@ -117,7 +187,63 @@ impl GuardServices {
             startup_cache: Mutex::new(None),
             alert_cooldowns: Mutex::new(HashMap::new()),
             window_visible: AtomicBool::new(true),
-        })
+            clamshell_enabled: AtomicBool::new(initial_clamshell),
+            clamshell_tracker: Mutex::new(ClamshellGuardTracker::default()),
+        };
+        if initial_clamshell {
+            // Restore system keep-awake assertion immediately if clamshell mode was already on.
+            let _ = services.set_keep_awake(true, None, Some("system"));
+        }
+        Ok(services)
+    }
+
+    pub fn is_clamshell_keep_awake_enabled(&self) -> bool {
+        self.clamshell_enabled.load(Ordering::Relaxed)
+    }
+
+    pub fn tick_clamshell_display_guard(&self) {
+        if !self.is_clamshell_keep_awake_enabled() {
+            if let Ok(mut tracker) = self.clamshell_tracker.lock() {
+                tracker.reset();
+            }
+            return;
+        }
+        let Some(state) = self.platform.query_clamshell_display_state() else {
+            return;
+        };
+        let decision = {
+            let Ok(mut tracker) = self.clamshell_tracker.lock() else {
+                return;
+            };
+            decide_clamshell_sleep_action(&mut tracker, state, Instant::now())
+        };
+        match decision {
+            ClamshellSleepDecision::Noop => {}
+            ClamshellSleepDecision::InitialLidClose => {
+                // Brief settle so hinge/palmrest micro-touches finish before blanking the panel.
+                std::thread::sleep(Duration::from_millis(220));
+                if !self.is_clamshell_keep_awake_enabled() {
+                    return;
+                }
+                let Some(confirm) = self.platform.query_clamshell_display_state() else {
+                    return;
+                };
+                if confirm.lid_closed && !confirm.has_external_display {
+                    let _ = self.platform.sleep_display();
+                    if let Ok(mut tracker) = self.clamshell_tracker.lock() {
+                        tracker.was_lid_closed = true;
+                        tracker.confirmed_asleep = false;
+                        tracker.retry_count = 0;
+                        tracker.last_sleep_at = Some(Instant::now());
+                    }
+                } else if let Ok(mut tracker) = self.clamshell_tracker.lock() {
+                    tracker.reset();
+                }
+            }
+            ClamshellSleepDecision::ReSleepWakeup => {
+                let _ = self.platform.sleep_display();
+            }
+        }
     }
 
     pub fn set_window_visible(&self, visible: bool) {
@@ -921,6 +1047,9 @@ impl GuardServices {
 
     pub fn get_battery_power(&self) -> BatteryPowerSnapshot {
         let mut snap = self.platform.get_battery_power();
+        if let Some(flag) = snap.clamshell_keep_awake {
+            self.clamshell_enabled.store(flag, Ordering::Relaxed);
+        }
         if snap.present && snap.design_capacity_mah > 0 {
             let today = Local::now().format("%Y-%m-%d").to_string();
             let _ = self.db.upsert_battery_health_daily(
@@ -1038,6 +1167,12 @@ impl GuardServices {
         duration_minutes: Option<u32>,
     ) -> GuardResult<BatteryPowerSnapshot> {
         self.platform.set_clamshell_keep_awake(enabled)?;
+        self.clamshell_enabled.store(enabled, Ordering::Relaxed);
+        if !enabled {
+            if let Ok(mut tracker) = self.clamshell_tracker.lock() {
+                tracker.reset();
+            }
+        }
         if enabled {
             return self.set_keep_awake(true, duration_minutes, Some("system"));
         }
@@ -1331,5 +1466,158 @@ fn risk_rank(r: RiskLevel) -> u8 {
         RiskLevel::Info => 1,
         RiskLevel::Warn => 2,
         RiskLevel::Danger => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamshell_guard_handles_lid_close_external_display_and_wakeup() {
+        let mut tracker = ClamshellGuardTracker::default();
+        let t0 = Instant::now();
+
+        // Lid open -> no-op
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: false,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0,
+            ),
+            ClamshellSleepDecision::Noop
+        );
+
+        // Lid closed with external monitor active -> never blank external monitor
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: true,
+                    has_external_display: true,
+                },
+                t0 + Duration::from_secs(1),
+            ),
+            ClamshellSleepDecision::Noop
+        );
+
+        // Lid closed standalone -> initial display sleep trigger
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(2),
+            ),
+            ClamshellSleepDecision::InitialLidClose
+        );
+
+        // Simulate caller completing InitialLidClose sleep
+        tracker.was_lid_closed = true;
+        tracker.last_sleep_at = Some(t0 + Duration::from_secs(2));
+
+        // Panel turns off -> marked confirmed_asleep, no extra sleeps
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: false,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(3),
+            ),
+            ClamshellSleepDecision::Noop
+        );
+        assert!(tracker.confirmed_asleep);
+
+        // Accidental wakeup inside closed lid after 1s -> re-sleep immediately
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(4),
+            ),
+            ClamshellSleepDecision::ReSleepWakeup
+        );
+
+        // Unsettled retries cap at 3
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(6),
+            ),
+            ClamshellSleepDecision::ReSleepWakeup
+        );
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(8),
+            ),
+            ClamshellSleepDecision::ReSleepWakeup
+        );
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(10),
+            ),
+            ClamshellSleepDecision::ReSleepWakeup
+        );
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: true,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(12),
+            ),
+            ClamshellSleepDecision::Noop
+        );
+
+        // Reopen lid -> resets cleanly
+        assert_eq!(
+            decide_clamshell_sleep_action(
+                &mut tracker,
+                ClamshellDisplayState {
+                    lid_closed: false,
+                    builtin_display_awake: true,
+                    has_external_display: false,
+                },
+                t0 + Duration::from_secs(14),
+            ),
+            ClamshellSleepDecision::Noop
+        );
+        assert!(!tracker.was_lid_closed);
+        assert!(!tracker.confirmed_asleep);
+        assert_eq!(tracker.retry_count, 0);
     }
 }

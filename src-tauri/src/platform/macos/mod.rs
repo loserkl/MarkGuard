@@ -25,8 +25,8 @@ use crate::domain::models::{
 };
 use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
 use crate::platform::{
-    HostHardwareSnapshot, LocalNetworkSummary, MemoryPressureInfo, OsSecurityPosture,
-    PlatformProbe, RawNetworkSnapshot,
+    ClamshellDisplayState, HostHardwareSnapshot, LocalNetworkSummary, MemoryPressureInfo,
+    OsSecurityPosture, PlatformProbe, RawNetworkSnapshot,
 };
 use network::{parse_lsof_listeners, split_host_port};
 use storage::{extract_macos_bundle_icon_data_url, resolve_app_bundle_root};
@@ -929,6 +929,14 @@ impl PlatformProbe for MacOsPlatform {
 
     fn set_clamshell_keep_awake(&self, enabled: bool) -> GuardResult<bool> {
         self.set_clamshell_keep_awake_impl(enabled)
+    }
+
+    fn is_clamshell_keep_awake_active(&self) -> bool {
+        self.is_clamshell_keep_awake_active_impl()
+    }
+
+    fn query_clamshell_display_state(&self) -> Option<ClamshellDisplayState> {
+        self.query_clamshell_display_state_impl()
     }
 
     fn scan_installer_packages(&self) -> GuardResult<Vec<InstallerPackageItem>> {

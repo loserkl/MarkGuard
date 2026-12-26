@@ -68,6 +68,13 @@ pub struct MemoryPressureInfo {
     pub pressure_level: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClamshellDisplayState {
+    pub lid_closed: bool,
+    pub builtin_display_awake: bool,
+    pub has_external_display: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LocalNetworkSummary {
     pub local_ip: String,
@@ -203,6 +210,12 @@ pub trait PlatformProbe: Send + Sync {
         Err(crate::domain::error::GuardError::ProbeFailed(
             "当前平台暂不支持合盖息屏后台运行".to_string(),
         ))
+    }
+    fn is_clamshell_keep_awake_active(&self) -> bool {
+        false
+    }
+    fn query_clamshell_display_state(&self) -> Option<ClamshellDisplayState> {
+        None
     }
     fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {
         Ok(Vec::new())
