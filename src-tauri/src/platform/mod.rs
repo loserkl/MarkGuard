@@ -4,8 +4,8 @@ use crate::domain::error::GuardResult;
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
     DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, ListeningPort, NetworkEnvSnapshot, ProcessEntry, ProcessInspectDetails,
-    SleepAssertion, StartupItem, StorageInsightSnapshot,
+    InstalledAppSummary, InstallerPackageItem, ListeningPort, NetworkEnvSnapshot, ProcessEntry,
+    ProcessInspectDetails, SleepAssertion, StartupItem, StorageInsightSnapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -120,6 +120,7 @@ pub trait PlatformProbe: Send + Sync {
             low_power_mode: None,
             power_nap: None,
             system_sleep_mins: None,
+            clamshell_keep_awake: None,
             health_history: Vec::new(),
             sleep_assertions: Vec::new(),
         }
@@ -194,6 +195,14 @@ pub trait PlatformProbe: Send + Sync {
             total_reclaimable_bytes: 0,
             scanned_files: 0,
         })
+    }
+    fn scan_installer_packages(&self) -> GuardResult<Vec<InstallerPackageItem>> {
+        Ok(Vec::new())
+    }
+    fn set_clamshell_keep_awake(&self, _enabled: bool) -> GuardResult<bool> {
+        Err(crate::domain::error::GuardError::ProbeFailed(
+            "当前平台暂不支持合盖息屏后台运行".to_string(),
+        ))
     }
     fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {
         Ok(Vec::new())

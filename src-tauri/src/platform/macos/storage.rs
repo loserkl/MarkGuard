@@ -10,12 +10,13 @@ use sha2::{Digest, Sha256};
 use sysinfo::ProcessesToUpdate;
 
 use super::{humanize_startup_label, now_unix_secs, MacOsPlatform};
+use crate::domain::dictionary::{is_installer_filename, match_installer_to_installed_app};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppResidueGroup, DevArtifactItem, DirectoryUsageEntry, DirectoryUsageSnapshot, DiskVolumeInfo,
     DuplicateFileGroup, DuplicateFileMember, DuplicateScanSnapshot, InstalledAppSummary,
-    LargeFileItem, MountedVolumeInfo, ResidueEntry, ResidueKind, StorageCleanCategory,
-    StorageCleanItem, StorageInsightSnapshot, TrashSummary,
+    InstallerPackageItem, LargeFileItem, MountedVolumeInfo, ResidueEntry, ResidueKind,
+    StorageCleanCategory, StorageCleanItem, StorageInsightSnapshot, TrashSummary,
 };
 use crate::domain::safety::is_protected_path;
 use crate::platform::PlatformProbe;
@@ -956,6 +957,150 @@ impl MacOsPlatform {
             total_reclaimable_bytes,
             scanned_files,
         })
+    }
+
+    pub(super) fn scan_installer_packages_impl(&self) -> GuardResult<Vec<InstallerPackageItem>> {
+        let Some(home) = dirs::home_dir() else {
+            return Ok(Vec::new());
+        };
+        let apps = Self::installed_applications();
+        let mut installed_pairs: Vec<(String, String)> = Vec::with_capacity(apps.len() * 2);
+        for (name, _, app_path) in apps {
+            let stem = Path::new(&app_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(ToString::to_string);
+            installed_pairs.push((name.clone(), app_path.clone()));
+            if let Some(stem_name) = stem {
+                if !stem_name.eq_ignore_ascii_case(&name) {
+                    installed_pairs.push((stem_name, app_path));
+                }
+            }
+        }
+
+        let roots = [
+            (home.join("Downloads"), "下载"),
+            (home.join("Desktop"), "桌面"),
+        ];
+        let mut items: Vec<InstallerPackageItem> = Vec::new();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+
+        for (root, folder_label) in roots {
+            if !root.is_dir() {
+                continue;
+            }
+            collect_macos_installers(
+                &root,
+                folder_label,
+                0,
+                &home,
+                &installed_pairs,
+                &mut seen,
+                &mut items,
+            );
+        }
+
+        items.sort_by(|a, b| {
+            b.is_installed
+                .cmp(&a.is_installed)
+                .then_with(|| b.size_bytes.cmp(&a.size_bytes))
+        });
+        items.truncate(100);
+        Ok(items)
+    }
+}
+
+fn collect_macos_installers(
+    dir: &Path,
+    folder_label: &str,
+    depth: u8,
+    home: &Path,
+    installed_pairs: &[(String, String)],
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<InstallerPackageItem>,
+) {
+    if depth > 1 || out.len() >= 200 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let fname = entry.file_name().to_string_lossy().into_owned();
+        if fname.starts_with('.') {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || is_protected_path(&path, Some(home)) {
+            continue;
+        }
+        let lower = fname.to_ascii_lowercase();
+        let is_pkg_bundle = ft.is_dir() && (lower.ends_with(".pkg") || lower.ends_with(".mpkg"));
+        if ft.is_dir() && !is_pkg_bundle {
+            collect_macos_installers(
+                &path,
+                folder_label,
+                depth + 1,
+                home,
+                installed_pairs,
+                seen,
+                out,
+            );
+            continue;
+        }
+
+        let matched = match_installer_to_installed_app(&fname, installed_pairs);
+        let size_bytes = if is_pkg_bundle {
+            bounded_dir_size(&path, 0)
+        } else {
+            entry.metadata().map(|m| m.len()).unwrap_or(0)
+        };
+        let min_bytes = 256 * 1024;
+        if size_bytes < min_bytes {
+            continue;
+        }
+        let kind = match is_installer_filename(&fname, false) {
+            Some(label) => label,
+            None => {
+                if lower.ends_with(".zip") && matched.is_some() && size_bytes >= 5 * 1024 * 1024 {
+                    "应用压缩包"
+                } else {
+                    continue;
+                }
+            }
+        };
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let modified_at = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|st| {
+                let dt: DateTime<Local> = st.into();
+                dt.format("%Y-%m-%d %H:%M").to_string()
+            })
+            .unwrap_or_else(|| "—".to_string());
+        let path_str = path.to_string_lossy().into_owned();
+        let (is_installed, matched_app_name, matched_app_path) = match matched {
+            Some((name, app_path)) => (true, Some(name), Some(app_path)),
+            None => (false, None, None),
+        };
+        out.push(InstallerPackageItem {
+            id: path_str.clone(),
+            name: fname,
+            path: path_str,
+            kind: kind.to_string(),
+            size_bytes,
+            modified_at,
+            folder_label: folder_label.to_string(),
+            is_installed,
+            matched_app_name,
+            matched_app_path,
+        });
     }
 }
 

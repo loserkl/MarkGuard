@@ -16,11 +16,11 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
-    HardwareProfile, InstalledAppSummary, IpScope, LaptopToolResult, ListeningPort,
-    NetworkAppSummary, NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot, ProcessEntry,
-    ProcessInspectDetails, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, RollbackStatus,
-    SelfDiagnostics, SentinelEvent, SleepAssertion, StartupItem, StorageInsightSnapshot,
-    SystemOverview, WeeklyNetworkStats,
+    HardwareProfile, InstalledAppSummary, InstallerPackageItem, IpScope, LaptopToolResult,
+    ListeningPort, NetworkAppSummary, NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot,
+    ProcessEntry, ProcessInspectDetails, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord,
+    RollbackStatus, SelfDiagnostics, SentinelEvent, SleepAssertion, StartupItem,
+    StorageInsightSnapshot, SystemOverview, WeeklyNetworkStats,
 };
 use crate::domain::safety::{assess_connection_risk, is_protected_process};
 use crate::geoip::identify_remote_ip;
@@ -715,6 +715,29 @@ impl GuardServices {
                 self.emit_sentinel_event(&prefs, &event)?;
                 new_events += 1;
             }
+
+            if batt.clamshell_keep_awake == Some(true)
+                && batt.present
+                && !batt.external_connected
+                && batt.charge_percent <= 20
+                && self.should_emit_health_alert("clamshell_low_battery", 1800)
+            {
+                let event = SentinelEvent {
+                    id: Uuid::new_v4().to_string(),
+                    event_type: "health_clamshell_low_battery".to_string(),
+                    severity: RiskLevel::Warn,
+                    title: format!(
+                        "合盖后台模式仍在运行（电量仅剩 {}%）",
+                        batt.charge_percent
+                    ),
+                    detail: "未接通电源且电量偏低，如要放入电脑包或停止任务，请尽快关闭「合盖息屏后台运行」。".to_string(),
+                    target_id: None,
+                    created_at: Utc::now().to_rfc3339(),
+                    dismissed: false,
+                };
+                self.emit_sentinel_event(&prefs, &event)?;
+                new_events += 1;
+            }
         }
 
         Ok(new_events)
@@ -962,7 +985,41 @@ impl GuardServices {
                     state.child = Some(child);
                     state.mode = chosen_mode.to_string();
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "windows")]
+                {
+                    // Use Win32 SetThreadExecutionState inside a hidden PowerShell helper;
+                    // killing the child process automatically clears the execution state lock.
+                    let flags = if chosen_mode == "system" {
+                        "0x80000001"
+                    } else {
+                        "0x80000003"
+                    };
+                    let sleep_secs = duration_minutes
+                        .map(|mins| u64::from(mins.clamp(5, 720)) * 60)
+                        .unwrap_or(86_400);
+                    if duration_minutes.is_some() {
+                        state.expires_at = Some(Instant::now() + Duration::from_secs(sleep_secs));
+                    }
+                    let ps_script = format!(
+                        "$def = Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);' -Name 'WinPower' -Namespace 'MavltGuard' -PassThru; $def::SetThreadExecutionState({flags}) | Out-Null; Start-Sleep -Seconds {sleep_secs}"
+                    );
+                    let child = Command::new("powershell")
+                        .args([
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-WindowStyle",
+                            "Hidden",
+                            "-Command",
+                            &ps_script,
+                        ])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .map_err(|e| GuardError::ProbeFailed(format!("启动防休眠失败: {e}")))?;
+                    state.child = Some(child);
+                    state.mode = chosen_mode.to_string();
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
                 {
                     let _ = (duration_minutes, chosen_mode);
                     return Err(GuardError::ProbeFailed(
@@ -973,6 +1030,27 @@ impl GuardServices {
         }
         self.invalidate_sleep_cache();
         Ok(self.get_battery_power())
+    }
+
+    pub fn set_clamshell_keep_awake(
+        &self,
+        enabled: bool,
+        duration_minutes: Option<u32>,
+    ) -> GuardResult<BatteryPowerSnapshot> {
+        self.platform.set_clamshell_keep_awake(enabled)?;
+        if enabled {
+            return self.set_keep_awake(true, duration_minutes, Some("system"));
+        }
+        let (_, cur_mode, _) = self.keep_awake_status();
+        if cur_mode == "system" {
+            return self.set_keep_awake(false, None, Some("system"));
+        }
+        self.invalidate_sleep_cache();
+        Ok(self.get_battery_power())
+    }
+
+    pub fn scan_installer_packages(&self) -> GuardResult<Vec<InstallerPackageItem>> {
+        self.platform.scan_installer_packages()
     }
 
     pub fn scan_storage_insights(

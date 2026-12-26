@@ -430,6 +430,230 @@ pub fn describe_well_known_port(port: u16, _process_name: &str) -> Option<&'stat
     }
 }
 
+pub fn is_installer_filename(file_name: &str, is_windows: bool) -> Option<&'static str> {
+    let lower = file_name.trim().to_ascii_lowercase();
+    if is_windows {
+        if lower.ends_with(".msi") || lower.ends_with(".msix") || lower.ends_with(".appxbundle") {
+            return Some("MSI 安装包");
+        }
+        if lower.ends_with(".exe") {
+            let looks_installer = [
+                "setup",
+                "install",
+                "installer",
+                "win64",
+                "win32",
+                "x64",
+                "x86_64",
+                "-win",
+                "_win",
+                "update",
+            ]
+            .iter()
+            .any(|tok| lower.contains(tok));
+            return looks_installer.then_some("EXE 安装包");
+        }
+        if lower.ends_with(".zip") || lower.ends_with(".7z") {
+            let looks_archive = [
+                "win64",
+                "win32",
+                "x64",
+                "setup",
+                "installer",
+                "portable",
+                "windows",
+            ]
+            .iter()
+            .any(|tok| lower.contains(tok));
+            return looks_archive.then_some("安装压缩包");
+        }
+        return None;
+    }
+
+    if lower.ends_with(".dmg") {
+        return Some("DMG 镜像");
+    }
+    if lower.ends_with(".pkg") || lower.ends_with(".mpkg") {
+        return Some("PKG 安装包");
+    }
+    if lower.ends_with(".app.zip") {
+        return Some("应用压缩包");
+    }
+    if lower.ends_with(".zip") {
+        let looks_app_zip = [
+            "mac",
+            "macos",
+            "darwin",
+            "arm64",
+            "aarch64",
+            "x64",
+            "universal",
+            "setup",
+            "installer",
+        ]
+        .iter()
+        .any(|tok| lower.contains(tok));
+        return looks_app_zip.then_some("应用压缩包");
+    }
+    None
+}
+
+fn canonicalize_app_alias(token: &str) -> &str {
+    match token {
+        "wechat" | "weixin" | "微信" => "wechat",
+        "qq" | "tencentqq" => "qq",
+        "neteasemusic" | "cloudmusic" | "网易云音乐" => "neteasemusic",
+        "dingtalk" | "钉钉" => "dingtalk",
+        "feishu" | "lark" | "飞书" => "feishu",
+        "chrome" | "googlechrome" => "googlechrome",
+        "vscode" | "vscodeuser" | "visualstudiocode" | "code" => "visualstudiocode",
+        "edge" | "microsoftedge" => "microsoftedge",
+        "wps" | "wpsoffice" => "wpsoffice",
+        "qqmusic" | "qq音乐" => "qqmusic",
+        "tencentmeeting" | "wemeet" | "腾讯会议" => "tencentmeeting",
+        "baidu" | "baidunetdisk" | "百度网盘" => "baidunetdisk",
+        "dockerdesktop" | "docker" => "docker",
+        "nodejs" | "node" => "node",
+        other => other,
+    }
+}
+
+pub fn normalize_app_match_token(raw: &str) -> String {
+    let mut s = raw.trim().to_lowercase();
+    for ext in [
+        ".app.zip",
+        ".appxbundle",
+        ".msix",
+        ".msi",
+        ".mpkg",
+        ".pkg",
+        ".dmg",
+        ".exe",
+        ".lnk",
+        ".app",
+        ".zip",
+        ".7z",
+        ".tar.gz",
+        ".tar",
+        ".gz",
+    ] {
+        if let Some(stripped) = s.strip_suffix(ext) {
+            s = stripped.to_string();
+            break;
+        }
+    }
+
+    let noise = [
+        "installer",
+        "install",
+        "setup",
+        "usersetup",
+        "aarch64",
+        "arm64",
+        "x86_64",
+        "x86",
+        "x64",
+        "win64",
+        "win32",
+        "windows",
+        "macos",
+        "darwin",
+        "mac",
+        "osx",
+        "win",
+        "universal",
+        "apple",
+        "silicon",
+        "intel",
+        "release",
+        "official",
+        "client",
+        "desktop",
+        "portable",
+        "online",
+        "offline",
+        "stable",
+        "beta",
+    ];
+
+    let mut kept: Vec<String> = Vec::new();
+    for seg in s.split(|c: char| !c.is_alphanumeric() && c.is_ascii()) {
+        if seg.is_empty() {
+            continue;
+        }
+        // Keep CJK segments intact while stripping ASCII noise/version tokens
+        let is_ascii = seg.is_ascii();
+        if is_ascii {
+            if noise.contains(&seg) {
+                continue;
+            }
+            if seg.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            if let Some(rest) = seg.strip_prefix('v') {
+                if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                    continue;
+                }
+            }
+        }
+        let cleaned = seg
+            .replace("usersetup", "")
+            .replace("setup", "")
+            .replace("installer", "")
+            .replace("mac", "");
+        let token = if cleaned.is_empty() {
+            seg.to_string()
+        } else {
+            cleaned
+        };
+        if token.chars().count() >= 1 && !noise.contains(&token.as_str()) {
+            kept.push(token);
+        }
+    }
+
+    let joined = kept.join("");
+    let compact: String = joined
+        .chars()
+        .filter(|c| c.is_alphanumeric() || !c.is_ascii())
+        .collect();
+    let trimmed = compact.trim_end_matches(|c: char| c.is_ascii_digit());
+    let base = if trimmed.chars().count() >= 2 {
+        trimmed
+    } else {
+        compact.as_str()
+    };
+    canonicalize_app_alias(base).to_string()
+}
+
+pub fn match_installer_to_installed_app(
+    file_name: &str,
+    installed_apps: &[(String, String)],
+) -> Option<(String, String)> {
+    let pkg_tok = normalize_app_match_token(file_name);
+    if pkg_tok.chars().count() < 2 {
+        return None;
+    }
+
+    let mut partial_hit: Option<(String, String)> = None;
+    for (app_name, app_path) in installed_apps {
+        let app_tok = normalize_app_match_token(app_name);
+        if app_tok.chars().count() < 2 {
+            continue;
+        }
+        if pkg_tok == app_tok {
+            return Some((app_name.clone(), app_path.clone()));
+        }
+        if partial_hit.is_none()
+            && pkg_tok.chars().count() >= 4
+            && app_tok.chars().count() >= 4
+            && (pkg_tok.starts_with(&app_tok) || app_tok.starts_with(&pkg_tok))
+        {
+            partial_hit = Some((app_name.clone(), app_path.clone()));
+        }
+    }
+    partial_hit
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -479,5 +703,60 @@ mod tests {
         assert_eq!(groups[0].process_count, 2);
         assert_eq!(groups[0].total_memory_bytes, 500 * 1024 * 1024);
         assert!(groups[0].prevents_sleep);
+    }
+
+    #[test]
+    fn matches_macos_and_windows_installers_to_installed_apps() {
+        assert_eq!(
+            is_installer_filename("WeChatMac-4.0.dmg", false),
+            Some("DMG 镜像")
+        );
+        assert_eq!(
+            is_installer_filename("Docker-arm64.pkg", false),
+            Some("PKG 安装包")
+        );
+        assert_eq!(
+            is_installer_filename("VisualStudioCode-darwin-arm64.zip", false),
+            Some("应用压缩包")
+        );
+        assert_eq!(is_installer_filename("notes.zip", false), None);
+        assert_eq!(
+            is_installer_filename("VSCodeUserSetup-x64-1.96.0.exe", true),
+            Some("EXE 安装包")
+        );
+        assert_eq!(
+            is_installer_filename("node-v22.12.0-x64.msi", true),
+            Some("MSI 安装包")
+        );
+        assert_eq!(is_installer_filename("helper.exe", true), None);
+
+        let installed = vec![
+            ("微信".to_string(), "/Applications/WeChat.app".to_string()),
+            (
+                "Visual Studio Code".to_string(),
+                "/Applications/Visual Studio Code.app".to_string(),
+            ),
+            (
+                "Node.js".to_string(),
+                "C:\\Program Files\\nodejs\\node.exe".to_string(),
+            ),
+        ];
+        assert_eq!(
+            match_installer_to_installed_app("WeChatMac-4.0.dmg", &installed).map(|(n, _)| n),
+            Some("微信".to_string())
+        );
+        assert_eq!(
+            match_installer_to_installed_app("VSCodeUserSetup-x64-1.96.0.exe", &installed)
+                .map(|(n, _)| n),
+            Some("Visual Studio Code".to_string())
+        );
+        assert_eq!(
+            match_installer_to_installed_app("node-v22.12.0-x64.msi", &installed).map(|(n, _)| n),
+            Some("Node.js".to_string())
+        );
+        assert_eq!(
+            match_installer_to_installed_app("UnknownApp-1.0.dmg", &installed),
+            None
+        );
     }
 }

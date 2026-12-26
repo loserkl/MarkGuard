@@ -19,6 +19,7 @@ impl MacOsPlatform {
             .unwrap_or_default();
         let therm_out = Self::run_cmd("/usr/bin/pmset", &["-g", "therm"]).unwrap_or_default();
         let policy_out = Self::run_cmd("/usr/bin/pmset", &["-g", "custom"]).unwrap_or_default();
+        let global_out = Self::run_cmd("/usr/bin/pmset", &["-g"]).unwrap_or_default();
         let mut snap = parse_macos_battery(&ioreg_out, &therm_out);
         let policy = parse_pmset_power_policy(&policy_out);
         snap.battery_display_sleep_mins = policy.battery_display_sleep_mins;
@@ -26,10 +27,28 @@ impl MacOsPlatform {
         snap.low_power_mode = policy.low_power_mode;
         snap.power_nap = policy.power_nap;
         snap.system_sleep_mins = policy.system_sleep_mins;
+        snap.clamshell_keep_awake = parse_pmset_sleep_disabled(&global_out);
         if let Ok(mut cache) = self.battery_cache.lock() {
             *cache = Some((Instant::now(), snap.clone()));
         }
         snap
+    }
+
+    pub(super) fn set_clamshell_keep_awake_impl(&self, enabled: bool) -> GuardResult<bool> {
+        let script = if enabled {
+            "/usr/bin/pmset -a disablesleep 1"
+        } else {
+            "/usr/bin/pmset -a disablesleep 0"
+        };
+        crate::quarantine::run_macos_elevated_shell(
+            script,
+            "已取消管理员授权，未修改合盖休眠策略",
+            "修改合盖休眠策略失败",
+        )?;
+        if let Ok(mut cache) = self.battery_cache.lock() {
+            *cache = None;
+        }
+        Ok(enabled)
     }
 
     pub(super) fn get_battery_power_cached_impl(&self, max_age_secs: u64) -> BatteryPowerSnapshot {
@@ -808,6 +827,7 @@ fn parse_macos_battery(ioreg_output: &str, therm_output: &str) -> BatteryPowerSn
         low_power_mode: None,
         power_nap: None,
         system_sleep_mins: None,
+        clamshell_keep_awake: None,
         health_history: Vec::new(),
         sleep_assertions: Vec::new(),
     }
@@ -820,6 +840,22 @@ struct PmsetPowerPolicy {
     low_power_mode: Option<bool>,
     power_nap: Option<bool>,
     system_sleep_mins: Option<u32>,
+}
+
+pub fn parse_pmset_sleep_disabled(raw: &str) -> Option<bool> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("SleepDisabled") {
+            let val = rest.trim();
+            if val == "1" {
+                return Some(true);
+            }
+            if val == "0" {
+                return Some(false);
+            }
+        }
+    }
+    None
 }
 
 fn parse_pmset_power_policy(raw: &str) -> PmsetPowerPolicy {
@@ -1231,5 +1267,18 @@ Total number of apps = 3
         let (cwd, fds) = parse_lsof_process_details(lsof_out);
         assert_eq!(cwd.as_deref(), Some("/Applications/data/mavltguard"));
         assert_eq!(fds, 2);
+    }
+
+    #[test]
+    fn parses_pmset_sleep_disabled_flag() {
+        assert_eq!(
+            parse_pmset_sleep_disabled("System-wide power settings:\n SleepDisabled\t\t1\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_pmset_sleep_disabled("System-wide power settings:\n SleepDisabled\t\t0\n"),
+            Some(false)
+        );
+        assert_eq!(parse_pmset_sleep_disabled("no matching field"), None);
     }
 }

@@ -7,10 +7,10 @@ use crate::domain::error::IpcErrorPayload;
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
-    HardwareProfile, InstalledAppSummary, LaptopToolResult, NetworkEnvSnapshot,
-    NetworkRadarSnapshot, ProcessInspectDetails, ProcessesAndPortsSnapshot, RollbackRecord,
-    SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview,
-    WeeklyNetworkStats,
+    HardwareProfile, InstalledAppSummary, InstallerPackageItem, LaptopToolResult,
+    NetworkEnvSnapshot, NetworkRadarSnapshot, ProcessInspectDetails, ProcessesAndPortsSnapshot,
+    RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
+    SystemOverview, WeeklyNetworkStats,
 };
 use crate::services::{actions, GuardServices};
 
@@ -593,6 +593,36 @@ pub async fn open_app_bundle(
         .map_err(|e| IpcErrorPayload {
             code: "JOIN_ERROR",
             message: format!("启动应用任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn set_clamshell_keep_awake(
+    state: State<'_, Arc<GuardServices>>,
+    enabled: bool,
+    duration_minutes: Option<u32>,
+) -> CmdResult<BatteryPowerSnapshot> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.set_clamshell_keep_awake(enabled, duration_minutes))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("切换合盖后台运行模式中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn scan_installer_packages(
+    state: State<'_, Arc<GuardServices>>,
+) -> CmdResult<Vec<InstallerPackageItem>> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.scan_installer_packages())
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("扫描安装包任务中断: {e}"),
         })?
         .map_err(IpcErrorPayload::from)
 }

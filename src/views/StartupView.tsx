@@ -12,10 +12,12 @@ import {
   KeyRound,
   Layers,
   Package,
+  Play,
   PowerOff,
   Search,
   ShieldAlert,
-  ShieldCheck
+  ShieldCheck,
+  Zap
 } from 'lucide-react'
 import { buildStartupSections } from '../lib/classify'
 import { formatBytes, residueKindLabel, startupScopeLabel } from '../lib/format'
@@ -45,11 +47,17 @@ import { IconButton, InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type SubTab = 'apps' | 'startup' | 'residue'
+type SubTab = 'apps' | 'startup' | 'residue' | 'profiles'
+type ProfileMode = 'purge' | 'launch'
 type StartupFilter = 'all' | 'running' | 'orphan' | 'user'
 type AppFilter = 'all' | 'running' | 'with_data'
 type AppSort = 'size' | 'name' | 'running'
 type DrawerTab = 'about' | 'files'
+
+interface PinnedLaunchApp {
+  name: string
+  appPath: string
+}
 
 interface StartupViewProps {
   installedApps: InstalledAppSummary[]
@@ -113,6 +121,33 @@ export function StartupView({
       (v): v is AppSort => v === 'size' || v === 'name' || v === 'running'
     )
   )
+  const [profileMode, setProfileMode] = useState<ProfileMode>('purge')
+  const [purgeSelection, setPurgeSelection] = useState<Record<string, boolean>>({})
+  const [savedPurgeIds, setSavedPurgeIds] = useState<string[]>(() =>
+    readPersisted<string[]>(
+      'workspace.purgeApps',
+      [],
+      (v): v is string[] => Array.isArray(v) && v.every((i) => typeof i === 'string')
+    )
+  )
+  const [launchApps, setLaunchApps] = useState<PinnedLaunchApp[]>(() =>
+    readPersisted<PinnedLaunchApp[]>(
+      'workspace.launchApps',
+      [],
+      (v): v is PinnedLaunchApp[] =>
+        Array.isArray(v) &&
+        v.every(
+          (i) =>
+            typeof i === 'object' &&
+            i !== null &&
+            typeof (i as PinnedLaunchApp).name === 'string' &&
+            typeof (i as PinnedLaunchApp).appPath === 'string'
+        )
+    )
+  )
+  const [launchPinnedOnly, setLaunchPinnedOnly] = useState(false)
+  const [confirmBatchPurge, setConfirmBatchPurge] = useState(false)
+  const [busyBatchLaunch, setBusyBatchLaunch] = useState(false)
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
@@ -276,6 +311,128 @@ export function StartupView({
     [runningAppGroups]
   )
 
+  const purgeCandidateGroups = useMemo(() => {
+    const base = runningAppGroups.filter(
+      (g) => !g.isProtected && !g.displayName.toLowerCase().includes('mavltguard')
+    )
+    const filtered = q
+      ? base.filter(
+          (g) =>
+            g.displayName.toLowerCase().includes(q) || g.category.toLowerCase().includes(q)
+        )
+      : base
+    return [...filtered].sort((a, b) => b.totalMemoryBytes - a.totalMemoryBytes)
+  }, [runningAppGroups, q])
+
+  const isPurgeGroupChecked = (g: AppProcessGroup): boolean => {
+    if (g.groupId in purgeSelection) {
+      return purgeSelection[g.groupId]
+    }
+    if (savedPurgeIds.length > 0) {
+      return savedPurgeIds.includes(g.displayName.toLowerCase())
+    }
+    return g.totalMemoryBytes >= 150 * 1024 * 1024 && g.totalCpuPercent < 5
+  }
+
+  const selectedPurgeGroups = useMemo(
+    () => purgeCandidateGroups.filter((g) => isPurgeGroupChecked(g)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [purgeCandidateGroups, purgeSelection, savedPurgeIds]
+  )
+
+  const selectedPurgeBytes = useMemo(
+    () => selectedPurgeGroups.reduce((sum, g) => sum + g.totalMemoryBytes, 0),
+    [selectedPurgeGroups]
+  )
+
+  const launchPathSet = useMemo(
+    () => new Set(launchApps.map((a) => a.appPath.toLowerCase())),
+    [launchApps]
+  )
+
+  const launchCandidates = useMemo(() => {
+    const base = installedApps.filter((app) => {
+      if (!app.appPath) {
+        return false
+      }
+      if (launchPinnedOnly && !launchPathSet.has(app.appPath.toLowerCase())) {
+        return false
+      }
+      if (!q) {
+        return true
+      }
+      return (
+        app.name.toLowerCase().includes(q) ||
+        (app.bundleId?.toLowerCase().includes(q) ?? false)
+      )
+    })
+    return [...base].sort((a, b) => {
+      const pa = launchPathSet.has(a.appPath.toLowerCase()) ? 1 : 0
+      const pb = launchPathSet.has(b.appPath.toLowerCase()) ? 1 : 0
+      if (pa !== pb) {
+        return pb - pa
+      }
+      return a.name.localeCompare(b.name)
+    })
+  }, [installedApps, launchPinnedOnly, launchPathSet, q])
+
+  const pendingLaunchApps = useMemo(
+    () =>
+      launchApps.filter((item) => {
+        const running =
+          runningGroupMaps.byPathMap.get(item.appPath.toLowerCase()) ??
+          runningGroupMaps.byNameMap.get(item.name.toLowerCase())
+        return !running
+      }),
+    [launchApps, runningGroupMaps]
+  )
+
+  const toggleLaunchPin = (app: { name: string; appPath: string }) => {
+    setLaunchApps((prev) => {
+      const exists = prev.some((i) => i.appPath.toLowerCase() === app.appPath.toLowerCase())
+      const next = exists
+        ? prev.filter((i) => i.appPath.toLowerCase() !== app.appPath.toLowerCase())
+        : [...prev, { name: app.name, appPath: app.appPath }]
+      savePersisted('workspace.launchApps', next)
+      return next
+    })
+  }
+
+  const handleConfirmBatchPurge = async () => {
+    if (selectedPurgeGroups.length === 0) {
+      return
+    }
+    setBusy(true)
+    try {
+      for (const g of selectedPurgeGroups) {
+        await onStopAppGroup(g.displayName, g.pids, false)
+      }
+      setPurgeSelection({})
+      setConfirmBatchPurge(false)
+      onNotify(
+        'ok',
+        `已完成清场，温和退出 ${selectedPurgeGroups.length} 款应用（约释放 ${formatBytes(selectedPurgeBytes)}）`
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleBatchLaunch = async () => {
+    if (pendingLaunchApps.length === 0) {
+      return
+    }
+    setBusyBatchLaunch(true)
+    try {
+      for (const item of pendingLaunchApps) {
+        onOpenAppBundle(item.appPath)
+      }
+      onNotify('ok', `已一键启动 ${pendingLaunchApps.length} 款开工常用应用`)
+    } finally {
+      setBusyBatchLaunch(false)
+    }
+  }
+
   const activeStartup = useMemo(() => {
     if (filteredStartups.length === 0) {
       return null
@@ -362,12 +519,16 @@ export function StartupView({
           <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
             <UnderlineTabs
               className="border-b-0"
-              ariaLabel="切换应用卸载、开机启动与卸载残留"
+              ariaLabel="切换应用卸载、开机启动、卸载残留与场景启停"
               value={tab}
               onChange={(next) => {
                 setTab(next)
-                if (next === 'apps' && installedApps.length === 0) { onRefreshApps() }
-                if (next === 'residue' && residueGroups.length === 0) { onScanResidues() }
+                if ((next === 'apps' || next === 'profiles') && installedApps.length === 0) {
+                  onRefreshApps()
+                }
+                if (next === 'residue' && residueGroups.length === 0) {
+                  onScanResidues()
+                }
               }}
               options={[
                 {
@@ -387,6 +548,12 @@ export function StartupView({
                   label: '卸载残留',
                   count: residueGroups.length,
                   icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'profiles',
+                  label: '场景启停',
+                  count: launchApps.length,
+                  icon: <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />
                 }
               ]}
             />
@@ -563,9 +730,92 @@ export function StartupView({
                 )}
               </>
             )}
+
+            {tab === 'profiles' && (
+              <>
+                <div
+                  role="tablist"
+                  aria-label="切换场景启停模式"
+                  className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={profileMode === 'purge'}
+                    onClick={() => setProfileMode('purge')}
+                    className={`rounded-xs px-2 py-0.5 font-medium transition-colors mg-focus ${
+                      profileMode === 'purge'
+                        ? 'bg-segActive text-ink-primary shadow-sm'
+                        : 'text-ink-tertiary hover:text-ink-primary'
+                    }`}
+                  >
+                    省电与跑 AI 清场
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={profileMode === 'launch'}
+                    onClick={() => setProfileMode('launch')}
+                    className={`rounded-xs px-2 py-0.5 font-medium transition-colors mg-focus ${
+                      profileMode === 'launch'
+                        ? 'bg-segActive text-ink-primary shadow-sm'
+                        : 'text-ink-tertiary hover:text-ink-primary'
+                    }`}
+                  >
+                    工位开工启动组
+                  </button>
+                </div>
+
+                {profileMode === 'purge' ? (
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {}
+                        for (const g of purgeCandidateGroups) {
+                          next[g.groupId] =
+                            g.totalMemoryBytes >= 150 * 1024 * 1024 && g.totalCpuPercent < 5
+                        }
+                        setPurgeSelection(next)
+                      }}
+                    >
+                      智能勾选闲置大户
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        const names = selectedPurgeGroups.map((g) => g.displayName.toLowerCase())
+                        setSavedPurgeIds(names)
+                        savePersisted('workspace.purgeApps', names)
+                        onNotify('ok', `已保存 ${names.length} 款默认清场应用`)
+                      }}
+                    >
+                      保存默认名单
+                    </Button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={launchPinnedOnly}
+                    onClick={() => setLaunchPinnedOnly((v) => !v)}
+                    className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-2xs transition-colors mg-focus ${
+                      launchPinnedOnly
+                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                    }`}
+                  >
+                    <span>仅看启动组</span>
+                    <span className="font-num text-ink-tertiary">{launchApps.length}</span>
+                  </button>
+                )}
+              </>
+            )}
           </div>
 
-          <div className="mb-1.5 grid grid-cols-3 gap-1.5 font-num">
+          <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
             <button
               type="button"
               role="tab"
@@ -617,6 +867,25 @@ export function StartupView({
                 {residueGroups.length > 0
                   ? `${residueGroups.length} · ${formatBytes(totalResidueSize)}`
                   : '点击扫描'}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'profiles'}
+              onClick={() => {
+                setTab('profiles')
+                if (installedApps.length === 0) {
+                  onRefreshApps()
+                }
+              }}
+              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
+                tab === 'profiles' ? 'border-accent-bd' : ''
+              }`}
+            >
+              <span className="text-ink-tertiary">场景启停</span>
+              <span className="font-semibold text-ink-primary">
+                {selectedPurgeGroups.length} 待清 · {launchApps.length} 常用
               </span>
             </button>
           </div>
@@ -836,11 +1105,270 @@ export function StartupView({
             </div>
           </div>
         )}
+
+        {/* Tab 4: Workspace Scene Profiles (Battery/AI Purge & Daily Launch Group) */}
+        {tab === 'profiles' && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+              <span>{profileMode === 'purge' ? '运行中应用与分类' : '已安装应用'}</span>
+              <span>{profileMode === 'purge' ? 'CPU / 物理内存' : '运行状态 / 分组'}</span>
+            </div>
+            <div className="mg-scroll-pane flex-1">
+              {profileMode === 'purge' ? (
+                purgeCandidateGroups.length === 0 ? (
+                  <EmptyState
+                    icon={<Zap className="h-5 w-5" strokeWidth={1.75} />}
+                    title="当前没有可清场的非系统应用"
+                    description="后台很清爽，适合直接运行高负载或本地 AI 任务。"
+                  />
+                ) : (
+                  <div className="divide-y divide-line-hairline">
+                    {purgeCandidateGroups.map((g) => {
+                      const checked = isPurgeGroupChecked(g)
+                      const isIdleHeavy =
+                        g.totalMemoryBytes >= 150 * 1024 * 1024 && g.totalCpuPercent < 5
+                      return (
+                        <label
+                          key={g.groupId}
+                          className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                            checked ? 'bg-selected/60' : 'hover:bg-hover'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setPurgeSelection((prev) => ({
+                                  ...prev,
+                                  [g.groupId]: !checked
+                                }))
+                              }
+                              className="h-3.5 w-3.5 shrink-0 accent-accent cursor-pointer"
+                            />
+                            <AppGlyph
+                              name={g.displayName}
+                              category={g.category}
+                              iconPath={g.bundlePath || g.processes[0]?.exePath}
+                              size="sm"
+                            />
+                            <span className="truncate text-xs font-medium text-ink-primary">
+                              {g.displayName}
+                            </span>
+                            <Badge tone="neutral">{g.category}</Badge>
+                            {isIdleHeavy && <Badge tone="warn">闲置高内存</Badge>}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2 font-num text-xs">
+                            <span className="text-2xs text-ink-tertiary">
+                              {g.totalCpuPercent.toFixed(1)}%
+                            </span>
+                            <span className="w-16 text-right font-semibold text-ink-primary">
+                              {formatBytes(g.totalMemoryBytes)}
+                            </span>
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )
+              ) : loadingApps && installedApps.length === 0 ? (
+                <div className="py-16 text-center text-xs text-ink-tertiary">
+                  正在读取已安装应用列表…
+                </div>
+              ) : launchCandidates.length === 0 ? (
+                <EmptyState
+                  icon={<Play className="h-5 w-5" strokeWidth={1.75} />}
+                  title={launchPinnedOnly ? '尚未添加任何开工常用应用' : '未找到匹配的应用'}
+                  description="取消筛选并勾选常用软件，即可在每天开工时一键批量启动。"
+                />
+              ) : (
+                <div className="divide-y divide-line-hairline">
+                  {launchCandidates.map((app) => {
+                    const pinned = launchPathSet.has(app.appPath.toLowerCase())
+                    const running =
+                      runningGroupMaps.byPathMap.get(app.appPath.toLowerCase()) ??
+                      runningGroupMaps.byNameMap.get(app.name.toLowerCase())
+                    return (
+                      <label
+                        key={app.id}
+                        className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                          pinned ? 'bg-selected/60' : 'hover:bg-hover'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={pinned}
+                            onChange={() => toggleLaunchPin(app)}
+                            className="h-3.5 w-3.5 shrink-0 accent-accent cursor-pointer"
+                          />
+                          <AppGlyph name={app.name} category="应用" iconPath={app.appPath} size="sm" />
+                          <span className="truncate text-xs font-medium text-ink-primary">
+                            {app.name}
+                          </span>
+                          {pinned && <Badge tone="accent">启动组</Badge>}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Badge tone={running ? 'safe' : 'neutral'}>
+                            {running ? '运行中' : '未启动'}
+                          </Badge>
+                        </div>
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Pure-White Right Detail Drawer */}
       <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
-        {tab === 'apps' ? (
+        {tab === 'profiles' ? (
+          profileMode === 'purge' ? (
+            <>
+              <div className="border-b border-line bg-card px-3.5 pt-3.5 pb-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Zap className="h-4 w-4 text-accent" strokeWidth={1.75} />
+                  <h2 className="text-sm font-semibold text-ink-primary">省电与跑 AI 清场</h2>
+                </div>
+                <p className="text-2xs leading-relaxed text-ink-tertiary">
+                  勾选闲置后台软件后一键温和退出，可延长外出续航或为本地 AI 模型腾出真实物理内存。
+                </p>
+                <div className="grid grid-cols-2 gap-2 font-num">
+                  <div className="mg-subtile px-2.5 py-2">
+                    <div className="text-2xs text-ink-tertiary">已选应用</div>
+                    <div className="text-base font-semibold text-ink-primary">
+                      {selectedPurgeGroups.length} 款
+                    </div>
+                  </div>
+                  <div className="mg-subtile px-2.5 py-2">
+                    <div className="text-2xs text-ink-tertiary">预计释放</div>
+                    <div className="text-base font-semibold text-accent">
+                      {formatBytes(selectedPurgeBytes)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="mg-scroll-pane flex-1 divide-y divide-line-hairline px-3.5 py-1.5">
+                {selectedPurgeGroups.length === 0 ? (
+                  <EmptyState
+                    icon={<Zap className="h-5 w-5" strokeWidth={1.75} />}
+                    title="未勾选清场应用"
+                    description="在左侧勾选要退出的软件，或点击「智能勾选闲置大户」。"
+                  />
+                ) : (
+                  selectedPurgeGroups.map((g) => (
+                    <div
+                      key={g.groupId}
+                      className="flex items-center justify-between gap-2 py-2 text-xs"
+                    >
+                      <span className="truncate font-medium text-ink-primary">{g.displayName}</span>
+                      <span className="shrink-0 font-num text-ink-secondary">
+                        {formatBytes(g.totalMemoryBytes)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
+                <Button
+                  size="md"
+                  variant="primary"
+                  disabled={selectedPurgeGroups.length === 0 || busy}
+                  onClick={() => setConfirmBatchPurge(true)}
+                >
+                  一键温和清场 ({formatBytes(selectedPurgeBytes)})
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="border-b border-line bg-card px-3.5 pt-3.5 pb-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Play className="h-4 w-4 text-emerald" strokeWidth={1.75} />
+                  <h2 className="text-sm font-semibold text-ink-primary">工位开工启动组</h2>
+                </div>
+                <p className="text-2xs leading-relaxed text-ink-tertiary">
+                  把每天必用的办公/开发软件加入分组，回工位后一键拉起尚未启动的应用。
+                </p>
+                <div className="grid grid-cols-2 gap-2 font-num">
+                  <div className="mg-subtile px-2.5 py-2">
+                    <div className="text-2xs text-ink-tertiary">已固定常用</div>
+                    <div className="text-base font-semibold text-ink-primary">
+                      {launchApps.length} 款
+                    </div>
+                  </div>
+                  <div className="mg-subtile px-2.5 py-2">
+                    <div className="text-2xs text-ink-tertiary">待启动应用</div>
+                    <div className="text-base font-semibold text-ok">
+                      {pendingLaunchApps.length} 款
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="mg-scroll-pane flex-1 divide-y divide-line-hairline px-3.5 py-1.5">
+                {launchApps.length === 0 ? (
+                  <EmptyState
+                    icon={<Play className="h-5 w-5" strokeWidth={1.75} />}
+                    title="启动组为空"
+                    description="在左侧勾选每天必用的应用即可加入启动组。"
+                  />
+                ) : (
+                  launchApps.map((item) => {
+                    const running =
+                      runningGroupMaps.byPathMap.get(item.appPath.toLowerCase()) ??
+                      runningGroupMaps.byNameMap.get(item.name.toLowerCase())
+                    return (
+                      <div
+                        key={item.appPath}
+                        className="flex items-center justify-between gap-2 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-ink-primary">{item.name}</div>
+                          <div className="text-2xs text-ink-tertiary">
+                            {running ? '已运行' : '未启动'}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!running && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => onOpenAppBundle(item.appPath)}
+                            >
+                              启动
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => toggleLaunchPin(item)}
+                          >
+                            移除
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+              <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
+                <Button
+                  size="md"
+                  variant="accent"
+                  disabled={pendingLaunchApps.length === 0 || busyBatchLaunch}
+                  onClick={() => void handleBatchLaunch()}
+                >
+                  {busyBatchLaunch
+                    ? '启动中…'
+                    : `一键启动未开应用 (${pendingLaunchApps.length} 款)`}
+                </Button>
+              </div>
+            </>
+          )
+        ) : tab === 'apps' ? (
           activeInstalledApp ? (
             (() => {
               const bundleChecked =
@@ -1545,6 +2073,17 @@ export function StartupView({
           />
         )}
       </aside>
+
+      <ConfirmDialog
+        open={confirmBatchPurge}
+        title={`确认一键温和退出 ${selectedPurgeGroups.length} 款应用`}
+        description={`将向所选非系统应用发送常规退出信号（不强制强杀，未保存文档的应用会自行提示），预计释放 ${formatBytes(selectedPurgeBytes)} 物理内存。`}
+        confirmLabel={`温和清场 (${selectedPurgeGroups.length} 款)`}
+        danger
+        busy={busy}
+        onConfirm={() => void handleConfirmBatchPurge()}
+        onCancel={() => setConfirmBatchPurge(false)}
+      />
 
       <ConfirmDialog
         open={!!confirmStartup}

@@ -353,6 +353,7 @@ export interface BatteryPowerSnapshot {
   lowPowerMode: boolean | null
   powerNap: boolean | null
   systemSleepMins: number | null
+  clamshellKeepAwake?: boolean | null
   healthHistory: BatteryHealthPoint[]
   sleepAssertions: SleepAssertion[]
 }
@@ -466,6 +467,19 @@ export interface DevArtifactItem {
   path: string
   sizeBytes: number
   idleDays: number
+}
+
+export interface InstallerPackageItem {
+  id: string
+  name: string
+  path: string
+  kind: string
+  sizeBytes: number
+  modifiedAt: string
+  folderLabel: string
+  isInstalled: boolean
+  matchedAppName: string | null
+  matchedAppPath: string | null
 }
 
 export interface DuplicateFileMember {

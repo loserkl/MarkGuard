@@ -16,6 +16,7 @@ import type {
   FirewallBlockedApp,
   HardwareProfile,
   InstalledAppSummary,
+  InstallerPackageItem,
   NavView,
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
@@ -126,9 +127,9 @@ export function App() {
 
   const [focusGroupId, setFocusGroupId] = useState<string | null>(null)
   const [focusProcessTab, setFocusProcessTab] = useState<'apps' | 'ports' | 'sleep' | null>(null)
-  const [focusStartupSubTab, setFocusStartupSubTab] = useState<'apps' | 'startup' | 'residue' | null>(
-    null
-  )
+  const [focusStartupSubTab, setFocusStartupSubTab] = useState<
+    'apps' | 'startup' | 'residue' | 'profiles' | null
+  >(null)
   const [focusStartupId, setFocusStartupId] = useState<string | null>(null)
   const [focusStartupFilter, setFocusStartupFilter] = useState<
     'all' | 'running' | 'orphan' | 'user' | null
@@ -143,6 +144,7 @@ export function App() {
   const [storageSnap, setStorageSnap] = useState<StorageInsightSnapshot | null>(null)
   const [dirSnap, setDirSnap] = useState<DirectoryUsageSnapshot | null>(null)
   const [devArtifacts, setDevArtifacts] = useState<DevArtifactItem[] | null>(null)
+  const [installerItems, setInstallerItems] = useState<InstallerPackageItem[] | null>(null)
   const [duplicateSnap, setDuplicateSnap] = useState<DuplicateScanSnapshot | null>(null)
   const [largeScope, setLargeScope] = useState<string>('downloads_desktop')
   const [minLargeMb, setMinLargeMb] = useState<number>(30)
@@ -164,6 +166,7 @@ export function App() {
   const [loadingStorage, setLoadingStorage] = useState(false)
   const [loadingDir, setLoadingDir] = useState(false)
   const [loadingDev, setLoadingDev] = useState(false)
+  const [loadingInstallers, setLoadingInstallers] = useState(false)
   const [loadingDup, setLoadingDup] = useState(false)
   const [loadingHardware, setLoadingHardware] = useState(false)
   const [loadingApps, setLoadingApps] = useState(false)
@@ -181,6 +184,7 @@ export function App() {
     storage: 0,
     dir: 0,
     dev: 0,
+    installers: 0,
     dup: 0,
     network: 0
   })
@@ -241,6 +245,7 @@ export function App() {
     const timer = window.setTimeout(() => {
       setDuplicateSnap(null)
       setDevArtifacts(null)
+      setInstallerItems(null)
     }, 120_000)
     return () => window.clearTimeout(timer)
   }, [view])
@@ -461,6 +466,26 @@ export function App() {
     },
     [notify]
   )
+
+  const loadInstallers = useCallback(async () => {
+    const seq = ++reqSeqRef.current.installers
+    setLoadingInstallers(true)
+    try {
+      const list = await guardApi.scanInstallerPackages()
+      if (seq !== reqSeqRef.current.installers) {
+        return
+      }
+      setInstallerItems(list)
+    } catch (err) {
+      if (seq === reqSeqRef.current.installers) {
+        notify('danger', extractErrorMessage(err))
+      }
+    } finally {
+      if (seq === reqSeqRef.current.installers) {
+        setLoadingInstallers(false)
+      }
+    }
+  }, [notify])
 
   const loadDuplicates = useCallback(
     async (scopeOverride?: string, minMbOverride?: number) => {
@@ -783,6 +808,24 @@ export function App() {
     try {
       await guardApi.openLocalPort(port)
       notify('ok', `已在浏览器打开本机端口 :${port}`)
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleSetClamshellKeepAwake = async (enabled: boolean) => {
+    try {
+      const snap = await guardApi.setClamshellKeepAwake(enabled, null)
+      setBatterySnap(snap)
+      if (hardwareProfile) {
+        setHardwareProfile({ ...hardwareProfile, caffeinateActive: snap.caffeinateActive })
+      }
+      notify(
+        enabled ? 'info' : 'ok',
+        enabled
+          ? '已开启合盖息屏后台运行（放入电脑包前请务必关闭）'
+          : '已恢复默认合盖休眠策略'
+      )
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -1162,7 +1205,7 @@ export function App() {
   const jumpToStartup = (
     itemId?: string,
     filter?: 'all' | 'running' | 'orphan' | 'user',
-    subTab?: 'apps' | 'startup' | 'residue'
+    subTab?: 'apps' | 'startup' | 'residue' | 'profiles'
   ) => {
     setFocusStartupSubTab(subTab ?? 'startup')
     if (itemId) { setFocusStartupId(itemId) }
@@ -1177,7 +1220,8 @@ export function App() {
     (view === 'overview' && runningCheckup) ||
     (view === 'processes' && loadingProcesses) ||
     (view === 'battery' && loadingBattery) ||
-    (view === 'storage' && (loadingStorage || loadingDir || loadingDev || loadingDup)) ||
+    (view === 'storage' &&
+      (loadingStorage || loadingDir || loadingDev || loadingInstallers || loadingDup)) ||
     (view === 'toolbox' && loadingHardware) ||
     (view === 'startup' && (loadingApps || loadingStartup || loadingResidue)) ||
     (view === 'network' && (loadingNetwork || loadingNetworkEnv))
@@ -1361,7 +1405,9 @@ export function App() {
                 loading={loadingBattery}
                 onRefresh={() => void loadBattery(false)}
                 onOpenApp={jumpToApp}
+                onOpenWorkspaceProfiles={() => jumpToStartup(undefined, undefined, 'profiles')}
                 onSetKeepAwake={handleSetKeepAwake}
+                onSetClamshellKeepAwake={handleSetClamshellKeepAwake}
                 onSetLowPowerMode={handleSetLowPowerMode}
                 onStopProcess={handleStopProcess}
                 onOpenSystemPane={handleOpenSystemPane}
@@ -1373,10 +1419,12 @@ export function App() {
                 snapshot={storageSnap}
                 dirSnapshot={dirSnap}
                 devArtifacts={devArtifacts}
+                installerItems={installerItems}
                 duplicateSnap={duplicateSnap}
                 loading={loadingStorage}
                 loadingDir={loadingDir}
                 loadingDev={loadingDev}
+                loadingInstallers={loadingInstallers}
                 loadingDup={loadingDup}
                 largeScope={largeScope}
                 minLargeMb={minLargeMb}
@@ -1384,6 +1432,7 @@ export function App() {
                 onRefresh={() => void loadStorage()}
                 onInspectDir={(p) => void loadDirectoryUsage(p)}
                 onScanDevArtifacts={(root) => void loadDevArtifacts(root)}
+                onScanInstallers={() => void loadInstallers()}
                 onScanDuplicates={(scope, minMb) => void loadDuplicates(scope, minMb)}
                 onQuarantinePaths={handleQuarantineResidues}
                 onRevealPath={handleRevealPath}

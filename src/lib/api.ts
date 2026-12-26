@@ -11,6 +11,7 @@ import type {
   FirewallRuleSuggestion,
   HardwareProfile,
   InstalledAppSummary,
+  InstallerPackageItem,
   LaptopToolResult,
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
@@ -99,5 +100,8 @@ export const guardApi = {
   openAppBundle: (appPath: string) => invoke<void>('open_app_bundle', { appPath }),
   getWeeklyNetworkStats: () => invoke<WeeklyNetworkStats>('get_weekly_network_stats'),
   inspectProcessDetails: (pid: number) =>
-    invoke<ProcessInspectDetails>('inspect_process_details', { pid })
+    invoke<ProcessInspectDetails>('inspect_process_details', { pid }),
+  setClamshellKeepAwake: (enabled: boolean, durationMinutes: number | null = null) =>
+    invoke<BatteryPowerSnapshot>('set_clamshell_keep_awake', { enabled, durationMinutes }),
+  scanInstallerPackages: () => invoke<InstallerPackageItem[]>('scan_installer_packages')
 }

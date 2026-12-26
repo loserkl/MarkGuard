@@ -36,11 +36,13 @@ interface BatteryViewProps {
   loading: boolean
   onRefresh: () => void
   onOpenApp: (groupId: string) => void
+  onOpenWorkspaceProfiles?: () => void
   onSetKeepAwake: (
     enabled: boolean,
     durationMinutes: number | null,
     mode: 'display' | 'system'
   ) => Promise<void>
+  onSetClamshellKeepAwake?: (enabled: boolean) => Promise<void>
   onSetLowPowerMode: (enabled: boolean) => Promise<void>
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onOpenSystemPane: (pane: string) => void
@@ -52,13 +54,16 @@ export function BatteryView({
   topAppGroups,
   powerHistory,
   onOpenApp,
+  onOpenWorkspaceProfiles,
   onSetKeepAwake,
+  onSetClamshellKeepAwake,
   onSetLowPowerMode,
   onStopProcess,
   onOpenSystemPane,
   onNotify
 }: BatteryViewProps) {
   const [busyAwake, setBusyAwake] = useState(false)
+  const [busyClamshell, setBusyClamshell] = useState(false)
   const [busyLpm, setBusyLpm] = useState(false)
   const [awakeMode, setAwakeMode] = useState<'display' | 'system'>('display')
   const [chartTab, setChartTab] = useState<'power' | 'health'>('power')
@@ -72,6 +77,18 @@ export function BatteryView({
       await onSetLowPowerMode(enabled)
     } finally {
       setBusyLpm(false)
+    }
+  }
+
+  const handleClamshellToggle = async (enabled: boolean) => {
+    if (!onSetClamshellKeepAwake) {
+      return
+    }
+    setBusyClamshell(true)
+    try {
+      await onSetClamshellKeepAwake(enabled)
+    } finally {
+      setBusyClamshell(false)
     }
   }
 
@@ -470,6 +487,46 @@ export function BatteryView({
                 </Button>
               </div>
             </div>
+
+            {onSetClamshellKeepAwake && (
+              <div
+                className={`mg-subtile px-2.5 py-2 space-y-1.5 ${
+                  snapshot?.clamshellKeepAwake === true ? 'border-warn-bd bg-warn-soft' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium text-ink-primary">
+                        合盖息屏后台运行
+                      </span>
+                      <Badge tone={snapshot?.clamshellKeepAwake === true ? 'warn' : 'neutral'}>
+                        {snapshot?.clamshellKeepAwake === true ? '可合盖跑 AI' : '默认合盖休眠'}
+                      </Badge>
+                    </div>
+                    <div className="text-2xs text-ink-tertiary">
+                      合盖自动熄屏，保持处理器与网络持续运行（本地模型 / 训练 / 下载）
+                    </div>
+                  </div>
+                  <Switch
+                    label="切换合盖息屏后台运行"
+                    checked={snapshot?.clamshellKeepAwake === true}
+                    disabled={busyClamshell}
+                    onChange={(enabled) => void handleClamshellToggle(enabled)}
+                  />
+                </div>
+                {snapshot?.clamshellKeepAwake === true && (
+                  <div className="flex items-center justify-between gap-2 border-t border-warn-bd pt-1.5 text-2xs text-warn">
+                    <span>请保持散热通风并建议插电；放入电脑包前务必关闭！</span>
+                    {onOpenWorkspaceProfiles && (
+                      <Button size="sm" variant="secondary" onClick={onOpenWorkspaceProfiles}>
+                        清场腾内存
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {snapshot?.lowPowerMode !== null && snapshot?.lowPowerMode !== undefined && (
               <div className="mg-subtile flex items-center justify-between gap-2 px-2.5 py-2">

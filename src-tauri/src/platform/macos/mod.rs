@@ -19,8 +19,9 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
     DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, ListeningPort, NetworkEnvSnapshot, ProcessEntry, ProcessInspectDetails,
-    RiskLevel, SleepAssertion, StartupItem, StartupScope, StorageInsightSnapshot,
+    InstalledAppSummary, InstallerPackageItem, ListeningPort, NetworkEnvSnapshot, ProcessEntry,
+    ProcessInspectDetails, RiskLevel, SleepAssertion, StartupItem, StartupScope,
+    StorageInsightSnapshot,
 };
 use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
 use crate::platform::{
@@ -924,6 +925,14 @@ impl PlatformProbe for MacOsPlatform {
 
     fn set_low_power_mode(&self, enabled: bool) -> GuardResult<bool> {
         self.set_low_power_mode_impl(enabled)
+    }
+
+    fn set_clamshell_keep_awake(&self, enabled: bool) -> GuardResult<bool> {
+        self.set_clamshell_keep_awake_impl(enabled)
+    }
+
+    fn scan_installer_packages(&self) -> GuardResult<Vec<InstallerPackageItem>> {
+        self.scan_installer_packages_impl()
     }
 
     fn list_firewall_apps(&self) -> Vec<FirewallBlockedApp> {

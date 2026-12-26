@@ -199,6 +199,8 @@ pub fn run() {
             commands::open_app_bundle,
             commands::get_weekly_network_stats,
             commands::inspect_process_details,
+            commands::set_clamshell_keep_awake,
+            commands::scan_installer_packages,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

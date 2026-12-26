@@ -1,20 +1,24 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
+use chrono::{DateTime, Local};
 use sha2::{Digest, Sha256};
 use sysinfo::{Disks, Pid, ProcessesToUpdate, System};
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
 
-use crate::domain::dictionary::{describe_process, describe_well_known_port};
+use crate::domain::dictionary::{
+    describe_process, describe_well_known_port, is_installer_filename,
+    match_installer_to_installed_app,
+};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppResidueGroup, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile, HostsFileEntry,
-    ListeningPort, MountedVolumeInfo, NetworkEnvSnapshot, ProcessEntry, RiskLevel, SleepAssertion,
-    StartupItem, StartupScope,
+    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile,
+    HostsFileEntry, InstalledAppSummary, InstallerPackageItem, ListeningPort, MountedVolumeInfo,
+    NetworkEnvSnapshot, ProcessEntry, RiskLevel, SleepAssertion, StartupItem, StartupScope,
 };
 use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
 use crate::platform::{
@@ -384,6 +388,257 @@ impl PlatformProbe for WindowsPlatform {
         sys.process(pid).map(|p| p.memory()).unwrap_or(0)
     }
 
+    fn get_battery_power(&self) -> BatteryPowerSnapshot {
+        let mut present = false;
+        let mut charge_percent: u8 = 0;
+        let mut is_charging = false;
+        let mut external_connected = true;
+
+        if let Ok(out) = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress",
+            ])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let trimmed = text.trim();
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                if let Some(pct) = val.get("EstimatedChargeRemaining").and_then(|v| v.as_u64()) {
+                    present = true;
+                    charge_percent = pct.min(100) as u8;
+                }
+                if let Some(status) = val.get("BatteryStatus").and_then(|v| v.as_u64()) {
+                    // Win32_Battery.BatteryStatus: 2/6/7/8/9 => AC / charging; 1 => discharging
+                    external_connected = status != 1;
+                    is_charging = matches!(status, 6 | 7 | 8 | 9);
+                }
+            }
+        }
+
+        let clamshell_keep_awake = query_windows_lid_do_nothing();
+
+        BatteryPowerSnapshot {
+            present,
+            charge_percent,
+            is_charging,
+            external_connected,
+            health_percent: 100.0,
+            max_capacity_mah: 0,
+            design_capacity_mah: 0,
+            cycle_count: 0,
+            temperature_c: 0.0,
+            voltage_mv: 0,
+            amperage_ma: 0,
+            power_watts: 0.0,
+            adapter_watts: None,
+            time_remaining_mins: None,
+            thermal_status: "正常".to_string(),
+            caffeinate_active: false,
+            caffeinate_mode: "off".to_string(),
+            caffeinate_remaining_secs: None,
+            battery_display_sleep_mins: None,
+            ac_display_sleep_mins: None,
+            low_power_mode: None,
+            power_nap: None,
+            system_sleep_mins: None,
+            clamshell_keep_awake,
+            health_history: Vec::new(),
+            sleep_assertions: Vec::new(),
+        }
+    }
+
+    fn set_clamshell_keep_awake(&self, enabled: bool) -> GuardResult<bool> {
+        let action_val = if enabled { "0" } else { "1" };
+        let sub_buttons = "4f971e89-eebd-4455-a8de-9e59040e7347";
+        let lid_action = "5ca83367-6e45-459f-a27b-476b1d01c936";
+        for mode_flag in ["/setacvalueindex", "/setdcvalueindex"] {
+            let status = Command::new("powercfg")
+                .args([
+                    mode_flag,
+                    "SCHEME_CURRENT",
+                    sub_buttons,
+                    lid_action,
+                    action_val,
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| GuardError::ProbeFailed(format!("执行 powercfg 失败: {e}")))?;
+            if !status.success() {
+                return Err(GuardError::ElevationRequired(
+                    "修改 Windows 合盖动作失败，请以管理员身份运行后重试".to_string(),
+                ));
+            }
+        }
+        let apply_status = Command::new("powercfg")
+            .args(["/setactive", "SCHEME_CURRENT"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| GuardError::ProbeFailed(format!("应用电源方案失败: {e}")))?;
+        if !apply_status.success() {
+            return Err(GuardError::ProbeFailed("未能激活当前电源方案".to_string()));
+        }
+        Ok(enabled)
+    }
+
+    fn list_installed_apps(&self) -> GuardResult<Vec<InstalledAppSummary>> {
+        let running = self.list_processes().unwrap_or_default();
+        let running_names: HashSet<String> = running
+            .iter()
+            .map(|p| p.name.trim_end_matches(".exe").to_ascii_lowercase())
+            .collect();
+
+        let uninstall_keys = [
+            (
+                HKEY_LOCAL_MACHINE,
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+            (
+                HKEY_LOCAL_MACHINE,
+                r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+            (
+                HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            ),
+        ];
+
+        let mut seen_names: HashSet<String> = HashSet::new();
+        let mut apps: Vec<InstalledAppSummary> = Vec::new();
+
+        for (hive, subkey) in uninstall_keys {
+            let root = RegKey::predef(hive);
+            let Ok(parent) = root.open_subkey_with_flags(subkey, KEY_READ) else {
+                continue;
+            };
+            for key_name in parent.enum_keys().flatten() {
+                let Ok(sub) = parent.open_subkey_with_flags(&key_name, KEY_READ) else {
+                    continue;
+                };
+                let Ok(display_name) = sub.get_value::<String, _>("DisplayName") else {
+                    continue;
+                };
+                let name = display_name.trim().to_string();
+                if name.is_empty() || !seen_names.insert(name.to_ascii_lowercase()) {
+                    continue;
+                }
+                let version = sub
+                    .get_value::<String, _>("DisplayVersion")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty());
+                let size_kb = sub.get_value::<u32, _>("EstimatedSize").unwrap_or(0);
+                let app_size_bytes = u64::from(size_kb) * 1024;
+                let icon_raw = sub
+                    .get_value::<String, _>("DisplayIcon")
+                    .unwrap_or_default();
+                let install_dir = sub
+                    .get_value::<String, _>("InstallLocation")
+                    .unwrap_or_default();
+                let exe_path = resolve_win_app_exe(&icon_raw, &install_dir);
+                let stem_lower = Path::new(&exe_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let is_running = (!stem_lower.is_empty() && running_names.contains(&stem_lower))
+                    || running_names.contains(&name.to_ascii_lowercase());
+
+                apps.push(InstalledAppSummary {
+                    id: format!("win:{key_name}"),
+                    name,
+                    bundle_id: None,
+                    version,
+                    app_path: exe_path,
+                    app_size_bytes,
+                    data_size_bytes: 0,
+                    total_size_bytes: app_size_bytes,
+                    is_running,
+                    can_uninstall: false,
+                    requires_elevation: false,
+                    related_entries: Vec::new(),
+                });
+            }
+        }
+
+        // Include Start Menu .lnk shortcuts for portable/store-style launchers
+        let mut lnk_roots = Vec::new();
+        if let Ok(pd) = std::env::var("ProgramData") {
+            lnk_roots.push(PathBuf::from(pd).join(r"Microsoft\Windows\Start Menu\Programs"));
+        }
+        if let Ok(ad) = std::env::var("APPDATA") {
+            lnk_roots.push(PathBuf::from(ad).join(r"Microsoft\Windows\Start Menu\Programs"));
+        }
+        for root in lnk_roots {
+            collect_win_shortcuts(&root, 0, &running_names, &mut seen_names, &mut apps);
+        }
+
+        apps.sort_by_key(|a| std::cmp::Reverse(a.total_size_bytes));
+        Ok(apps)
+    }
+
+    fn open_app_bundle(&self, app_path: &str) -> GuardResult<()> {
+        let raw = Path::new(app_path.trim());
+        let canonical = raw
+            .canonicalize()
+            .map_err(|_| GuardError::NotFound("未找到对应的可执行程序或快捷方式".to_string()))?;
+        let ext = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext != "exe" && ext != "lnk" {
+            return Err(GuardError::InvalidInput(
+                "仅支持启动 .exe 或 .lnk 快捷方式".to_string(),
+            ));
+        }
+        if ext == "lnk" {
+            Command::new("explorer")
+                .arg(&canonical)
+                .spawn()
+                .map_err(|e| GuardError::ProbeFailed(format!("启动快捷方式失败: {e}")))?;
+        } else {
+            Command::new(&canonical)
+                .spawn()
+                .map_err(|e| GuardError::ProbeFailed(format!("启动应用失败: {e}")))?;
+        }
+        Ok(())
+    }
+
+    fn scan_installer_packages(&self) -> GuardResult<Vec<InstallerPackageItem>> {
+        let Some(home) = dirs::home_dir() else {
+            return Ok(Vec::new());
+        };
+        let apps = self.list_installed_apps().unwrap_or_default();
+        let installed_pairs: Vec<(String, String)> =
+            apps.into_iter().map(|a| (a.name, a.app_path)).collect();
+
+        let roots = [
+            (home.join("Downloads"), "下载"),
+            (home.join("Desktop"), "桌面"),
+        ];
+        let mut items = Vec::new();
+        let mut seen = HashSet::new();
+
+        for (root, label) in roots {
+            if !root.is_dir() {
+                continue;
+            }
+            collect_win_installers(&root, label, 0, &installed_pairs, &mut seen, &mut items);
+        }
+
+        items.sort_by(|a, b| {
+            b.is_installed
+                .cmp(&a.is_installed)
+                .then_with(|| b.size_bytes.cmp(&a.size_bytes))
+        });
+        items.truncate(100);
+        Ok(items)
+    }
+
     fn get_disk_volume(&self) -> DiskVolumeInfo {
         let disks = Disks::new_with_refreshed_list();
         let disk = disks
@@ -573,5 +828,169 @@ fn extract_win_binary(cmd: &str) -> Option<String> {
         rest.split_once('"').map(|(p, _)| p.to_string())
     } else {
         trimmed.split_whitespace().next().map(ToString::to_string)
+    }
+}
+
+fn query_windows_lid_do_nothing() -> Option<bool> {
+    let out = Command::new("powercfg")
+        .args([
+            "/query",
+            "SCHEME_CURRENT",
+            "4f971e89-eebd-4455-a8de-9e59040e7347",
+            "5ca83367-6e45-459f-a27b-476b1d01c936",
+        ])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.contains("0x00000000") && (trimmed.contains("AC") || trimmed.contains("交流"))
+        {
+            return Some(true);
+        }
+        if trimmed.contains("0x00000001") && (trimmed.contains("AC") || trimmed.contains("交流"))
+        {
+            return Some(false);
+        }
+    }
+    None
+}
+
+fn resolve_win_app_exe(display_icon: &str, install_location: &str) -> String {
+    let cleaned_icon = display_icon
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches('"');
+    if cleaned_icon.to_ascii_lowercase().ends_with(".exe") && Path::new(cleaned_icon).is_file() {
+        return cleaned_icon.to_string();
+    }
+    if !install_location.trim().is_empty() {
+        return install_location.trim().to_string();
+    }
+    String::new()
+}
+
+fn collect_win_shortcuts(
+    dir: &Path,
+    depth: u8,
+    running_names: &HashSet<String>,
+    seen_names: &mut HashSet<String>,
+    out: &mut Vec<InstalledAppSummary>,
+) {
+    if depth > 2 || !dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_win_shortcuts(&path, depth + 1, running_names, seen_names, out);
+            continue;
+        }
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.eq_ignore_ascii_case("lnk"))
+            != Some(true)
+        {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let lower = stem.to_ascii_lowercase();
+        if stem.is_empty()
+            || lower.contains("uninstall")
+            || lower.contains("卸载")
+            || !seen_names.insert(lower.clone())
+        {
+            continue;
+        }
+        let path_str = path.to_string_lossy().into_owned();
+        out.push(InstalledAppSummary {
+            id: format!("lnk:{path_str}"),
+            name: stem,
+            bundle_id: None,
+            version: None,
+            app_path: path_str,
+            app_size_bytes: 0,
+            data_size_bytes: 0,
+            total_size_bytes: 0,
+            is_running: running_names.contains(&lower),
+            can_uninstall: false,
+            requires_elevation: false,
+            related_entries: Vec::new(),
+        });
+    }
+}
+
+fn collect_win_installers(
+    dir: &Path,
+    folder_label: &str,
+    depth: u8,
+    installed_pairs: &[(String, String)],
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<InstallerPackageItem>,
+) {
+    if depth > 1 || out.len() >= 200 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let fname = entry.file_name().to_string_lossy().into_owned();
+        if fname.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_win_installers(&path, folder_label, depth + 1, installed_pairs, seen, out);
+            continue;
+        }
+        let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if size_bytes < 256 * 1024 {
+            continue;
+        }
+        let Some(kind) = is_installer_filename(&fname, true) else {
+            continue;
+        };
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let matched = match_installer_to_installed_app(&fname, installed_pairs);
+        let modified_at = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|st| {
+                let dt: DateTime<Local> = st.into();
+                dt.format("%Y-%m-%d %H:%M").to_string()
+            })
+            .unwrap_or_else(|| "—".to_string());
+        let path_str = path.to_string_lossy().into_owned();
+        let (is_installed, matched_app_name, matched_app_path) = match matched {
+            Some((name, app_path)) => (true, Some(name), Some(app_path)),
+            None => (false, None, None),
+        };
+        out.push(InstallerPackageItem {
+            id: path_str.clone(),
+            name: fname,
+            path: path_str,
+            kind: kind.to_string(),
+            size_bytes,
+            modified_at,
+            folder_label: folder_label.to_string(),
+            is_installed,
+            matched_app_name,
+            matched_app_path,
+        });
     }
 }

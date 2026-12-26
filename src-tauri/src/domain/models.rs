@@ -498,6 +498,8 @@ pub struct BatteryPowerSnapshot {
     #[serde(default)]
     pub system_sleep_mins: Option<u32>,
     #[serde(default)]
+    pub clamshell_keep_awake: Option<bool>,
+    #[serde(default)]
     pub health_history: Vec<BatteryHealthPoint>,
     pub sleep_assertions: Vec<SleepAssertion>,
 }
@@ -638,6 +640,21 @@ pub struct DevArtifactItem {
     pub path: String,
     pub size_bytes: u64,
     pub idle_days: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallerPackageItem {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+    pub folder_label: String,
+    pub is_installed: bool,
+    pub matched_app_name: Option<String>,
+    pub matched_app_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -11,17 +11,20 @@ import {
   Folder,
   FolderOpen,
   HardDrive,
+  PackageCheck,
   PieChart,
   RefreshCw,
   Search,
   Trash2
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
+import { REVEAL_IN_FM_LABEL } from '../lib/platform'
 import type {
   DevArtifactItem,
   DirectoryUsageEntry,
   DirectoryUsageSnapshot,
   DuplicateScanSnapshot,
+  InstallerPackageItem,
   LargeFileItem,
   StorageCleanCategory,
   StorageCleanItem,
@@ -36,17 +39,20 @@ import { EmptyState } from '../ui/EmptyState'
 import { IconButton } from '../ui/IconButton'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type StorageTab = 'caches' | 'lens' | 'dev' | 'large'
+type StorageTab = 'caches' | 'installers' | 'lens' | 'dev' | 'large'
 type LargeSubMode = 'large' | 'duplicates'
+type InstallerFilter = 'all' | 'installed' | 'unmatched'
 
 interface StorageViewProps {
   snapshot: StorageInsightSnapshot | null
   dirSnapshot: DirectoryUsageSnapshot | null
   devArtifacts: DevArtifactItem[] | null
+  installerItems: InstallerPackageItem[] | null
   duplicateSnap: DuplicateScanSnapshot | null
   loading: boolean
   loadingDir: boolean
   loadingDev: boolean
+  loadingInstallers: boolean
   loadingDup: boolean
   largeScope: string
   minLargeMb: number
@@ -54,6 +60,7 @@ interface StorageViewProps {
   onRefresh: () => void
   onInspectDir: (path?: string) => void
   onScanDevArtifacts: (customRoot?: string) => void
+  onScanInstallers: () => void
   onScanDuplicates: (scope?: string, minMb?: number) => void
   onQuarantinePaths: (label: string, paths: string[]) => Promise<boolean>
   onRevealPath: (path: string) => void
@@ -72,10 +79,12 @@ export function StorageView({
   snapshot,
   dirSnapshot,
   devArtifacts,
+  installerItems,
   duplicateSnap,
   loading,
   loadingDir,
   loadingDev,
+  loadingInstallers,
   loadingDup,
   largeScope,
   minLargeMb,
@@ -83,6 +92,7 @@ export function StorageView({
   onRefresh,
   onInspectDir,
   onScanDevArtifacts,
+  onScanInstallers,
   onScanDuplicates,
   onQuarantinePaths,
   onRevealPath
@@ -92,10 +102,13 @@ export function StorageView({
   const [checkedCats, setCheckedCats] = useState<Record<string, boolean>>({})
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({})
   const [checkedDev, setCheckedDev] = useState<Record<string, boolean>>({})
+  const [checkedInstallers, setCheckedInstallers] = useState<Record<string, boolean>>({})
   const [checkedLarge, setCheckedLarge] = useState<Record<string, boolean>>({})
   const [hoveredLensPath, setHoveredLensPath] = useState<string | null>(null)
   const [customDevRoot, setCustomDevRoot] = useState('')
   const [cacheQuery, setCacheQuery] = useState('')
+  const [installerQuery, setInstallerQuery] = useState('')
+  const [installerFilter, setInstallerFilter] = useState<InstallerFilter>('all')
   const [devFilter, setDevFilter] = useState<'all' | 'idle' | 'node' | 'rust'>('all')
   const [largeSort, setLargeSort] = useState<'size' | 'date'>('size')
   const [largeTypeFilter, setLargeTypeFilter] = useState<'all' | 'installer' | 'archive' | 'media' | 'other'>('all')
@@ -105,7 +118,7 @@ export function StorageView({
     description: string
     detailCode: string
     paths: string[]
-    after?: 'caches' | 'lens' | 'dev' | 'dup'
+    after?: 'caches' | 'installers' | 'lens' | 'dev' | 'dup'
   } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -132,8 +145,21 @@ export function StorageView({
   }, [devArtifacts])
 
   useEffect(() => {
+    if (!installerItems) { return }
+    setCheckedInstallers((prev) => {
+      const next: Record<string, boolean> = {}
+      for (const item of installerItems) {
+        next[item.id] = item.id in prev ? prev[item.id] : item.isInstalled
+      }
+      return next
+    })
+  }, [installerItems])
+
+  useEffect(() => {
     if (tab === 'lens' && !dirSnapshot && !loadingDir) {
       onInspectDir()
+    } else if (tab === 'installers' && installerItems === null && !loadingInstallers) {
+      onScanInstallers()
     } else if (tab === 'dev' && devArtifacts === null && !loadingDev) {
       onScanDevArtifacts()
     } else if (tab === 'large' && largeSubMode === 'duplicates' && !duplicateSnap && !loadingDup) {
@@ -143,13 +169,16 @@ export function StorageView({
     tab,
     largeSubMode,
     dirSnapshot,
+    installerItems,
     devArtifacts,
     duplicateSnap,
     loadingDir,
+    loadingInstallers,
     loadingDev,
     loadingDup,
     largeScope,
     onInspectDir,
+    onScanInstallers,
     onScanDevArtifacts,
     onScanDuplicates
   ])
@@ -162,6 +191,41 @@ export function StorageView({
   const devTotal = useMemo(
     () => (devArtifacts ?? []).reduce((sum, d) => sum + d.sizeBytes, 0),
     [devArtifacts]
+  )
+  const installedPkgItems = useMemo(
+    () => (installerItems ?? []).filter((item) => item.isInstalled),
+    [installerItems]
+  )
+  const installedPkgTotal = useMemo(
+    () => installedPkgItems.reduce((sum, item) => sum + item.sizeBytes, 0),
+    [installedPkgItems]
+  )
+  const filteredInstallers = useMemo(() => {
+    const q = installerQuery.trim().toLowerCase()
+    return (installerItems ?? []).filter((item) => {
+      if (installerFilter === 'installed' && !item.isInstalled) {
+        return false
+      }
+      if (installerFilter === 'unmatched' && item.isInstalled) {
+        return false
+      }
+      if (!q) {
+        return true
+      }
+      return (
+        item.name.toLowerCase().includes(q) ||
+        (item.matchedAppName?.toLowerCase().includes(q) ?? false) ||
+        item.kind.toLowerCase().includes(q)
+      )
+    })
+  }, [installerItems, installerFilter, installerQuery])
+  const selectedInstallers = useMemo(
+    () => (installerItems ?? []).filter((item) => checkedInstallers[item.id]),
+    [installerItems, checkedInstallers]
+  )
+  const selectedInstallerBytes = useMemo(
+    () => selectedInstallers.reduce((sum, item) => sum + item.sizeBytes, 0),
+    [selectedInstallers]
   )
 
   const selectedCategories = useMemo(
@@ -235,6 +299,7 @@ export function StorageView({
         setCheckedLarge({})
         onRefresh()
         if (after === 'lens') { onInspectDir(dirSnapshot?.currentPath) }
+        else if (after === 'installers') { onScanInstallers() }
         else if (after === 'dev') { onScanDevArtifacts(customDevRoot || undefined) }
         else if (after === 'dup') { onScanDuplicates(largeScope, 5) }
       }
@@ -365,7 +430,7 @@ export function StorageView({
     })
   }
 
-  const anyBusy = loading || loadingDir || loadingDev || loadingDup
+  const anyBusy = loading || loadingDir || loadingDev || loadingInstallers || loadingDup
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
@@ -397,6 +462,20 @@ export function StorageView({
                 <div className="text-2xs text-ink-tertiary">可清理缓存</div>
                 <div className="text-xs font-semibold text-accent">
                   {formatBytes(snapshot?.totalCleanableBytes ?? 0)}
+                </div>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'installers'}
+                onClick={() => setTab('installers')}
+                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
+              >
+                <div className="text-2xs text-ink-tertiary">残留安装包</div>
+                <div className="text-xs font-semibold text-ok">
+                  {installerItems !== null
+                    ? `${installedPkgItems.length} 项 · ${formatBytes(installedPkgTotal)}`
+                    : '点击扫描'}
                 </div>
               </button>
               <button
@@ -446,6 +525,7 @@ export function StorageView({
                 disabled={anyBusy}
                 onClick={() => {
                   if (tab === 'lens') { onInspectDir(dirSnapshot?.currentPath) }
+                  else if (tab === 'installers') { onScanInstallers() }
                   else if (tab === 'dev') { onScanDevArtifacts(customDevRoot || undefined) }
                   else if (tab === 'large' && largeSubMode === 'duplicates') {
                     onScanDuplicates(largeScope, 5)
@@ -482,6 +562,12 @@ export function StorageView({
                   label: '缓存清理',
                   count: snapshot?.categories.length ?? 0,
                   icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'installers',
+                  label: '安装包专清',
+                  count: installerItems ? installedPkgItems.length : undefined,
+                  icon: <PackageCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
                   value: 'lens',
@@ -690,7 +776,196 @@ export function StorageView({
               </div>
             ))}
 
-          {/* Tab 2: Visual Disk Space Lens (MarkVault Donut Ring + Interactive Drill-Down) */}
+          {/* Tab 2: Smart Installed-App Installer Cleaner */}
+          {tab === 'installers' &&
+            (loadingInstallers && installerItems === null ? (
+              <div className="p-4 space-y-2">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="mg-skeleton h-11 w-full" />
+                ))}
+              </div>
+            ) : !installerItems || installerItems.length === 0 ? (
+              <EmptyState
+                icon={<PackageCheck className="h-5 w-5" strokeWidth={1.75} />}
+                title="下载与桌面目录未发现安装包残留"
+                description="已自动扫描下载与桌面目录中的 DMG / PKG / MSI / 安装 EXE / 应用压缩包。"
+              />
+            ) : (
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-3.5 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-secondary font-num">
+                    <div className="relative">
+                      <Search
+                        className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
+                        strokeWidth={1.75}
+                      />
+                      <input
+                        type="text"
+                        data-view-search="true"
+                        value={installerQuery}
+                        onChange={(e) => setInstallerQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape' && installerQuery) {
+                            e.preventDefault()
+                            setInstallerQuery('')
+                          }
+                        }}
+                        placeholder="筛选安装包或软件名…"
+                        className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                      />
+                    </div>
+                    {(
+                      [
+                        ['all', '全部', installerItems.length],
+                        ['installed', '已装可清', installedPkgItems.length],
+                        ['unmatched', '未检出安装', installerItems.length - installedPkgItems.length]
+                      ] as const
+                    ).map(([key, label, count]) => {
+                      const active = installerFilter === key
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setInstallerFilter(key)}
+                          className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
+                            active
+                              ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                              : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {}
+                        for (const item of installerItems) {
+                          next[item.id] = item.isInstalled
+                        }
+                        setCheckedInstallers(next)
+                      }}
+                    >
+                      仅选已安装
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {}
+                        for (const item of filteredInstallers) {
+                          next[item.id] = true
+                        }
+                        setCheckedInstallers((prev) => ({ ...prev, ...next }))
+                      }}
+                    >
+                      全选
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setCheckedInstallers({})}>
+                      全不选
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="accent"
+                      disabled={selectedInstallers.length === 0}
+                      onClick={() =>
+                        setConfirmBatch({
+                          title: `确认移入隔离箱 ${selectedInstallers.length} 个安装包`,
+                          label: '残留安装包清理',
+                          description: `将把勾选的 ${selectedInstallers.length} 个安装包（共 ${formatBytes(selectedInstallerBytes)}）移入本地隔离箱，随时可恢复原位。`,
+                          detailCode: selectedInstallers.map((i) => i.path).join('\n'),
+                          paths: selectedInstallers.map((i) => i.path),
+                          after: 'installers'
+                        })
+                      }
+                    >
+                      <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      移入隔离箱 ({formatBytes(selectedInstallerBytes)})
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-line-hairline">
+                  {filteredInstallers.map((item) => {
+                    const checked = !!checkedInstallers[item.id]
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-hover transition-colors"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setCheckedInstallers((prev) => ({ ...prev, [item.id]: !checked }))
+                            }
+                            className="mt-1 h-3.5 w-3.5 shrink-0 accent-accent cursor-pointer"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-xs font-medium text-ink-primary">
+                                {item.name}
+                              </span>
+                              <Badge tone="info">{item.kind}</Badge>
+                              {item.isInstalled ? (
+                                <Badge tone="safe">
+                                  已安装 · {item.matchedAppName ?? '同名软件'}
+                                </Badge>
+                              ) : (
+                                <Badge tone="neutral">未检出同款应用</Badge>
+                              )}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-2 text-2xs text-ink-tertiary font-num truncate">
+                              <span>{item.folderLabel}</span>
+                              <span>·</span>
+                              <span>{item.modifiedAt}</span>
+                              <span className="hidden sm:inline truncate font-mono-code">
+                                · {item.path}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2 font-num">
+                          <span className="text-xs font-semibold text-ink-primary">
+                            {formatBytes(item.sizeBytes)}
+                          </span>
+                          <IconButton label={REVEAL_IN_FM_LABEL} onClick={() => onRevealPath(item.path)}>
+                            <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                          <IconButton
+                            tone="danger"
+                            label="移入隔离箱"
+                            onClick={() =>
+                              setConfirmBatch({
+                                title: `确认清理安装包「${item.name}」`,
+                                label: `安装包清理 · ${item.name}`,
+                                description: `将把该安装包（${formatBytes(item.sizeBytes)}）移入本地隔离箱，随时可恢复原位。`,
+                                detailCode: item.path,
+                                paths: [item.path],
+                                after: 'installers'
+                              })
+                            }
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+
+          {/* Tab 3: Visual Disk Space Lens (MarkVault Donut Ring + Interactive Drill-Down) */}
           {tab === 'lens' && (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-3.5 py-2">
