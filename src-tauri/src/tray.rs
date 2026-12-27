@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::services::{GuardServices, TrayVitals};
 
-const TRAY_ID: &str = "mavltguard-tray";
+const TRAY_ID: &str = "markguard-tray";
 
 /// Configures the native menu bar tray with live laptop vitals and quick maintenance actions.
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -14,7 +14,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("MavltGuard — 笔记本性能、电池与空间管家")
+        .tooltip("MarkGuard — 笔记本性能、电池与空间管家")
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             match id {
@@ -189,7 +189,7 @@ fn build_tray_menu<R: Runtime>(
         let status2 = MenuItem::with_id(app, "status_2", line2, false, None::<&str>)?;
         let sep1 = PredefinedMenuItem::separator(app)?;
         let show_item =
-            MenuItem::with_id(app, "show", "打开 MavltGuard 主窗口", true, None::<&str>)?;
+            MenuItem::with_id(app, "show", "打开 MarkGuard 主窗口", true, None::<&str>)?;
         let awake_label = if v.caffeinate_active {
             "关闭保持亮屏防休眠"
         } else {
@@ -214,7 +214,7 @@ fn build_tray_menu<R: Runtime>(
             MenuItem::with_id(app, "sleep_display", "立即息屏锁机", true, None::<&str>)?;
         let dns_item = MenuItem::with_id(app, "flush_dns", "刷新 DNS 缓存", true, None::<&str>)?;
         let sep2 = PredefinedMenuItem::separator(app)?;
-        let quit_item = MenuItem::with_id(app, "quit", "退出 MavltGuard", true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(app, "quit", "退出 MarkGuard", true, None::<&str>)?;
 
         Menu::with_items(
             app,
@@ -234,8 +234,8 @@ fn build_tray_menu<R: Runtime>(
         )
     } else {
         let show_item =
-            MenuItem::with_id(app, "show", "打开 MavltGuard 主窗口", true, None::<&str>)?;
-        let quit_item = MenuItem::with_id(app, "quit", "退出 MavltGuard", true, None::<&str>)?;
+            MenuItem::with_id(app, "show", "打开 MarkGuard 主窗口", true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(app, "quit", "退出 MarkGuard", true, None::<&str>)?;
         Menu::with_items(app, &[&show_item, &quit_item])
     }
 }

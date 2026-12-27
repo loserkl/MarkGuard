@@ -115,7 +115,7 @@ export function App() {
       'railCollapsed',
       false,
       (v): v is boolean => typeof v === 'boolean',
-      'mavltguard.railCollapsed'
+      'markguard.railCollapsed'
     )
   )
   const [settingsOpen, setSettingsOpen] = useState(false)

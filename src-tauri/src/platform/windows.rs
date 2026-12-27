@@ -365,7 +365,7 @@ impl PlatformProbe for WindowsPlatform {
             exe_path: exe_path.to_string(),
             platform: "Windows".to_string(),
             command: format!(
-                "netsh advfirewall firewall add rule name=\"MavltGuard Block {app_name}\" dir=out action=block program=\"{target}\" enable=yes"
+                "netsh advfirewall firewall add rule name=\"MarkGuard Block {app_name}\" dir=out action=block program=\"{target}\" enable=yes"
             ),
             explanation: "使用 Windows Defender 原生防火墙添加出站阻断规则（管理员终端执行生效，可随时在高级防火墙中删除）。".to_string(),
         }
@@ -852,7 +852,7 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn sleep_display(&self) -> GuardResult<()> {
-        let ps_script = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name 'WinMon' -Namespace 'MavltGuard' -PassThru | Out-Null; [MavltGuard.WinMon]::SendMessage(-1, 0x0112, 0xF170, 2) | Out-Null";
+        let ps_script = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name 'WinMon' -Namespace 'MarkGuard' -PassThru | Out-Null; [MarkGuard.WinMon]::SendMessage(-1, 0x0112, 0xF170, 2) | Out-Null";
         let status = Command::new("powershell")
             .args([
                 "-NoProfile",

@@ -7,7 +7,7 @@
 
 ## 2. 打包白名单与防泄露红线
 - **允许打入**：编译产物（`.dmg` / `.app` / `.msi` / `.exe`）、`README.md`、`LICENSE-MIT`、`LICENSE-APACHE`、`SHA256SUMS.txt`。
-- **严禁打入**：`~/.mavltguard/` 运行期 SQLite 库、隔离区文件、任何 `.env` 或真实机器日志/主机信息。
+- **严禁打入**：`~/.markguard/` 运行期 SQLite 库、隔离区文件、任何 `.env` 或真实机器日志/主机信息。
 
 ## 3. 下载校验
 ```bash

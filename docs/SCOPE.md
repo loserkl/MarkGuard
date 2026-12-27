@@ -1,6 +1,6 @@
-# MavltGuard Scope & Boundaries (`SCOPE.md`)
+# MarkGuard Scope & Boundaries (`SCOPE.md`)
 
-> **家族定位**：`MarkVault`（管知识与桌面效率） + `MavltBackup`（守远端服务器备份与安全） + **`MavltGuard`（守眼前这台个人电脑的透明与后台掌控）**。
+> **家族定位**：`MarkVault`（管知识与桌面效率） + `MavltBackup`（守远端服务器备份与安全） + **`MarkGuard`（守眼前这台个人电脑的透明与后台掌控）**。
 
 ## V1 必须做透的 4 个核心闭环
 

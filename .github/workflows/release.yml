@@ -80,7 +80,7 @@ jobs:
               arch_label="x64"
             fi
             dmg_src="$(find "src-tauri/target/${target}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
-            cp "${dmg_src}" "dist-pkg/MavltGuard-${VER}-macos-${arch_label}.dmg"
+            cp "${dmg_src}" "dist-pkg/MarkGuard-${VER}-macos-${arch_label}.dmg"
             rm -rf "src-tauri/target/${target}"
           done
           ls -lh dist-pkg/*.dmg
@@ -93,25 +93,25 @@ jobs:
           npx tauri build --bundles nsis,msi --target x86_64-pc-windows-msvc
           New-Item -ItemType Directory -Force -Path dist-pkg | Out-Null
           $nsis = Get-ChildItem -Path "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe" | Select-Object -First 1
-          if ($nsis) { Copy-Item $nsis.FullName "dist-pkg/MavltGuard-$ver-windows-x64-setup.exe" -Force }
+          if ($nsis) { Copy-Item $nsis.FullName "dist-pkg/MarkGuard-$ver-windows-x64-setup.exe" -Force }
           $msi = Get-ChildItem -Path "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi" | Select-Object -First 1
-          if ($msi) { Copy-Item $msi.FullName "dist-pkg/MavltGuard-$ver-windows-x64.msi" -Force }
-          $exe = "src-tauri/target/x86_64-pc-windows-msvc/release/mavltguard.exe"
+          if ($msi) { Copy-Item $msi.FullName "dist-pkg/MarkGuard-$ver-windows-x64.msi" -Force }
+          $exe = "src-tauri/target/x86_64-pc-windows-msvc/release/markguard.exe"
           if (Test-Path $exe) {
-            Compress-Archive -Path $exe -DestinationPath "dist-pkg/MavltGuard-$ver-windows-x64-portable.zip" -Force
+            Compress-Archive -Path $exe -DestinationPath "dist-pkg/MarkGuard-$ver-windows-x64-portable.zip" -Force
           }
           Get-ChildItem dist-pkg
       - name: Upload macOS DMG artifacts
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: mavltguard-desktop-macos
+          name: markguard-desktop-macos
           path: dist-pkg/*.dmg
       - name: Upload Windows installer artifacts
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: mavltguard-desktop-windows-x64
+          name: markguard-desktop-windows-x64
           path: dist-pkg/*
 
   release:
@@ -134,42 +134,44 @@ jobs:
           merge-multiple: true
       - name: Build Ed25519 Hot Update (when signing secret is configured)
         env:
+          MARKGUARD_UPDATE_PRIVATE_KEY: ${{ secrets.MARKGUARD_UPDATE_PRIVATE_KEY }}
           MAVLTGUARD_UPDATE_PRIVATE_KEY: ${{ secrets.MAVLTGUARD_UPDATE_PRIVATE_KEY }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${MAVLTGUARD_UPDATE_PRIVATE_KEY:-}" ]]; then
-            echo "MAVLTGUARD_UPDATE_PRIVATE_KEY secret not configured; skipping hot-update signing."
+          SIGNING_KEY="${MARKGUARD_UPDATE_PRIVATE_KEY:-${MAVLTGUARD_UPDATE_PRIVATE_KEY:-}}"
+          if [[ -z "${SIGNING_KEY}" ]]; then
+            echo "MARKGUARD_UPDATE_PRIVATE_KEY secret not configured; skipping hot-update signing."
             exit 0
           fi
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
-          KEY_DIR="${HOME}/.mavltguard-release"
+          KEY_DIR="${HOME}/.markguard-release"
           mkdir -p "${KEY_DIR}"
           chmod 700 "${KEY_DIR}"
           trap 'rm -f "${KEY_DIR}/update-private.pem"' EXIT
-          printf '%s\n' "${MAVLTGUARD_UPDATE_PRIVATE_KEY}" > "${KEY_DIR}/update-private.pem"
+          printf '%s\n' "${SIGNING_KEY}" > "${KEY_DIR}/update-private.pem"
           chmod 600 "${KEY_DIR}/update-private.pem"
           npm run build
           node scripts/release-hot.mjs --skip-build --version "${VER}" --min-native "${VER}" \
             --out-dir artifacts \
-            --notes "MavltGuard ${TAG} 在线热更新"
+            --notes "MarkGuard ${TAG} 在线热更新"
           node scripts/release-hot.mjs --skip-build --version "${VER}" --min-native "${VER}" \
             --out-dir artifacts \
-            --manifest-name mavltguard-update.github.json \
+            --manifest-name markguard-update.github.json \
             --base-url "https://github.com/loserkl/MarkGuard/releases/download/${TAG}" \
             --release-url "https://github.com/loserkl/MarkGuard/releases/tag/${TAG}" \
-            --notes "MavltGuard ${TAG} 在线热更新"
+            --notes "MarkGuard ${TAG} 在线热更新"
       - name: Prepare SHA256SUMS and Release Notes
         shell: bash
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
-          if [[ -f artifacts/mavltguard-update.github.json ]]; then
+          if [[ -f artifacts/markguard-update.github.json ]]; then
             mkdir -p gitee-stage
-            cp artifacts/mavltguard-update.json gitee-stage/mavltguard-update.json
-            mv artifacts/mavltguard-update.github.json artifacts/mavltguard-update.json
+            cp artifacts/markguard-update.json gitee-stage/markguard-update.json
+            mv artifacts/markguard-update.github.json artifacts/markguard-update.json
           fi
           (cd artifacts && sha256sum * > SHA256SUMS.txt)
           node -e '
@@ -189,7 +191,7 @@ jobs:
               body = [
                 "### ✨ 更新亮点",
                 "",
-                `- **MavltGuard ${tag}**：详见 [CHANGELOG.md](https://github.com/loserkl/MarkGuard/blob/${tag}/CHANGELOG.md)。`,
+                `- **MarkGuard ${tag}**：详见 [CHANGELOG.md](https://github.com/loserkl/MarkGuard/blob/${tag}/CHANGELOG.md)。`,
                 "",
                 "### 📦 全平台下载与校验说明",
                 "",
@@ -200,7 +202,7 @@ jobs:
           ' "${VER}" "${TAG}"
       - uses: softprops/action-gh-release@v2
         with:
-          name: "MavltGuard ${{ github.ref_name }}"
+          name: "MarkGuard ${{ github.ref_name }}"
           body_path: release_notes.md
           files: artifacts/*
       - name: Mirror release assets to Gitee Releases (when GITEE_TOKEN secret is configured)
@@ -214,8 +216,8 @@ jobs:
           fi
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
-          if [[ -f gitee-stage/mavltguard-update.json ]]; then
-            cp gitee-stage/mavltguard-update.json artifacts/mavltguard-update.json
+          if [[ -f gitee-stage/markguard-update.json ]]; then
+            cp gitee-stage/markguard-update.json artifacts/markguard-update.json
             (cd artifacts && rm -f SHA256SUMS.txt && sha256sum * > SHA256SUMS.txt)
           fi
           node scripts/publish-release.mjs --version "${VER}" --artifacts-dir artifacts --notes-file release_notes.md --gitee

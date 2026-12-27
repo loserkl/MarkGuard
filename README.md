@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="./src-tauri/icons/128x128@2x.png" alt="MavltGuard 图标" width="84" />
+<img src="./src-tauri/icons/128x128@2x.png" alt="MarkGuard 图标" width="84" />
 
-# MavltGuard
+# MarkGuard
 
 **纯本地电脑透明化与后台掌控台 · 进程端口雷达 · 合盖息屏长任务 · 可撤销隔离清理**
 
-macOS / Windows 原生桌面客户端 · 零遥测 · 纯 Rust + Tauri 2 · ~450 KB 签名热更新
+macOS / Windows 原生桌面客户端 · 零遥测 · 纯 Rust + Tauri 2 · ~470 KB 签名热更新
 
 [![Release](https://img.shields.io/badge/Release-v0.1.0-10b981.svg)](#下载安装)
 [![License](https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-blue.svg)](./LICENSE-MIT)
@@ -15,7 +15,7 @@ macOS / Windows 原生桌面客户端 · 零遥测 · 纯 Rust + Tauri 2 · ~450
 [![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkGuard?style=flat&logo=github)](https://github.com/loserkl/MarkGuard/stargazers)
 [![CI](https://github.com/loserkl/MarkGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/loserkl/MarkGuard/actions/workflows/ci.yml)
 
-[核心特性](#核心特性) · [下载安装](#下载安装) · [在线热更新](#在线热更新) · [安全边界](#权限分层与安全边界) · [本地开发](#本地开发与打包) · [Mavlt 家族](#mavlt-家族三件套)
+[核心特性](#核心特性) · [下载安装](#下载安装) · [在线热更新](#在线热更新) · [安全边界](#权限分层与安全边界) · [本地开发](#本地开发与打包) · [Mark 家族](#mark-家族三件套)
 
 </div>
 
@@ -23,7 +23,7 @@ macOS / Windows 原生桌面客户端 · 零遥测 · 纯 Rust + Tauri 2 · ~450
 
 ## 核心特性
 
-MavltGuard 面向开发者与重度桌面用户，把**后台进程与端口洞察、电池功耗与合盖息屏保活、零驱动联网观测、开机自启哨兵与可撤销隔离清理**收敛到一个纯本地、零遥测的轻量桌面应用中：
+MarkGuard 面向开发者与重度桌面用户，把**后台进程与端口洞察、电池功耗与合盖息屏保活、零驱动联网观测、开机自启哨兵与可撤销隔离清理**收敛到一个纯本地、零遥测的轻量桌面应用中：
 
 | 模块 | 核心功能 |
 | --- | --- |
@@ -45,17 +45,17 @@ MavltGuard 面向开发者与重度桌面用户，把**后台进程与端口洞�
 
 | 平台 | 适用设备 | 国内直连：Gitee 码云 | 镜像与多平台：GitHub Releases |
 | --- | --- | --- | --- |
-| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Mac | [MavltGuard-0.1.0-macos-aarch64.dmg](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-aarch64.dmg) | [MavltGuard-0.1.0-macos-aarch64.dmg](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-aarch64.dmg) |
-| **macOS Intel** | Intel 芯片 Mac | —（见 GitHub Releases） | [MavltGuard-0.1.0-macos-x64.dmg](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-x64.dmg) |
-| **Windows 64 位 (x64)** | 主流 Windows 10/11 | —（见 GitHub Releases） | [安装版 setup.exe](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64-setup.exe) · [MSI 安装包](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64.msi) · [免安装 zip](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64-portable.zip) |
-| **在线热更新包** | 已安装旧版客户端 | [mavltguard-update.json](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/mavltguard-update.json) · [mavltguard-hot-0.1.0.tar.gz](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/mavltguard-hot-0.1.0.tar.gz) | [mavltguard-update.json](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/mavltguard-update.json) · [mavltguard-hot-0.1.0.tar.gz](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/mavltguard-hot-0.1.0.tar.gz) |
+| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Mac | [MarkGuard-0.1.0-macos-aarch64.dmg](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/MarkGuard-0.1.0-macos-aarch64.dmg) | [MarkGuard-0.1.0-macos-aarch64.dmg](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MarkGuard-0.1.0-macos-aarch64.dmg) |
+| **macOS Intel** | Intel 芯片 Mac | —（见 GitHub Releases） | [MarkGuard-0.1.0-macos-x64.dmg](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MarkGuard-0.1.0-macos-x64.dmg) |
+| **Windows 64 位 (x64)** | 主流 Windows 10/11 | —（见 GitHub Releases） | [安装版 setup.exe](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MarkGuard-0.1.0-windows-x64-setup.exe) · [MSI 安装包](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MarkGuard-0.1.0-windows-x64.msi) · [免安装 zip](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MarkGuard-0.1.0-windows-x64-portable.zip) |
+| **在线热更新包** | 已安装旧版客户端 | [markguard-update.json](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/markguard-update.json) · [markguard-hot-0.1.0.tar.gz](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/markguard-hot-0.1.0.tar.gz) | [markguard-update.json](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/markguard-update.json) · [markguard-hot-0.1.0.tar.gz](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/markguard-hot-0.1.0.tar.gz) |
 
 发行版详情与校验文件 `SHA256SUMS.txt`：[Gitee Releases v0.1.0](https://gitee.com/losertangxuesong/mavlt-guard/releases/tag/v0.1.0) · [GitHub Releases v0.1.0](https://github.com/loserkl/MarkGuard/releases/tag/v0.1.0) · [CHANGELOG.md](./CHANGELOG.md)
 
 <details>
 <summary><b>首次打开提示安全拦截 / 完整性校验</b></summary>
 
-- **macOS**：拖入「应用程序」后如提示无法验证开发者或已损坏，终端执行一次 `xattr -cr /Applications/MavltGuard.app` 即可正常启动。
+- **macOS**：拖入「应用程序」后如提示无法验证开发者或已损坏，终端执行一次 `xattr -cr /Applications/MarkGuard.app` 即可正常启动。
 - **Windows**：如遇 SmartScreen 提示，点击「更多信息」→「仍要运行」。
 - **SHA-256 校验**：
   ```bash
@@ -70,8 +70,8 @@ MavltGuard 面向开发者与重度桌面用户，把**后台进程与端口洞�
 
 前端界面更新无需每次重新下载完整安装包：
 
-- **轻量体积**：单次热更新包约 **450 KB**（确定性 `.tar.gz` 归档）。
-- **严格验签**：内置 **Ed25519 公钥** + **SHA-256** 双重校验，严格限制 HTTPS 下载域名并防降级、防路径穿越。
+- **轻量体积**：单次热更新包约 **470 KB**（确定性 `.tar.gz` 归档）。
+- **严格验签**：内置 **Ed25519 公钥** + **SHA-256** 双重校验，严格限制 HTTPS 下载域名并防降级、防路径穿越；支持 GitHub Releases 主源 + Gitee Releases 备用源。
 - **安全回滚**：仅在用户打开「设置 → 存储与关于 → 检查更新」时手动触发；若原生内核版本升级则自动跳过旧包，随时支持一键回滚内置界面。
 
 ---
@@ -104,19 +104,19 @@ npm run tauri:build
 # 生成 Ed25519 签名的轻量热更新包与 manifest
 npm run release:hot -- --version 0.1.0 --min-native 0.1.0
 
-# 本地打包并重装到 /Applications/MavltGuard.app（macOS）
+# 本地打包并重装到 /Applications/MarkGuard.app（macOS）
 npm run deploy:local
 ```
 
 ---
 
-## Mavlt 家族三件套
+## Mark 家族三件套
 
 | 产品 | 定位 | 平台 |
 | --- | --- | --- |
 | **[MarkVault](https://github.com/loserkl/MarkVault)** | 本地 Markdown 笔记、桌面悬浮球、密码文档与 100+ 效率工具箱 | macOS / Windows |
 | **[MavltBackup](https://github.com/loserkl/MavltBackup)** | 跨平台定时备份、服务器实时监控与内置网页远程桌面 | macOS / Windows / Linux |
-| **MavltGuard** | 纯本地电脑透明化、后台掌控、合盖息屏保活与可撤销清理 | macOS / Windows |
+| **MarkGuard** | 纯本地电脑透明化、后台掌控、合盖息屏保活与可撤销清理 | macOS / Windows |
 
 ---
 

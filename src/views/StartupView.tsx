@@ -323,7 +323,7 @@ export function StartupView({
 
   const purgeCandidateGroups = useMemo(() => {
     const base = runningAppGroups.filter(
-      (g) => !g.isProtected && !g.displayName.toLowerCase().includes('mavltguard')
+      (g) => !g.isProtected && !g.displayName.toLowerCase().includes('markguard')
     )
     const filtered = q
       ? base.filter(

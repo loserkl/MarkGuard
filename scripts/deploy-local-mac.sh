@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_SRC="src-tauri/target/release/bundle/macos/MavltGuard.app"
-APP_DST="/Applications/MavltGuard.app"
+APP_SRC="src-tauri/target/release/bundle/macos/MarkGuard.app"
+APP_DST="/Applications/MarkGuard.app"
+LEGACY_DST="/Applications/MavltGuard.app"
 
-npm run tauri:build
-
+osascript -e 'tell application "MarkGuard" to quit' 2>/dev/null || true
 osascript -e 'tell application "MavltGuard" to quit' 2>/dev/null || true
 sleep 1
-OLD_PIDS="$(pgrep -f '/Applications/MavltGuard.app/Contents/MacOS/mavltguard' || true)"
+OLD_PIDS="$(pgrep -f '/Applications/(MarkGuard|MavltGuard)\.app/Contents/MacOS/(markguard|mavltguard)' || true)"
 if [ -n "$OLD_PIDS" ]; then
   kill $OLD_PIDS 2>/dev/null || true
   sleep 1
+fi
+
+if [ -d "$LEGACY_DST" ]; then
+  rm -rf "$LEGACY_DST"
 fi
 
 ditto "$APP_SRC" "$APP_DST"
@@ -21,4 +25,4 @@ codesign --verify --deep --strict "$APP_DST"
 echo "SIGN_OK"
 open "$APP_DST"
 sleep 2
-pgrep -af '/Applications/MavltGuard.app/Contents/MacOS/mavltguard' || true
+pgrep -af '/Applications/MarkGuard.app/Contents/MacOS/markguard' || true

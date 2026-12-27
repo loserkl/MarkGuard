@@ -10,8 +10,8 @@ use crate::domain::safety::is_protected_path;
 /// Max file size for computing SHA-256 on quarantine (512 MB). Larger archives/DMGs move instantly via rename.
 const MAX_HASH_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
-/// Reversible quarantine storage (`~/.mavltguard/quarantine/<rollback_id>/`).
-/// Guarantees MavltGuard never performs silent destructive `rm -rf`.
+/// Reversible quarantine storage (`~/.markguard/quarantine/<rollback_id>/`).
+/// Guarantees MarkGuard never performs silent destructive `rm -rf`.
 pub struct QuarantineVault {
     root_dir: PathBuf,
 }
@@ -314,7 +314,7 @@ impl QuarantineVault {
     ) -> GuardResult<()> {
         if !quarantine_path.starts_with(&self.root_dir) {
             return Err(GuardError::UnsafePath(
-                "隔离路径不在 MavltGuard 隔离目录范围内".to_string(),
+                "隔离路径不在 MarkGuard 隔离目录范围内".to_string(),
             ));
         }
         if !quarantine_path.exists() {
@@ -379,7 +379,7 @@ impl QuarantineVault {
     ) -> GuardResult<()> {
         if !quarantine_path.starts_with(&self.root_dir) {
             return Err(GuardError::UnsafePath(
-                "隔离路径不在 MavltGuard 隔离目录范围内".to_string(),
+                "隔离路径不在 MarkGuard 隔离目录范围内".to_string(),
             ));
         }
         if !quarantine_path.exists() {
@@ -678,7 +678,7 @@ mod tests {
         let target_dir = home.join("Library/Caches/com.example.stale");
         fs::create_dir_all(&target_dir).unwrap();
         let file_path = target_dir.join("cache.dat");
-        fs::write(&file_path, b"hello mavltguard").unwrap();
+        fs::write(&file_path, b"hello markguard").unwrap();
 
         let vault = QuarantineVault::new(tmp.path().join("quarantine")).unwrap();
         let art = vault
@@ -692,7 +692,7 @@ mod tests {
             .restore_path(&art.quarantine_path, &file_path, art.sha256.as_deref())
             .unwrap();
         assert!(file_path.exists());
-        assert_eq!(fs::read(&file_path).unwrap(), b"hello mavltguard");
+        assert_eq!(fs::read(&file_path).unwrap(), b"hello markguard");
     }
 
     #[test]

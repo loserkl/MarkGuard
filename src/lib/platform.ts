@@ -1,6 +1,6 @@
 import type { AppProcessGroup } from './types'
 
-const STORAGE_PREFIX = 'mavltguard.v1.'
+const STORAGE_PREFIX = 'markguard.v1.'
 const ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF]/g
 
 export function isMacOS(): boolean {

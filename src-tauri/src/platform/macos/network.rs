@@ -189,11 +189,13 @@ impl MacOsPlatform {
         if target
             .file_name()
             .and_then(|n| n.to_str())
-            .map(|n| n.eq_ignore_ascii_case("MavltGuard.app"))
+            .map(|n| {
+                n.eq_ignore_ascii_case("MarkGuard.app") || n.eq_ignore_ascii_case("MavltGuard.app")
+            })
             .unwrap_or(false)
         {
             return Err(GuardError::ProtectedResource(
-                "不能拦截 MavltGuard 自身".to_string(),
+                "不能拦截 MarkGuard 自身".to_string(),
             ));
         }
         let t = crate::quarantine::shell_quote(&target.to_string_lossy());

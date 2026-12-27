@@ -14,13 +14,13 @@
 
 | 平台 | 推荐下载 | 说明 |
 | --- | --- | --- |
-| **macOS Apple Silicon** | `MavltGuard-0.1.0-macos-aarch64.dmg` | M1–M4 Mac（直装单文件） |
-| **macOS Intel** | `MavltGuard-0.1.0-macos-x64.dmg` | Intel 芯片 Mac（由 GitHub Actions 自动构建） |
-| **Windows 64 位 (x64)** | `MavltGuard-0.1.0-windows-x64-setup.exe` · `MavltGuard-0.1.0-windows-x64.msi` · `MavltGuard-0.1.0-windows-x64-portable.zip` | 主流 Windows 10/11（由 GitHub Actions 自动构建） |
-| **在线热更新（已安装用户）** | `mavltguard-hot-0.1.0.tar.gz` · `mavltguard-update.json` | 应用内「设置 → 存储与关于 → 检查更新」一键升级 |
+| **macOS Apple Silicon** | `MarkGuard-0.1.0-macos-aarch64.dmg` | M1–M4 Mac（直装单文件） |
+| **macOS Intel** | `MarkGuard-0.1.0-macos-x64.dmg` | Intel 芯片 Mac（由 GitHub Actions 自动构建） |
+| **Windows 64 位 (x64)** | `MarkGuard-0.1.0-windows-x64-setup.exe` · `MarkGuard-0.1.0-windows-x64.msi` · `MarkGuard-0.1.0-windows-x64-portable.zip` | 主流 Windows 10/11（由 GitHub Actions 自动构建） |
+| **在线热更新（已安装用户）** | `markguard-hot-0.1.0.tar.gz` · `markguard-update.json` | 应用内「设置 → 存储与关于 → 检查更新」一键升级 |
 
 ### 🔐 首次打开提示与校验说明
 
-- **macOS**：拖入「应用程序」后如提示无法验证开发者或已损坏，终端执行一次 `xattr -cr /Applications/MavltGuard.app`。
+- **macOS**：拖入「应用程序」后如提示无法验证开发者或已损坏，终端执行一次 `xattr -cr /Applications/MarkGuard.app`。
 - **Windows**：如遇 SmartScreen 提示，点击「更多信息」→「仍要运行」。
 - **完整性校验**：下载后可与附件中的 `SHA256SUMS.txt` 核对：`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`。

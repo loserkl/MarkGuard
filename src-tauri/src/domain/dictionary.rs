@@ -161,18 +161,18 @@ const KNOWN_PROCESSES: &[KnownProcessInfo] = &[
     },
     KnownProcessInfo {
         pattern: "markvault",
-        category: "Mavlt 家族",
+        category: "Mark 家族",
         description: "MarkVault 本地 Markdown 知识库与桌面效率工作台",
     },
     KnownProcessInfo {
         pattern: "mavltbackup",
-        category: "Mavlt 家族",
+        category: "Mark 家族",
         description: "MavltBackup 服务器安全备份与运维守护进程",
     },
     KnownProcessInfo {
-        pattern: "mavltguard",
-        category: "系统工具",
-        description: "MavltGuard 本机进程与后台管理应用",
+        pattern: "markguard",
+        category: "Mark 家族",
+        description: "MarkGuard 本机进程与后台管理应用",
     },
     KnownProcessInfo {
         pattern: "java",

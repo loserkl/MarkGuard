@@ -743,7 +743,7 @@ export function OverviewView({
                       (f) => `- [${f.risk}] ${f.title}：${f.detail}`
                     )
                     const report = [
-                      `# MavltGuard 本机健康报告`,
+                      `# MarkGuard 本机健康报告`,
                       `- 主机：${overview?.hostName ?? '—'} (${overview?.osName ?? ''} ${overview?.osVersion ?? ''})`,
                       `- CPU：${overview ? formatPercent(overview.cpuPercent) : '—'} · 物理内存：${overview ? `${formatBytes(overview.memoryUsedBytes)} / ${formatBytes(overview.memoryTotalBytes)}` : '—'}`,
                       `- 磁盘可用：${overview ? formatBytes(overview.diskAvailableBytes) : '—'} · 电池：${overview?.batteryPercent !== null && overview?.batteryPercent !== undefined ? `${overview.batteryPercent}%` : '外接供电'}`,

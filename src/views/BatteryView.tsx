@@ -219,7 +219,7 @@ export function BatteryView({
                       if (!snapshot) { return }
                       const wearMah = Math.max(0, snapshot.designCapacityMah - snapshot.maxCapacityMah)
                       const text = [
-                        `# MavltGuard 电池健康报告`,
+                        `# MarkGuard 电池健康报告`,
                         `- 当前电量：${snapshot.chargePercent}%（${snapshot.isCharging ? '充电中' : snapshot.externalConnected ? '外接供电' : '电池放电'}）`,
                         `- 健康度：${snapshot.healthPercent.toFixed(1)}%（最大 ${snapshot.maxCapacityMah} / 设计 ${snapshot.designCapacityMah} mAh，已损耗 ${wearMah} mAh）`,
                         `- 循环次数：${snapshot.cycleCount} / 1000`,

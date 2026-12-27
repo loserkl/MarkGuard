@@ -77,6 +77,7 @@ impl MacOsPlatform {
                     || lower == "apple"
                     || lower == "cloudkit"
                     || lower == "mobileSync"
+                    || lower.starts_with("com.mark.guard")
                     || lower.starts_with("com.mavlt.guard")
                 {
                     continue;
@@ -304,6 +305,7 @@ impl MacOsPlatform {
                     || fname == "apple"
                     || fname == "cloudkit"
                     || fname == "homebrew"
+                    || fname.starts_with("com.mark.guard")
                     || fname.starts_with("com.mavlt.guard")
                 {
                     continue;
@@ -722,7 +724,8 @@ impl MacOsPlatform {
                     .to_string();
                 let (plist_name, bundle_id, version) = read_app_plist_meta(&p);
                 let name = plist_name.unwrap_or(fallback_name);
-                if name.eq_ignore_ascii_case("MavltGuard") {
+                if name.eq_ignore_ascii_case("MarkGuard") || name.eq_ignore_ascii_case("MavltGuard")
+                {
                     continue;
                 }
 
@@ -1316,7 +1319,7 @@ pub(super) fn extract_macos_bundle_icon_data_url(bundle_root: &Path) -> Option<S
 
     let cache_dir = dirs::home_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join(".mavltguard")
+        .join(".markguard")
         .join("icon-cache");
     let _ = fs::create_dir_all(&cache_dir);
 

@@ -1,7 +1,7 @@
 use serde::Serialize;
 use thiserror::Error;
 
-/// Unified domain & runtime error for MavltGuard.
+/// Unified domain & runtime error for MarkGuard.
 /// Never panics across IPC boundaries; always serializes to structured JSON.
 #[derive(Debug, Error)]
 pub enum GuardError {

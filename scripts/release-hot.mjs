@@ -6,8 +6,10 @@ import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-const KEY_DIR = path.join(os.homedir(), '.mavltguard-release')
+const KEY_DIR = path.join(os.homedir(), '.markguard-release')
+const LEGACY_KEY_DIR = path.join(os.homedir(), '.mavltguard-release')
 const PRIVATE_KEY_PATH = path.join(KEY_DIR, 'update-private.pem')
+const LEGACY_PRIVATE_KEY_PATH = path.join(LEGACY_KEY_DIR, 'update-private.pem')
 const DEFAULT_BASE_REPO = 'https://gitee.com/losertangxuesong/mavlt-guard'
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
@@ -173,7 +175,7 @@ function buildDeterministicTarGz(distDir) {
 
 function canonicalPayload(version, minNativeVersion, sha256Hex, sizeBytes) {
   return [
-    'mavltguard-hot-v1',
+    'markguard-hot-v1',
     `version=${version}`,
     `min_native_version=${minNativeVersion}`,
     `sha256=${sha256Hex}`,
@@ -197,7 +199,10 @@ function main() {
   if (!SEMVER_RE.test(minNative)) {
     throw new Error(`无效的 min-native 版本号: "${minNative}"`)
   }
-  if (!fs.existsSync(PRIVATE_KEY_PATH)) {
+  const signingKeyPath = fs.existsSync(PRIVATE_KEY_PATH)
+    ? PRIVATE_KEY_PATH
+    : LEGACY_PRIVATE_KEY_PATH
+  if (!fs.existsSync(signingKeyPath)) {
     throw new Error(`未找到签名私钥 ${PRIVATE_KEY_PATH}，请先运行: npm run release:hot -- --init-key`)
   }
 
@@ -209,13 +214,13 @@ function main() {
   const outDir = args.outDir
     ? path.resolve(process.cwd(), args.outDir)
     : path.join(process.cwd(), 'release-hot')
-  const manifestName = args.manifestName || 'mavltguard-update.json'
+  const manifestName = args.manifestName || 'markguard-update.json'
   if (path.basename(manifestName) !== manifestName || manifestName === '.' || manifestName === '..') {
     throw new Error(`无效的 manifest 文件名: "${manifestName}"`)
   }
   fs.mkdirSync(outDir, { recursive: true })
 
-  const bundleName = `mavltguard-hot-${version}.tar.gz`
+  const bundleName = `markguard-hot-${version}.tar.gz`
   const bundlePath = path.join(outDir, bundleName)
   const { gzBuf, fileCount } = buildDeterministicTarGz(distDir)
   fs.writeFileSync(bundlePath, gzBuf)
@@ -225,7 +230,7 @@ function main() {
   const payload = canonicalPayload(version, minNative, sha256Hex, sizeBytes)
   const payloadBuf = Buffer.from(payload, 'utf8')
 
-  const privateKey = crypto.createPrivateKey(fs.readFileSync(PRIVATE_KEY_PATH, 'utf8'))
+  const privateKey = crypto.createPrivateKey(fs.readFileSync(signingKeyPath, 'utf8'))
   const pubKey = crypto.createPublicKey(privateKey)
   const sigBuf = crypto.sign(null, payloadBuf, privateKey)
   if (!crypto.verify(null, payloadBuf, pubKey, sigBuf)) {
@@ -239,7 +244,7 @@ function main() {
     version,
     minNativeVersion: minNative,
     publishedAt: new Date().toISOString(),
-    notes: args.notes || `MavltGuard v${version} 前端热更新`,
+    notes: args.notes || `MarkGuard v${version} 前端热更新`,
     releaseUrl,
     bundle: {
       url: `${baseUrl}/${bundleName}`,

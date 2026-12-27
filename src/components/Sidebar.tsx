@@ -194,10 +194,10 @@ export function Sidebar({
         }`}
       >
         {railCollapsed ? (
-          <Tooltip side="right" content="MavltGuard">
+          <Tooltip side="right" content="MarkGuard">
             <img
               src={appIconImg}
-              alt="MavltGuard"
+              alt="MarkGuard"
               draggable={false}
               className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line shadow-sm select-none"
             />
@@ -206,12 +206,12 @@ export function Sidebar({
           <>
             <img
               src={appIconImg}
-              alt="MavltGuard"
+              alt="MarkGuard"
               draggable={false}
               className="h-6 w-6 shrink-0 rounded-sm ring-1 ring-line shadow-sm select-none"
             />
             <span className="font-display truncate text-sm font-semibold text-ink-primary">
-              MavltGuard
+              MarkGuard
             </span>
           </>
         )}

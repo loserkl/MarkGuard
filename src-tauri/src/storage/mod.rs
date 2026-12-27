@@ -102,7 +102,11 @@ impl GuardDb {
                 design_capacity_mah INTEGER NOT NULL,
                 cycle_count INTEGER NOT NULL,
                 recorded_at TEXT NOT NULL
-            );",
+            );
+
+            UPDATE action_rollback_journal
+            SET quarantine_path = REPLACE(quarantine_path, '/.mavltguard/', '/.markguard/')
+            WHERE quarantine_path LIKE '%/.mavltguard/%';",
         )?;
         Ok(())
     }

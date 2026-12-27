@@ -21,7 +21,7 @@ interface AppGlyphProps {
 
 export function AppGlyph({ name, category, iconPath, size = 'sm' }: AppGlyphProps) {
   const nativeDataUrl = useAppIcon(iconPath)
-  const isSelf = name.toLowerCase().includes('mavltguard')
+  const isSelf = name.toLowerCase().includes('markguard')
   const imgSrc = isSelf ? appIconImg : nativeDataUrl
 
   const dim = size === 'md' ? 'h-9 w-9' : 'h-7 w-7'
@@ -83,7 +83,7 @@ function resolveTone(category: string): {
     | 'container'
     | 'letter'
 } {
-  if (category.includes('Mavlt')) {
+  if (category.includes('Mark') || category.includes('Mavlt')) {
     return { bg: 'bg-ink-btn', fg: 'text-ink-onBtn', kind: 'mavlt' }
   }
   if (

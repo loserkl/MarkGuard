@@ -326,7 +326,7 @@ export function SettingsModal({
                       <div>
                         <div className="font-medium text-ink-primary">全局唤起快捷键</div>
                         <div className="text-2xs text-ink-tertiary">
-                          任意界面快速唤起或隐藏 MavltGuard 主窗
+                          任意界面快速唤起或隐藏 MarkGuard 主窗
                         </div>
                       </div>
                       <DropdownSelect

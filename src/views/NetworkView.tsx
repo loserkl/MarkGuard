@@ -816,7 +816,7 @@ export function NetworkView({
                       disabled={!weeklyStats || total === 0}
                       onClick={() => {
                         const md = [
-                          `# MavltGuard 7 日网络流量报告`,
+                          `# MarkGuard 7 日网络流量报告`,
                           `- 7日总下载：${formatBytes(totalIn)}`,
                           `- 7日总上传：${formatBytes(totalOut)}`,
                           `- 7日合计：${formatBytes(total)}`,

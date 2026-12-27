@@ -20,11 +20,13 @@ use url::Url;
 
 use crate::domain::error::{GuardError, GuardResult};
 
-pub const PROTOCOL_SCHEME: &str = "mavltguard";
-pub const FEED_REPO: &str = "losertangxuesong/mavlt-guard";
-const LATEST_RELEASE_API_URL: &str =
-    "https://gitee.com/api/v5/repos/losertangxuesong/mavlt-guard/releases/latest";
-const MANIFEST_ASSET_NAME: &str = "mavltguard-update.json";
+pub const PROTOCOL_SCHEME: &str = "markguard";
+pub const FEED_REPO: &str = "loserkl/MarkGuard";
+const LATEST_RELEASE_API_URLS: &[&str] = &[
+    "https://api.github.com/repos/loserkl/MarkGuard/releases/latest",
+    "https://gitee.com/api/v5/repos/losertangxuesong/mavlt-guard/releases/latest",
+];
+const MANIFEST_ASSET_NAME: &str = "markguard-update.json";
 const HOT_UPDATE_PUBLIC_KEY_HEX: &str =
     "d97f97e5d74abe962ee180eb5e42b8a07d56bfaf0062a39512e8b487603ae0d3";
 
@@ -92,16 +94,16 @@ pub struct HotUpdateCheckResult {
 }
 
 #[derive(Debug, Deserialize)]
-struct GiteeAsset {
+struct RemoteAsset {
     name: Option<String>,
     browser_download_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct GiteeRelease {
+struct RemoteRelease {
     tag_name: Option<String>,
     html_url: Option<String>,
-    assets: Option<Vec<GiteeAsset>>,
+    assets: Option<Vec<RemoteAsset>>,
 }
 
 #[derive(Debug)]
@@ -122,7 +124,7 @@ impl HotUpdateManager {
         let native_version = env!("CARGO_PKG_VERSION").to_string();
         let bundles_root = dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join(".mavltguard")
+            .join(".markguard")
             .join("web-bundles");
         let active_file = bundles_root.join("active.json");
         let active_state = load_valid_active_state(&native_version, &bundles_root, &active_file);
@@ -156,78 +158,98 @@ impl HotUpdateManager {
     pub async fn check_for_updates(&self) -> GuardResult<HotUpdateCheckResult> {
         let current_status = self.status();
         let client = build_http_client()?;
-        let resp = client
-            .get(LATEST_RELEASE_API_URL)
-            .send()
-            .await
-            .map_err(|e| GuardError::ProbeFailed(format!("无法连接更新源，请检查网络: {e}")))?;
+        let mut last_err: Option<String> = None;
 
-        if resp.status() == StatusCode::NOT_FOUND {
-            return Ok(up_to_date_result(
-                &current_status,
-                "暂无已发布的远端热更新版本".to_string(),
-                None,
-            ));
-        }
-        if !resp.status().is_success() {
-            return Err(GuardError::ProbeFailed(format!(
-                "更新服务返回异常状态: {}",
-                resp.status()
-            )));
-        }
-
-        let body = read_body_limited(resp, MAX_MANIFEST_BYTES as u64).await?;
-        let trimmed = body.as_slice();
-        if trimmed.is_empty() || trimmed == b"null" {
-            return Ok(up_to_date_result(
-                &current_status,
-                "暂无已发布的远端热更新版本".to_string(),
-                None,
-            ));
-        }
-
-        let release: GiteeRelease = serde_json::from_slice(&body)
-            .map_err(|e| GuardError::ProbeFailed(format!("解析远端发布信息失败: {e}")))?;
-        let release_url = release.html_url.clone();
-
-        let manifest_url = release
-            .assets
-            .unwrap_or_default()
-            .into_iter()
-            .find(|a| a.name.as_deref() == Some(MANIFEST_ASSET_NAME))
-            .and_then(|a| a.browser_download_url);
-
-        let Some(raw_manifest_url) = manifest_url else {
-            let tag = release.tag_name.unwrap_or_default();
-            let note = if tag.is_empty() {
-                "当前最新发布未包含热更新清单".to_string()
-            } else {
-                format!("最新发布 {tag} 未包含热更新清单，如需升级请前往发布页")
+        for api_url in LATEST_RELEASE_API_URLS {
+            let resp = match client
+                .get(*api_url)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = Some(format!("无法连接更新源，请检查网络: {e}"));
+                    continue;
+                }
             };
-            return Ok(up_to_date_result(&current_status, note, release_url));
-        };
 
-        let validated_url = validate_https_update_url(&raw_manifest_url)?;
-        let manifest_resp = client
-            .get(validated_url)
-            .send()
-            .await
-            .map_err(|e| GuardError::ProbeFailed(format!("下载更新清单失败: {e}")))?;
-        if !manifest_resp.status().is_success() {
-            return Err(GuardError::ProbeFailed(format!(
-                "下载更新清单失败: HTTP {}",
-                manifest_resp.status()
-            )));
+            if resp.status() == StatusCode::NOT_FOUND {
+                continue;
+            }
+            if !resp.status().is_success() {
+                last_err = Some(format!("更新服务返回异常状态: {}", resp.status()));
+                continue;
+            }
+
+            let body = match read_body_limited(resp, MAX_MANIFEST_BYTES as u64).await {
+                Ok(b) => b,
+                Err(e) => {
+                    last_err = Some(e.to_string());
+                    continue;
+                }
+            };
+            if body.is_empty() || body.as_slice() == b"null" {
+                continue;
+            }
+
+            let release: RemoteRelease = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = Some(format!("解析远端发布信息失败: {e}"));
+                    continue;
+                }
+            };
+            let release_url = release.html_url.clone();
+
+            let manifest_url = release
+                .assets
+                .unwrap_or_default()
+                .into_iter()
+                .find(|a| a.name.as_deref() == Some(MANIFEST_ASSET_NAME))
+                .and_then(|a| a.browser_download_url);
+
+            let Some(raw_manifest_url) = manifest_url else {
+                let tag = release.tag_name.unwrap_or_default();
+                let note = if tag.is_empty() {
+                    "当前最新发布未包含热更新清单".to_string()
+                } else {
+                    format!("最新发布 {tag} 未包含热更新清单，如需升级请前往发布页")
+                };
+                return Ok(up_to_date_result(&current_status, note, release_url));
+            };
+
+            let validated_url = validate_https_update_url(&raw_manifest_url)?;
+            let manifest_resp = client
+                .get(validated_url)
+                .send()
+                .await
+                .map_err(|e| GuardError::ProbeFailed(format!("下载更新清单失败: {e}")))?;
+            if !manifest_resp.status().is_success() {
+                last_err = Some(format!("下载更新清单失败: HTTP {}", manifest_resp.status()));
+                continue;
+            }
+            let manifest_bytes =
+                read_body_limited(manifest_resp, MAX_MANIFEST_BYTES as u64).await?;
+            let manifest: HotUpdateManifest = serde_json::from_slice(&manifest_bytes)
+                .map_err(|e| GuardError::ProbeFailed(format!("更新清单格式无效: {e}")))?;
+
+            return evaluate_manifest_update(
+                &self.native_version,
+                &current_status.active_version,
+                manifest,
+            );
         }
-        let manifest_bytes = read_body_limited(manifest_resp, MAX_MANIFEST_BYTES as u64).await?;
-        let manifest: HotUpdateManifest = serde_json::from_slice(&manifest_bytes)
-            .map_err(|e| GuardError::ProbeFailed(format!("更新清单格式无效: {e}")))?;
 
-        evaluate_manifest_update(
-            &self.native_version,
-            &current_status.active_version,
-            manifest,
-        )
+        if let Some(err) = last_err {
+            Err(GuardError::ProbeFailed(err))
+        } else {
+            Ok(up_to_date_result(
+                &current_status,
+                "暂无已发布的远端热更新版本".to_string(),
+                None,
+            ))
+        }
     }
 
     pub async fn apply_hot_update(
@@ -550,7 +572,7 @@ fn prune_old_bundles(bundles_root: &Path, active_ver: &str, prev_ver: Option<&st
 fn build_http_client() -> GuardResult<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
-        .user_agent(format!("MavltGuard/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("MarkGuard/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| GuardError::ProbeFailed(format!("初始化 HTTP 客户端失败: {e}")))
 }
@@ -602,7 +624,7 @@ pub fn canonical_hot_update_payload(
     size_bytes: u64,
 ) -> String {
     format!(
-        "mavltguard-hot-v1\nversion={version}\nmin_native_version={min_native_version}\nsha256={sha256_hex}\nsize={size_bytes}"
+        "markguard-hot-v1\nversion={version}\nmin_native_version={min_native_version}\nsha256={sha256_hex}\nsize={size_bytes}"
     )
 }
 
@@ -900,7 +922,7 @@ mod tests {
         )
         .is_ok());
         assert!(validate_https_update_url(
-            "https://objects.githubusercontent.com/a/b/mavltguard-hot-0.1.1.tar.gz"
+            "https://objects.githubusercontent.com/a/b/markguard-hot-0.1.1.tar.gz"
         )
         .is_ok());
         assert!(validate_https_update_url("http://gitee.com/a.tar.gz").is_err());

@@ -233,7 +233,7 @@ export function AuditSettingsView({
         `- [${e.dismissed ? '已读' : '未读'}] ${formatTimeShort(e.createdAt)} · **${e.title}** — ${e.detail}`
     )
     const md = [
-      `# MavltGuard 隔离箱与审计账本`,
+      `# MarkGuard 隔离箱与审计账本`,
       ``,
       `## 汇总`,
       `- 当前暂存：${activeQuarantineCount} 项（${formatBytes(activeQuarantineBytes)}）`,
@@ -1157,7 +1157,7 @@ export function AuditSettingsView({
                 </span>
               </div>
               <div className="rounded-sm border border-line-hairline bg-subtle p-2 font-mono-code text-2xs text-ink-tertiary break-all select-all">
-                {diagnostics?.dbPath ?? '~/.mavltguard/mavltguard.db'}
+                {diagnostics?.dbPath ?? '~/.markguard/markguard.db'}
               </div>
             </div>
             <Button
@@ -1199,7 +1199,7 @@ export function AuditSettingsView({
                 移入隔离箱前自动校验并记录原路径，支持原位回滚。
               </p>
               <div className="rounded-sm border border-line-hairline bg-subtle p-2 font-mono-code text-2xs text-ink-tertiary break-all select-all">
-                {diagnostics?.quarantineDir ?? '~/.mavltguard/quarantine'}
+                {diagnostics?.quarantineDir ?? '~/.markguard/quarantine'}
               </div>
             </div>
             <Button

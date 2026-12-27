@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::domain::models::{IpScope, RiskLevel};
 
-/// Hardcoded critical OS processes that MavltGuard MUST NEVER terminate.
+/// Hardcoded critical OS processes that MarkGuard MUST NEVER terminate.
 const PROTECTED_PROCESS_NAMES: &[&str] = &[
     // macOS core
     "kernel_task",
@@ -49,11 +49,13 @@ const PROTECTED_PROCESS_NAMES: &[&str] = &[
     "memory compression",
     "msmpeng.exe",
     // Self protection
+    "markguard",
+    "markguard.exe",
     "mavltguard",
     "mavltguard.exe",
 ];
 
-/// Hardcoded system path prefixes that MavltGuard MUST NEVER mutate or quarantine.
+/// Hardcoded system path prefixes that MarkGuard MUST NEVER mutate or quarantine.
 const PROTECTED_PATH_PREFIXES: &[&str] = &[
     "/system/",
     "/usr/",
@@ -65,7 +67,7 @@ const PROTECTED_PATH_PREFIXES: &[&str] = &[
     "c:\\program files\\windows",
 ];
 
-/// Returns true if a process is critical to OS stability or is MavltGuard itself.
+/// Returns true if a process is critical to OS stability or is MarkGuard itself.
 pub fn is_protected_process(pid: u32, name: &str, exe_path: &str) -> bool {
     if pid <= 1 || pid == std::process::id() {
         return true;
@@ -86,6 +88,7 @@ pub fn is_protected_startup_label(label: &str, source_path: &str) -> bool {
     let lower_label = label.trim().to_ascii_lowercase();
     let lower_path = source_path.trim().to_ascii_lowercase();
     lower_label.starts_with("com.apple.")
+        || lower_label.starts_with("com.mark.guard")
         || lower_label.starts_with("com.mavlt.guard")
         || lower_path.starts_with("/system/library/")
         || lower_path.starts_with("c:\\windows\\")
@@ -128,6 +131,7 @@ pub fn is_protected_path(path: &Path, home_dir: Option<&Path>) -> bool {
     if trimmed == "/applications"
         || trimmed == "/users"
         || trimmed.starts_with("/system/applications")
+        || trimmed.ends_with("/markguard.app")
         || trimmed.ends_with("/mavltguard.app")
     {
         return true;

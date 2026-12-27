@@ -1,4 +1,4 @@
-# MavltGuard AI Collaboration & Engineering Rules
+# MarkGuard AI Collaboration & Engineering Rules
 
 ## 1. Architecture & Scope Guardrails
 - Follow the 5-layer unidirectional architecture in `docs/ARCHITECTURE.md` (`L4 -> L3 -> L2 -> L1 -> L0`). Never introduce reverse or circular dependencies.

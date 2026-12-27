@@ -2,7 +2,8 @@ pub mod actions;
 pub mod checkup;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -161,12 +162,38 @@ pub struct GuardServices {
     clamshell_tracker: Mutex<ClamshellGuardTracker>,
 }
 
+fn migrate_legacy_data_dir(home: &Path) -> PathBuf {
+    let new_dir = home.join(".markguard");
+    let legacy_dir = home.join(".mavltguard");
+    if !new_dir.exists() && legacy_dir.exists() {
+        let _ = fs::rename(&legacy_dir, &new_dir);
+    }
+    let active_dir = if new_dir.exists() {
+        new_dir
+    } else if legacy_dir.exists() {
+        legacy_dir
+    } else {
+        new_dir
+    };
+    let legacy_db = active_dir.join("mavltguard.db");
+    let new_db = active_dir.join("markguard.db");
+    if legacy_db.exists() && !new_db.exists() && fs::rename(&legacy_db, &new_db).is_ok() {
+        for suffix in ["-wal", "-shm"] {
+            let old_sidecar = active_dir.join(format!("mavltguard.db{suffix}"));
+            let new_sidecar = active_dir.join(format!("markguard.db{suffix}"));
+            if old_sidecar.exists() && !new_sidecar.exists() {
+                let _ = fs::rename(&old_sidecar, &new_sidecar);
+            }
+        }
+    }
+    active_dir
+}
+
 impl GuardServices {
     pub fn initialize() -> GuardResult<Self> {
-        let base_dir = dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".mavltguard");
-        let db = Arc::new(GuardDb::open(base_dir.join("mavltguard.db"))?);
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let base_dir = migrate_legacy_data_dir(&home);
+        let db = Arc::new(GuardDb::open(base_dir.join("markguard.db"))?);
         let quarantine = Arc::new(QuarantineVault::new(base_dir.join("quarantine"))?);
         let platform = Arc::new(create_platform_probe());
         let initial_clamshell = platform.is_clamshell_keep_awake_active();
@@ -1130,7 +1157,7 @@ impl GuardServices {
                         state.expires_at = Some(Instant::now() + Duration::from_secs(sleep_secs));
                     }
                     let ps_script = format!(
-                        "$def = Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);' -Name 'WinPower' -Namespace 'MavltGuard' -PassThru; $def::SetThreadExecutionState({flags}) | Out-Null; Start-Sleep -Seconds {sleep_secs}"
+                        "$def = Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);' -Name 'WinPower' -Namespace 'MarkGuard' -PassThru; $def::SetThreadExecutionState({flags}) | Out-Null; Start-Sleep -Seconds {sleep_secs}"
                     );
                     let child = Command::new("powershell")
                         .args([

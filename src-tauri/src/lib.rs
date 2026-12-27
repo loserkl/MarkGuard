@@ -28,7 +28,7 @@ pub fn run() {
     let services = match GuardServices::initialize() {
         Ok(s) => Arc::new(s),
         Err(err) => {
-            error!("MavltGuard 初始化失败: {err}");
+            error!("MarkGuard 初始化失败: {err}");
             return;
         }
     };
@@ -69,16 +69,16 @@ pub fn run() {
                 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
                 let app_menu = Submenu::with_items(
                     app.handle(),
-                    "MavltGuard",
+                    "MarkGuard",
                     true,
                     &[
-                        &PredefinedMenuItem::about(app.handle(), Some("关于 MavltGuard"), None)?,
+                        &PredefinedMenuItem::about(app.handle(), Some("关于 MarkGuard"), None)?,
                         &PredefinedMenuItem::separator(app.handle())?,
-                        &PredefinedMenuItem::hide(app.handle(), Some("隐藏 MavltGuard"))?,
+                        &PredefinedMenuItem::hide(app.handle(), Some("隐藏 MarkGuard"))?,
                         &PredefinedMenuItem::hide_others(app.handle(), Some("隐藏其他应用"))?,
                         &PredefinedMenuItem::show_all(app.handle(), Some("显示全部"))?,
                         &PredefinedMenuItem::separator(app.handle())?,
-                        &PredefinedMenuItem::quit(app.handle(), Some("退出 MavltGuard"))?,
+                        &PredefinedMenuItem::quit(app.handle(), Some("退出 MarkGuard"))?,
                     ],
                 )?;
                 let edit_menu = Submenu::with_items(
@@ -182,7 +182,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(move |window, event| {
-            // Keep MavltGuard quietly guarding in tray on window close & track visibility for deep power saving
+            // Keep MarkGuard quietly guarding in tray on window close & track visibility for deep power saving
             if window.label() == "main" {
                 match event {
                     WindowEvent::CloseRequested { api, .. } => {
@@ -261,7 +261,7 @@ pub fn run() {
             });
         }
         Err(err) => {
-            error!("MavltGuard 运行失败: {err}");
+            error!("MarkGuard 运行失败: {err}");
         }
     }
 }

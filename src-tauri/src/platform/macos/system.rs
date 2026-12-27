@@ -660,7 +660,7 @@ impl MacOsPlatform {
         let Some(home) = dirs::home_dir() else {
             return false;
         };
-        home.join("Library/LaunchAgents/com.mavlt.guard.plist")
+        home.join("Library/LaunchAgents/com.mark.guard.plist")
             .exists()
     }
 
@@ -668,9 +668,17 @@ impl MacOsPlatform {
         let home = dirs::home_dir()
             .ok_or_else(|| GuardError::ProbeFailed("无法定位当前用户主目录".to_string()))?;
         let agents_dir = home.join("Library/LaunchAgents");
-        let plist_path = agents_dir.join("com.mavlt.guard.plist");
+        let plist_path = agents_dir.join("com.mark.guard.plist");
+        let legacy_plist = agents_dir.join("com.mavlt.guard.plist");
         let uid = unsafe { libc::getuid() };
         let domain_target = format!("gui/{uid}");
+
+        if legacy_plist.exists() {
+            let _ = Command::new("/bin/launchctl")
+                .args(["bootout", &domain_target, &legacy_plist.to_string_lossy()])
+                .status();
+            let _ = fs::remove_file(&legacy_plist);
+        }
 
         if !enabled {
             if plist_path.exists() {
@@ -698,7 +706,7 @@ impl MacOsPlatform {
 <plist version=\"1.0\">\n\
 <dict>\n\
     <key>Label</key>\n\
-    <string>com.mavlt.guard</string>\n\
+    <string>com.mark.guard</string>\n\
     <key>ProgramArguments</key>\n\
     <array>\n\
         <string>{escaped_exe}</string>\n\

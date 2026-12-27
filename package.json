@@ -1,9 +1,9 @@
 {
-  "name": "mavltguard",
+  "name": "markguard",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Local-first, zero-telemetry desktop transparency & background control console for macOS and Windows (Mavlt family)",
+  "description": "Local-first, zero-telemetry desktop transparency & background control console for macOS and Windows (Mark family)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

@@ -52,7 +52,7 @@ export function classifyProcessBucket(group: AppProcessGroup): ProcessBucketKey 
       '文档办公',
       '输入法',
       '系统工具',
-      'Mavlt 家族',
+      'Mark 家族',
       '桌面应用'
     ].includes(group.category)
   ) {

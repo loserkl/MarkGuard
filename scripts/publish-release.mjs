@@ -45,6 +45,7 @@ function parseArgs(argv) {
 function loadTokensFromEnvFiles() {
   const out = {}
   const candidates = [
+    path.join(os.homedir(), '.markguard-release', 'tokens.env'),
     path.join(os.homedir(), '.mavltguard-release', 'tokens.env'),
     path.join(os.homedir(), '.markvault-release', 'tokens.env')
   ]
@@ -126,16 +127,16 @@ function collectReleaseFiles(artifactsDir, target) {
       continue
     }
     if (target === 'gitee') {
-      if (name === 'mavltguard-update.github.json') {
+      if (name === 'markguard-update.github.json') {
         continue
       }
       files.push({ localPath: path.join(artifactsDir, name), assetName: name })
     } else if (target === 'github') {
-      const hasGhManifest = entries.some((e) => e.isFile() && e.name === 'mavltguard-update.github.json')
-      if (hasGhManifest && name === 'mavltguard-update.json') {
+      const hasGhManifest = entries.some((e) => e.isFile() && e.name === 'markguard-update.github.json')
+      if (hasGhManifest && name === 'markguard-update.json') {
         continue
       }
-      const assetName = name === 'mavltguard-update.github.json' ? 'mavltguard-update.json' : name
+      const assetName = name === 'markguard-update.github.json' ? 'markguard-update.json' : name
       files.push({ localPath: path.join(artifactsDir, name), assetName })
     }
   }
@@ -361,7 +362,7 @@ function main() {
   }
 
   const tag = `v${version}`
-  const releaseName = `MavltGuard ${tag}`
+  const releaseName = `MarkGuard ${tag}`
   const artifactsDir = path.resolve(process.cwd(), args.artifactsDir || path.join('release-dist', tag))
   if (!fs.existsSync(artifactsDir)) {
     throw new Error(`未找到发布产物目录: ${artifactsDir}`)
@@ -379,7 +380,7 @@ function main() {
   if (args.gitee) {
     const giteeToken = resolveToken('GITEE_TOKEN', fileTokens)
     if (!giteeToken) {
-      throw new Error('缺少 GITEE_TOKEN，请通过环境变量或 ~/.mavltguard-release/tokens.env 提供')
+      throw new Error('缺少 GITEE_TOKEN，请通过环境变量或 ~/.markguard-release/tokens.env 提供')
     }
     publishToGitee({
       repo: args.giteeRepo,
@@ -394,7 +395,7 @@ function main() {
   if (args.github) {
     const githubToken = resolveToken('GITHUB_TOKEN', fileTokens)
     if (!githubToken) {
-      throw new Error('缺少 GITHUB_TOKEN，请通过环境变量或 ~/.mavltguard-release/tokens.env 提供')
+      throw new Error('缺少 GITHUB_TOKEN，请通过环境变量或 ~/.markguard-release/tokens.env 提供')
     }
     publishToGitHub({
       repo: args.githubRepo,

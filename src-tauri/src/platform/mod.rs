@@ -372,6 +372,6 @@ pub fn create_platform_probe() -> Box<dyn PlatformProbe> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        compile_error!("MavltGuard currently targets macOS and Windows.")
+        compile_error!("MarkGuard currently targets macOS and Windows.")
     }
 }
