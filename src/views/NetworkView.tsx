@@ -998,21 +998,6 @@ export function NetworkView({
             <div className="mg-scroll-pane flex-1 p-3">
               {drawerTab === 'clusters' ? (
                 <div className="space-y-2.5">
-                  <div className="flex justify-end">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        const text = activeApp.connections
-                          .map((c) => `${c.protocol} ${c.remoteAddr} (${c.providerLabel})`)
-                          .join('\n')
-                        void navigator.clipboard.writeText(text)
-                        onNotify('ok', `已复制 ${activeApp.connections.length} 条连接记录`)
-                      }}
-                    >
-                      复制全部连接
-                    </Button>
-                  </div>
                   {providerClusters.map((cluster) => (
                     <div key={cluster.provider} className="mg-inset-card p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between text-xs">

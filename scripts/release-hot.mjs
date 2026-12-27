@@ -20,7 +20,9 @@ function parseArgs(argv) {
     minNative: '',
     notes: '',
     baseUrl: '',
-    releaseUrl: ''
+    releaseUrl: '',
+    outDir: '',
+    manifestName: ''
   }
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i]
@@ -40,6 +42,10 @@ function parseArgs(argv) {
       args.baseUrl = argv[++i] ?? ''
     } else if (token === '--release-url') {
       args.releaseUrl = argv[++i] ?? ''
+    } else if (token === '--out-dir') {
+      args.outDir = argv[++i] ?? ''
+    } else if (token === '--manifest-name') {
+      args.manifestName = argv[++i] ?? ''
     } else {
       throw new Error(`未知参数: ${token}`)
     }
@@ -200,7 +206,13 @@ function main() {
   }
 
   const distDir = path.join(process.cwd(), 'dist')
-  const outDir = path.join(process.cwd(), 'release-hot')
+  const outDir = args.outDir
+    ? path.resolve(process.cwd(), args.outDir)
+    : path.join(process.cwd(), 'release-hot')
+  const manifestName = args.manifestName || 'mavltguard-update.json'
+  if (path.basename(manifestName) !== manifestName || manifestName === '.' || manifestName === '..') {
+    throw new Error(`无效的 manifest 文件名: "${manifestName}"`)
+  }
   fs.mkdirSync(outDir, { recursive: true })
 
   const bundleName = `mavltguard-hot-${version}.tar.gz`
@@ -237,7 +249,7 @@ function main() {
     }
   }
 
-  const manifestPath = path.join(outDir, 'mavltguard-update.json')
+  const manifestPath = path.join(outDir, manifestName)
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
 
   console.log(`Bundle:   ${bundlePath} (${(sizeBytes / 1024).toFixed(1)} KiB, ${fileCount} files)`)

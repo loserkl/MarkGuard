@@ -13,6 +13,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "release:hot": "node scripts/release-hot.mjs",
+    "release:publish": "node scripts/publish-release.mjs",
     "deploy:local": "bash scripts/deploy-local-mac.sh",
     "check:all": "npm run typecheck && npm run test && npm run build && cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml"
   },
