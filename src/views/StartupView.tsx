@@ -533,7 +533,7 @@ export function StartupView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-3.5">
+        <div className="shrink-0 px-2.5">
           <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
             <UnderlineTabs
               className="border-b-0"
@@ -845,7 +845,7 @@ export function StartupView({
             )}
           </div>
 
-          <div className="-mx-3.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
+          <div className="-mx-2.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
             <button
               type="button"
               role="tab"
@@ -924,7 +924,7 @@ export function StartupView({
         {/* Tab 1: Full App Uninstaller */}
         {tab === 'apps' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>应用名称与版本</span>
               <span>关联数据 / 总占用</span>
             </div>
@@ -951,7 +951,7 @@ export function StartupView({
                       data-ctx-label="应用名称"
                       data-ctx-path={app.appPath}
                       onClick={() => setSelectedAppId(app.id)}
-                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -992,7 +992,7 @@ export function StartupView({
         {/* Tab 2: Startup Table */}
         {tab === 'startup' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-startup h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-startup h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <div>启动项名称</div>
               <div>位置</div>
               <div className="text-right">状态</div>
@@ -1031,7 +1031,7 @@ export function StartupView({
                                 data-ctx-label="服务标识"
                                 data-ctx-path={item.plistOrSourcePath}
                                 onClick={() => setSelectedStartupId(item.id)}
-                                className={`mg-grid-startup h-9 cursor-pointer px-3.5 transition-colors ${
+                                className={`mg-grid-startup h-9 cursor-pointer px-2.5 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
@@ -1079,7 +1079,7 @@ export function StartupView({
         {/* Tab 3: App Residues */}
         {tab === 'residue' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>残留归属应用</span>
               <span>项目数 / 占用空间</span>
             </div>
@@ -1103,7 +1103,7 @@ export function StartupView({
                       key={group.id}
                       data-composite-row="true"
                       onClick={() => setSelectedResidueId(group.id)}
-                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -1139,7 +1139,7 @@ export function StartupView({
         {/* Tab 4: Workspace Scene Profiles (Battery/AI Purge & Daily Launch Group) */}
         {tab === 'profiles' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>{profileMode === 'purge' ? '运行中应用与分类' : '已安装应用'}</span>
               <span>{profileMode === 'purge' ? 'CPU / 物理内存' : '运行状态 / 分组'}</span>
             </div>
@@ -1160,7 +1160,7 @@ export function StartupView({
                       return (
                         <label
                           key={g.groupId}
-                          className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                          className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
                             checked ? 'bg-selected/60' : 'hover:bg-hover'
                           }`}
                         >
@@ -1221,7 +1221,7 @@ export function StartupView({
                     return (
                       <label
                         key={app.id}
-                        className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3.5 transition-colors ${
+                        className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
                           pinned ? 'bg-selected/60' : 'hover:bg-hover'
                         }`}
                       >

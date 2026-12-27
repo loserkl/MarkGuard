@@ -1274,8 +1274,8 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-window">
           <header
             data-tauri-drag-region
-            className={`mg-topbar-chrome flex h-10 shrink-0 items-center justify-between gap-2.5 border-b border-line pr-3 z-topbar ${
-              railCollapsed ? 'pl-6' : 'pl-3.5'
+            className={`mg-topbar-chrome flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line pr-2 z-topbar ${
+              railCollapsed ? 'pl-6' : 'pl-2.5'
             }`}
           >
             <div

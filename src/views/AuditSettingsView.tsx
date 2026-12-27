@@ -281,7 +281,7 @@ export function AuditSettingsView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-3 py-2 space-y-2">
+      <div className="w-full px-2 py-1.5 space-y-2">
         {/* Unified Quarantine Deck: Header + Attached KPI Rail + Tabs + Workspace */}
         <section className="mg-deck">
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline px-3 py-2.5">

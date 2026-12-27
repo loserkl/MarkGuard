@@ -434,7 +434,7 @@ export function StorageView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-3 py-2 space-y-2">
+      <div className="w-full px-2 py-1.5 space-y-2">
         {/* Unified Storage Deck: Disk Summary + Attached Metric Rail + Tabs + Workspace */}
         <section className="mg-deck">
           <div className="px-3 py-2.5 space-y-2">

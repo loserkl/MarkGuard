@@ -350,7 +350,7 @@ export function ProcessesView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-3.5">
+        <div className="shrink-0 px-2.5">
           <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
             <UnderlineTabs
               className="border-b-0"
@@ -540,7 +540,7 @@ export function ProcessesView({
             onMouseEnter={() => setHoveringList(true)}
             onMouseLeave={() => setHoveringList(false)}
           >
-            <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <div className="flex items-center gap-2">
                 <span>应用</span>
                 {hoveringList && (
@@ -583,7 +583,7 @@ export function ProcessesView({
                                 key={group.groupId}
                                 data-composite-row="true"
                                 onClick={() => setSelectedGroupId(group.groupId)}
-                                className={`mg-grid-proc h-9 cursor-pointer px-3.5 transition-colors ${
+                                className={`mg-grid-proc h-9 cursor-pointer px-2.5 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
@@ -651,7 +651,7 @@ export function ProcessesView({
         {/* Tab 2: Ports Table */}
         {tab === 'ports' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-port h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-port h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <div>端口</div>
               <div>所属进程</div>
               <div>监听地址</div>
@@ -685,7 +685,7 @@ export function ProcessesView({
                             key={key}
                             data-composite-row="true"
                             onClick={() => setSelectedPortKey(key)}
-                            className={`mg-grid-port h-9 cursor-pointer px-3.5 text-xs transition-colors ${
+                            className={`mg-grid-port h-9 cursor-pointer px-2.5 text-xs transition-colors ${
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
                           >
@@ -729,7 +729,7 @@ export function ProcessesView({
         {/* Tab 3: Sleep Blockers */}
         {tab === 'sleep' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>进程与休眠锁原因</span>
               <span>持续时间 / 操作</span>
             </div>
@@ -748,7 +748,7 @@ export function ProcessesView({
                   return (
                     <div
                       key={`${s.pid}-${s.assertionType}-${s.reason}`}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-hover transition-colors"
+                      className="flex items-center justify-between gap-3 px-2.5 py-2 hover:bg-hover transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">

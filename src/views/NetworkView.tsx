@@ -225,7 +225,7 @@ export function NetworkView({
     <div className="flex h-full overflow-hidden bg-window">
       {/* Left Master Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-3.5">
+        <div className="shrink-0 px-2.5">
           <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
             <UnderlineTabs
               className="border-b-0"
@@ -338,7 +338,7 @@ export function NetworkView({
           </div>
 
           {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && snapshot && (
-            <div className="-mx-3.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
+            <div className="-mx-2.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
               <div className="flex h-7 items-center justify-between px-3 text-2xs">
                 <span className="text-ink-tertiary">实时上传</span>
                 <span className="font-semibold text-accent">
@@ -620,7 +620,7 @@ export function NetworkView({
                 {filteredFirewallApps.map((rule) => (
                   <div
                     key={rule.path}
-                    className="flex h-10 items-center justify-between gap-3 px-3.5 hover:bg-hover transition-colors"
+                    className="flex h-10 items-center justify-between gap-3 px-2.5 hover:bg-hover transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <AppGlyph name={rule.name} category="安全" iconPath={rule.path} size="sm" />
@@ -651,7 +651,7 @@ export function NetworkView({
         ) : (
           <>
             {/* Live Network Area Chart */}
-            <div className="shrink-0 border-t border-line-hairline bg-stage/50 px-3.5 py-1.5">
+            <div className="shrink-0 border-t border-line-hairline bg-stage/50 px-2.5 py-1.5">
               <MercuryAreaChart
                 primaryValues={downSeries}
                 secondaryValues={upSeries}
@@ -669,7 +669,7 @@ export function NetworkView({
               onMouseEnter={() => setHoveringList(true)}
               onMouseLeave={() => setHoveringList(false)}
             >
-          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-chrome pl-3.5 pr-6 text-2xs font-medium text-ink-tertiary select-none">
+          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
             <div className="flex items-center gap-2">
               <span>联网应用</span>
               {hoveringList && (
@@ -706,7 +706,7 @@ export function NetworkView({
                           key={app.appKey}
                           data-composite-row="true"
                           onClick={() => setSelectedKey(app.appKey)}
-                          className={`mg-grid-net h-9 cursor-pointer px-3.5 transition-colors ${
+                          className={`mg-grid-net h-9 cursor-pointer px-2.5 transition-colors ${
                             selected ? 'mg-row-selected' : 'hover:bg-hover'
                           }`}
                         >
