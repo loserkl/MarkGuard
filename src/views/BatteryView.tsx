@@ -162,159 +162,161 @@ export function BatteryView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-3.5 py-2.5 space-y-2.5">
-        {/* Row 1: 4-Column Full-Width Laptop Power Telemetry */}
-        <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-emerald">
-                  <BatteryIcon className="h-3 w-3" strokeWidth={1.75} />
+      <div className="w-full px-3 py-2 space-y-2">
+        {/* Unified Top Power Telemetry Deck */}
+        <section className="mg-deck">
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline">
+            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-emerald">
+                    <BatteryIcon className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  当前电量
                 </span>
-                当前电量
-              </span>
-              {snapshot?.lowPowerMode && <Badge tone="warn">低电量模式</Badge>}
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="font-display text-xl font-semibold text-ink-primary">
-                {snapshot?.present ? `${charge}%` : '—'}
-              </span>
-              <Badge tone={snapshot?.isCharging ? 'safe' : charge <= 20 ? 'danger' : 'neutral'}>
-                {snapshot?.isCharging
-                  ? snapshot.adapterWatts
-                    ? `充电中 · ${snapshot.adapterWatts}W`
-                    : '充电中'
-                  : snapshot?.externalConnected
+                {snapshot?.lowPowerMode && <Badge tone="warn">低电量模式</Badge>}
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="font-display text-xl font-semibold text-ink-primary">
+                  {snapshot?.present ? `${charge}%` : '—'}
+                </span>
+                <Badge tone={snapshot?.isCharging ? 'safe' : charge <= 20 ? 'danger' : 'neutral'}>
+                  {snapshot?.isCharging
                     ? snapshot.adapterWatts
-                      ? `外接 · ${snapshot.adapterWatts}W`
-                      : '外接电源'
-                    : '使用电池'}
-              </Badge>
-            </div>
-            <TwoToneBar primaryPercent={charge} />
-            <div className="text-2xs text-ink-tertiary font-num">
-              {snapshot?.isCharging
-                ? `预计充满：${formatMinutesShort(snapshot.timeRemainingMins)}`
-                : snapshot?.externalConnected
-                  ? '电池处于满电保护状态'
-                  : `预计可用：${formatMinutesShort(snapshot?.timeRemainingMins ?? null)}`}
-            </div>
-          </div>
-
-          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-sky">
-                  <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
-                </span>
-                电池健康度
-              </span>
-              <div className="flex items-center gap-1">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!snapshot?.present}
-                  onClick={() => {
-                    if (!snapshot) { return }
-                    const wearMah = Math.max(0, snapshot.designCapacityMah - snapshot.maxCapacityMah)
-                    const text = [
-                      `# MavltGuard 电池健康报告`,
-                      `- 当前电量：${snapshot.chargePercent}%（${snapshot.isCharging ? '充电中' : snapshot.externalConnected ? '外接供电' : '电池放电'}）`,
-                      `- 健康度：${snapshot.healthPercent.toFixed(1)}%（最大 ${snapshot.maxCapacityMah} / 设计 ${snapshot.designCapacityMah} mAh，已损耗 ${wearMah} mAh）`,
-                      `- 循环次数：${snapshot.cycleCount} / 1000`,
-                      `- 实时功耗：${Math.abs(snapshot.powerWatts).toFixed(1)} W · 温度 ${snapshot.temperatureC.toFixed(1)}°C`,
-                      `- 息屏策略：电池 ${snapshot.batteryDisplaySleepMins ?? '—'}m / 电源 ${snapshot.acDisplaySleepMins ?? '—'}m · Power Nap：${snapshot.powerNap === true ? '开启' : snapshot.powerNap === false ? '关闭' : '—'}`
-                    ].join('\n')
-                    void copyPlainText(text).then((ok) => {
-                      if (ok) {
-                        onNotify('ok', '已复制电池健康报告')
-                      }
-                    })
-                  }}
-                >
-                  复制报告
-                </Button>
-                <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
+                      ? `充电中 · ${snapshot.adapterWatts}W`
+                      : '充电中'
+                    : snapshot?.externalConnected
+                      ? snapshot.adapterWatts
+                        ? `外接 · ${snapshot.adapterWatts}W`
+                        : '外接电源'
+                      : '使用电池'}
+                </Badge>
+              </div>
+              <TwoToneBar primaryPercent={charge} />
+              <div className="text-2xs text-ink-tertiary font-num">
+                {snapshot?.isCharging
+                  ? `预计充满：${formatMinutesShort(snapshot.timeRemainingMins)}`
+                  : snapshot?.externalConnected
+                    ? '满电保护中'
+                    : `预计可用：${formatMinutesShort(snapshot?.timeRemainingMins ?? null)}`}
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-display text-xl font-semibold text-ink-primary">
-                {snapshot?.present ? `${health.toFixed(1)}%` : '—'}
-              </span>
-              {snapshot?.present && snapshot.designCapacityMah > snapshot.maxCapacityMah && (
-                <span className="text-2xs text-ink-tertiary font-num">
-                  损耗 {snapshot.designCapacityMah - snapshot.maxCapacityMah} mAh
-                </span>
-              )}
-            </div>
-            <TwoToneBar primaryPercent={health} />
-            <div className="text-2xs text-ink-tertiary font-num">
-              最大 {snapshot?.maxCapacityMah ?? 0} / 设计 {snapshot?.designCapacityMah ?? 0} mAh
-            </div>
-          </div>
 
-          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-accent">
-                  <Zap className="h-3 w-3" strokeWidth={1.75} />
+            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-sky">
+                    <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  电池健康度
                 </span>
-                实时功耗
-              </span>
-              <Badge tone={(snapshot?.powerWatts ?? 0) > 0.5 ? 'safe' : 'neutral'}>
-                {powerDirection}
-              </Badge>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!snapshot?.present}
+                    onClick={() => {
+                      if (!snapshot) { return }
+                      const wearMah = Math.max(0, snapshot.designCapacityMah - snapshot.maxCapacityMah)
+                      const text = [
+                        `# MavltGuard 电池健康报告`,
+                        `- 当前电量：${snapshot.chargePercent}%（${snapshot.isCharging ? '充电中' : snapshot.externalConnected ? '外接供电' : '电池放电'}）`,
+                        `- 健康度：${snapshot.healthPercent.toFixed(1)}%（最大 ${snapshot.maxCapacityMah} / 设计 ${snapshot.designCapacityMah} mAh，已损耗 ${wearMah} mAh）`,
+                        `- 循环次数：${snapshot.cycleCount} / 1000`,
+                        `- 实时功耗：${Math.abs(snapshot.powerWatts).toFixed(1)} W · 温度 ${snapshot.temperatureC.toFixed(1)}°C`,
+                        `- 息屏策略：电池 ${snapshot.batteryDisplaySleepMins ?? '—'}m / 电源 ${snapshot.acDisplaySleepMins ?? '—'}m · Power Nap：${snapshot.powerNap === true ? '开启' : snapshot.powerNap === false ? '关闭' : '—'}`
+                      ].join('\n')
+                      void copyPlainText(text).then((ok) => {
+                        if (ok) {
+                          onNotify('ok', '已复制电池健康报告')
+                        }
+                      })
+                    }}
+                  >
+                    复制
+                  </Button>
+                  <Badge tone={healthBadge.tone}>{healthBadge.label}</Badge>
+                </div>
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-display text-xl font-semibold text-ink-primary">
+                  {snapshot?.present ? `${health.toFixed(1)}%` : '—'}
+                </span>
+                {snapshot?.present && snapshot.designCapacityMah > snapshot.maxCapacityMah && (
+                  <span className="text-2xs text-ink-tertiary font-num">
+                    损耗 {snapshot.designCapacityMah - snapshot.maxCapacityMah} mAh
+                  </span>
+                )}
+              </div>
+              <TwoToneBar primaryPercent={health} />
+              <div className="text-2xs text-ink-tertiary font-num">
+                {snapshot?.maxCapacityMah ?? 0} / {snapshot?.designCapacityMah ?? 0} mAh
+              </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-display text-xl font-semibold text-ink-primary">
-                {snapshot?.present ? `${powerAbs.toFixed(1)}` : '—'}
-              </span>
-              <span className="text-xs font-medium text-ink-tertiary">W</span>
-            </div>
-            <MicroBar
-              percent={Math.min(100, (powerAbs / 65) * 100)}
-              tone={powerAbs >= 35 ? 'danger' : 'accent'}
-            />
-            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
-              <span>电压 {((snapshot?.voltageMv ?? 0) / 1000).toFixed(2)} V</span>
-              <span>电流 {snapshot?.amperageMa ?? 0} mA</span>
-            </div>
-          </div>
 
-          <div className="mg-card-interactive px-3 py-2.5 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-warn">
-                  <Flame className="h-3 w-3" strokeWidth={1.75} />
+            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-accent">
+                    <Zap className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  实时功耗
                 </span>
-                循环与温控
-              </span>
-              <span className="text-2xs font-medium text-ink-tertiary font-num">
-                {snapshot?.thermalStatus ?? '正常'}
-              </span>
+                <Badge tone={(snapshot?.powerWatts ?? 0) > 0.5 ? 'safe' : 'neutral'}>
+                  {powerDirection}
+                </Badge>
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-display text-xl font-semibold text-ink-primary">
+                  {snapshot?.present ? `${powerAbs.toFixed(1)}` : '—'}
+                </span>
+                <span className="text-xs font-medium text-ink-tertiary">W</span>
+              </div>
+              <MicroBar
+                percent={Math.min(100, (powerAbs / 65) * 100)}
+                tone={powerAbs >= 35 ? 'danger' : 'accent'}
+              />
+              <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
+                <span>{((snapshot?.voltageMv ?? 0) / 1000).toFixed(2)} V</span>
+                <span>{snapshot?.amperageMa ?? 0} mA</span>
+              </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-display text-xl font-semibold text-ink-primary">
-                {snapshot?.present ? snapshot.cycleCount : '—'}
-              </span>
-              <span className="text-xs font-medium text-ink-tertiary">/ 1000 次</span>
-            </div>
-            <MicroBar
-              percent={Math.min(100, ((snapshot?.cycleCount ?? 0) / 1000) * 100)}
-              tone={(snapshot?.cycleCount ?? 0) >= 800 ? 'danger' : (snapshot?.cycleCount ?? 0) >= 500 ? 'ink' : 'emerald'}
-            />
-            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
-              <span>温度 {snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'}</span>
-              <span className="font-medium text-ink-secondary">
-                {snapshot?.thermalStatus ?? '正常'}
-              </span>
+
+            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-warn">
+                    <Flame className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  循环与温控
+                </span>
+                <span className="text-2xs font-medium text-ink-tertiary font-num">
+                  {snapshot?.thermalStatus ?? '正常'}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-display text-xl font-semibold text-ink-primary">
+                  {snapshot?.present ? snapshot.cycleCount : '—'}
+                </span>
+                <span className="text-xs font-medium text-ink-tertiary">/ 1000 次</span>
+              </div>
+              <MicroBar
+                percent={Math.min(100, ((snapshot?.cycleCount ?? 0) / 1000) * 100)}
+                tone={(snapshot?.cycleCount ?? 0) >= 800 ? 'danger' : (snapshot?.cycleCount ?? 0) >= 500 ? 'ink' : 'emerald'}
+              />
+              <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
+                <span>温度 {snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'}</span>
+                <span className="font-medium text-ink-secondary">
+                  {snapshot?.thermalStatus ?? '正常'}
+                </span>
+              </div>
             </div>
           </div>
         </section>
 
         {/* Row 2: Balanced 6:6 Keep-Awake Control + Live Power Curve */}
-        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
-          <div className="mg-card p-3 lg:col-span-6 flex flex-col justify-between space-y-2.5">
+        <section className="grid grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
+          <div className="mg-card p-3 lg:col-span-6 flex flex-col justify-between space-y-2">
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -338,9 +340,6 @@ export function BatteryView({
                   </Button>
                 </div>
               </div>
-              <p className="text-2xs text-ink-tertiary">
-                保持亮屏或息屏后台运行，退出应用自动恢复
-              </p>
 
               <div
                 role="tablist"
@@ -395,76 +394,99 @@ export function BatteryView({
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <div className="text-2xs font-medium text-ink-tertiary">常用场景</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busyAwake}
-                  onClick={() => {
-                    setAwakeMode('display')
-                    void handleKeepAwake(true, 120, 'display')
-                  }}
-                >
-                  会议演示 · 亮屏 2h
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busyAwake}
-                  onClick={() => {
-                    setAwakeMode('system')
-                    void handleKeepAwake(true, 240, 'system')
-                  }}
-                >
-                  编译下载 · 后台 4h
-                </Button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-2xs font-medium text-ink-tertiary">快捷场景</span>
+                <div className="mg-btn-group divide-x divide-line-hairline">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAwake}
+                    onClick={() => {
+                      setAwakeMode('display')
+                      void handleKeepAwake(true, 120, 'display')
+                    }}
+                    className="inline-flex h-6 items-center px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    会议演示 · 2h
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAwake}
+                    onClick={() => {
+                      setAwakeMode('system')
+                      void handleKeepAwake(true, 240, 'system')
+                    }}
+                    className="inline-flex h-6 items-center px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    编译下载 · 4h
+                  </button>
+                </div>
               </div>
-              <div className="text-2xs font-medium text-ink-tertiary pt-1">选择时长</div>
-              <div className="grid grid-cols-5 gap-1.5">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busyAwake}
-                  onClick={() => void handleKeepAwake(true, 30)}
-                >
-                  30 分
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busyAwake}
-                  onClick={() => void handleKeepAwake(true, 60)}
-                >
-                  1 小时
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busyAwake}
-                  onClick={() => void handleKeepAwake(true, 120)}
-                >
-                  2 小时
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busyAwake}
-                  onClick={() => void handleKeepAwake(true, 240)}
-                >
-                  4 小时
-                </Button>
-                <Button
-                  size="sm"
-                  variant={snapshot?.caffeinateActive ? 'primary' : 'accent'}
-                  disabled={busyAwake}
-                  onClick={() => void handleKeepAwake(!snapshot?.caffeinateActive, null)}
-                >
-                  {snapshot?.caffeinateActive ? '关闭' : '持续'}
-                </Button>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="mg-btn-group flex-1 grid grid-cols-5 divide-x divide-line-hairline">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAwake}
+                    onClick={() => void handleKeepAwake(true, 30)}
+                    className="h-7 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    30 分
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAwake}
+                    onClick={() => void handleKeepAwake(true, 60)}
+                    className="h-7 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    1 小时
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAwake}
+                    onClick={() => void handleKeepAwake(true, 120)}
+                    className="h-7 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    2 小时
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAwake}
+                    onClick={() => void handleKeepAwake(true, 240)}
+                    className="h-7 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    4 小时
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={Boolean(snapshot?.caffeinateActive)}
+                    disabled={busyAwake}
+                    onClick={() => void handleKeepAwake(!snapshot?.caffeinateActive, null)}
+                    className={`h-7 text-2xs font-medium transition-colors disabled:opacity-50 mg-focus ${
+                      snapshot?.caffeinateActive
+                        ? 'bg-ink-btn text-ink-onBtn'
+                        : 'bg-accent-soft text-accent-ink hover:bg-selected'
+                    }`}
+                  >
+                    {snapshot?.caffeinateActive ? '关闭' : '持续'}
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 pt-0.5">
+
+              <div className="flex items-center gap-1.5">
                 <input
                   type="number"
                   min={5}
@@ -490,67 +512,69 @@ export function BatteryView({
               </div>
             </div>
 
-            {onSetClamshellKeepAwake && (
-              <div
-                className={`mg-subtile px-2.5 py-2 space-y-1.5 ${
-                  snapshot?.clamshellKeepAwake === true ? 'border-warn-bd bg-warn-soft' : ''
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-medium text-ink-primary">
-                        合盖息屏后台运行
-                      </span>
-                      <Badge tone={snapshot?.clamshellKeepAwake === true ? 'warn' : 'neutral'}>
-                        {snapshot?.clamshellKeepAwake === true ? '可合盖跑 AI' : '默认合盖休眠'}
-                      </Badge>
+            <div className="rounded-md border border-line-hairline divide-y divide-line-hairline overflow-hidden">
+              {onSetClamshellKeepAwake && (
+                <div
+                  className={`px-2.5 py-2 space-y-1.5 ${
+                    snapshot?.clamshellKeepAwake === true ? 'bg-warn-soft' : 'bg-chrome'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-medium text-ink-primary">
+                          合盖息屏后台运行
+                        </span>
+                        <Badge tone={snapshot?.clamshellKeepAwake === true ? 'warn' : 'neutral'}>
+                          {snapshot?.clamshellKeepAwake === true ? '运行中' : '默认休眠'}
+                        </Badge>
+                      </div>
+                      <div className="text-2xs text-ink-tertiary">
+                        合盖自动熄屏，保持算力与网络运行
+                      </div>
                     </div>
-                    <div className="text-2xs text-ink-tertiary">
-                      合盖自动熄屏，保持处理器与网络持续运行（本地模型 / 训练 / 下载）
+                    <Switch
+                      label="切换合盖息屏后台运行"
+                      checked={snapshot?.clamshellKeepAwake === true}
+                      disabled={busyClamshell}
+                      onChange={(enabled) => void handleClamshellToggle(enabled)}
+                    />
+                  </div>
+                  {snapshot?.clamshellKeepAwake === true && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-warn-bd pt-1.5 text-2xs text-warn">
+                      <span>注意散热通风，装包前请关闭</span>
+                      <div className="flex items-center gap-1.5">
+                        {onSleepDisplay && (
+                          <Button size="sm" variant="secondary" onClick={onSleepDisplay}>
+                            立即息屏
+                          </Button>
+                        )}
+                        {onOpenWorkspaceProfiles && (
+                          <Button size="sm" variant="secondary" onClick={onOpenWorkspaceProfiles}>
+                            清场腾内存
+                          </Button>
+                        )}
+                      </div>
                     </div>
+                  )}
+                </div>
+              )}
+
+              {snapshot?.lowPowerMode !== null && snapshot?.lowPowerMode !== undefined && (
+                <div className="flex items-center justify-between gap-2 bg-chrome px-2.5 py-2">
+                  <div>
+                    <div className="text-xs font-medium text-ink-primary">系统低电量模式</div>
+                    <div className="text-2xs text-ink-tertiary">降低功耗延长续航</div>
                   </div>
                   <Switch
-                    label="切换合盖息屏后台运行"
-                    checked={snapshot?.clamshellKeepAwake === true}
-                    disabled={busyClamshell}
-                    onChange={(enabled) => void handleClamshellToggle(enabled)}
+                    label="切换系统低电量模式"
+                    checked={snapshot.lowPowerMode}
+                    disabled={busyLpm}
+                    onChange={(enabled) => void handleLowPowerToggle(enabled)}
                   />
                 </div>
-                {snapshot?.clamshellKeepAwake === true && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-warn-bd pt-1.5 text-2xs text-warn">
-                    <span>请保持散热通风并建议插电；放入电脑包前务必关闭！</span>
-                    <div className="flex items-center gap-1.5">
-                      {onSleepDisplay && (
-                        <Button size="sm" variant="secondary" onClick={onSleepDisplay}>
-                          立即息屏
-                        </Button>
-                      )}
-                      {onOpenWorkspaceProfiles && (
-                        <Button size="sm" variant="secondary" onClick={onOpenWorkspaceProfiles}>
-                          清场腾内存
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {snapshot?.lowPowerMode !== null && snapshot?.lowPowerMode !== undefined && (
-              <div className="mg-subtile flex items-center justify-between gap-2 px-2.5 py-2">
-                <div>
-                  <div className="text-xs font-medium text-ink-primary">系统低电量模式</div>
-                  <div className="text-2xs text-ink-tertiary">需授权切换电源功耗策略</div>
-                </div>
-                <Switch
-                  label="切换系统低电量模式"
-                  checked={snapshot.lowPowerMode}
-                  disabled={busyLpm}
-                  onChange={(enabled) => void handleLowPowerToggle(enabled)}
-                />
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {/* Right: Real-time Power Consumption Curve / Battery Health History */}

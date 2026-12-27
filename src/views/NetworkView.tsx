@@ -338,21 +338,21 @@ export function NetworkView({
           </div>
 
           {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && snapshot && (
-            <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
-              <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
+            <div className="-mx-3.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
+              <div className="flex h-7 items-center justify-between px-3 text-2xs">
                 <span className="text-ink-tertiary">实时上传</span>
                 <span className="font-semibold text-accent">
                   {formatRate(snapshot.totalUploadBytesPerSec)}
                 </span>
               </div>
-              <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
+              <div className="flex h-7 items-center justify-between px-3 text-2xs">
                 <span className="text-ink-tertiary">实时下载</span>
                 <span className="font-semibold text-emerald">
                   {formatRate(snapshot.totalDownloadBytesPerSec)}
                 </span>
               </div>
-              <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
-                <span className="text-ink-tertiary">活跃应用 / 公网</span>
+              <div className="flex h-7 items-center justify-between px-3 text-2xs">
+                <span className="text-ink-tertiary">活跃 / 公网</span>
                 <span className="font-semibold text-ink-primary">
                   {snapshot.activeAppCount} / {snapshot.publicConnectionCount}
                 </span>
@@ -366,7 +366,7 @@ export function NetworkView({
                   void navigator.clipboard.writeText(snapshot.localIp)
                   onNotify('ok', `已复制本机 IP：${snapshot.localIp}`)
                 }}
-                className="mg-subtile flex h-7 items-center justify-between gap-1 px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus"
+                className="flex h-7 items-center justify-between gap-1 px-3 text-2xs transition-colors hover:bg-hover mg-focus"
               >
                 <span className="text-ink-tertiary shrink-0">本机 IP</span>
                 <span className="truncate font-mono-code font-medium text-ink-primary">

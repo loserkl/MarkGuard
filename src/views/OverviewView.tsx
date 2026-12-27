@@ -150,270 +150,313 @@ export function OverviewView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-3.5 py-2.5 space-y-2.5">
-        {/* Row 1: 4-Column Uniform KPI Strip */}
-        <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <div
-            data-composite-row="true"
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigate('processes')}
-            onKeyDown={(e) => e.key === 'Enter' && onNavigate('processes')}
-            className="mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-accent">
-                  <Cpu className="h-3 w-3" strokeWidth={1.75} />
+      <div className="w-full px-3 py-2 space-y-2">
+        {/* Unified Upper Deck: 4-Column KPI Strip + Attached Quick Control Bar */}
+        <section className="mg-deck">
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline">
+            <div
+              data-composite-row="true"
+              role="button"
+              tabIndex={0}
+              onClick={() => onNavigate('processes')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { onNavigate('processes') }
+              }}
+              className="cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-accent">
+                    <Cpu className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  物理内存
                 </span>
-                物理内存
-              </span>
-              {overview ? (
-                <Badge
-                  tone={
-                    overview.memoryPressureLevel === '紧张'
-                      ? 'danger'
-                      : overview.memoryPressureLevel === '偏高'
-                        ? 'warn'
-                        : 'safe'
-                  }
-                >
-                  压力{overview.memoryPressureLevel}
-                </Badge>
-              ) : (
-                <span className="text-2xs text-ink-tertiary">—</span>
-              )}
-            </div>
-            <div className="flex items-baseline font-display">
-              <span className="text-xl font-semibold text-ink-primary">
-                {memParts.whole}
-                {memParts.dec && (
-                  <span className="text-sm font-medium text-ink-secondary">{memParts.dec}</span>
+                {overview ? (
+                  <Badge
+                    tone={
+                      overview.memoryPressureLevel === '紧张'
+                        ? 'danger'
+                        : overview.memoryPressureLevel === '偏高'
+                          ? 'warn'
+                          : 'safe'
+                    }
+                  >
+                    {overview.memoryPressureLevel}
+                  </Badge>
+                ) : (
+                  <span className="text-2xs text-ink-tertiary">—</span>
                 )}
-              </span>
-              <span className="ml-1.5 text-xs font-medium text-ink-tertiary">
-                {memParts.unit}
-                {overview ? ` / ${formatBytes(overview.memoryTotalBytes)}` : ''}
-              </span>
+              </div>
+              <div className="flex items-baseline font-display">
+                <span className="text-xl font-semibold text-ink-primary">
+                  {memParts.whole}
+                  {memParts.dec && (
+                    <span className="text-sm font-medium text-ink-secondary">{memParts.dec}</span>
+                  )}
+                </span>
+                <span className="ml-1.5 text-xs font-medium text-ink-tertiary">
+                  {memParts.unit}
+                  {overview ? ` / ${formatBytes(overview.memoryTotalBytes)}` : ''}
+                </span>
+              </div>
+              <MicroBar
+                percent={memPct}
+                tone={overview?.memoryPressureLevel === '紧张' ? 'danger' : 'accent'}
+              />
+              <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
+                <span>CPU {overview ? formatPercent(overview.cpuPercent) : '—'}</span>
+                <span>
+                  {overview && overview.swapUsedBytes > 0
+                    ? `Swap ${formatBytes(overview.swapUsedBytes)}`
+                    : `可用 ${formatBytes(freeMemBytes)}`}
+                </span>
+              </div>
             </div>
-            <MicroBar
-              percent={memPct}
-              tone={
-                overview?.memoryPressureLevel === '紧张'
-                  ? 'danger'
-                  : 'accent'
-              }
-            />
-            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
-              <span>CPU {overview ? formatPercent(overview.cpuPercent) : '—'}</span>
-              <span>
-                {overview && overview.swapUsedBytes > 0
-                  ? `Swap ${formatBytes(overview.swapUsedBytes)}`
-                  : `可用 ${formatBytes(freeMemBytes)}`}
-              </span>
+
+            <div
+              data-composite-row="true"
+              role="button"
+              tabIndex={0}
+              onClick={() => onNavigate('storage')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { onNavigate('storage') }
+              }}
+              className="group cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-sky">
+                    <HardDrive className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  磁盘可用
+                </span>
+                <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
+                  清理
+                  <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+              </div>
+              <div className="flex items-baseline font-display">
+                <span className="text-xl font-semibold text-ink-primary">
+                  {diskParts.whole}
+                  {diskParts.dec && (
+                    <span className="text-sm font-medium text-ink-secondary">{diskParts.dec}</span>
+                  )}
+                </span>
+                <span className="ml-1.5 text-xs font-medium text-ink-tertiary">
+                  {diskParts.unit} 可用
+                </span>
+              </div>
+              <MicroBar percent={diskUsedPct} tone={diskUsedPct >= 88 ? 'danger' : 'accent'} />
+              <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
+                <span>已用 {diskUsedPct.toFixed(0)}%</span>
+                <span>{overview ? `共 ${formatBytes(overview.diskTotalBytes)}` : '—'}</span>
+              </div>
+            </div>
+
+            <div
+              data-composite-row="true"
+              role="button"
+              tabIndex={0}
+              onClick={() => onNavigate('battery')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { onNavigate('battery') }
+              }}
+              className="group cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-emerald">
+                    <BatteryMedium className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  电池与功耗
+                </span>
+                <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
+                  详情
+                  <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1.5 font-display">
+                <span className="text-xl font-semibold text-ink-primary">
+                  {battPct !== null ? `${battPct}%` : '—'}
+                </span>
+                {overview?.batteryPowerWatts !== null && overview?.batteryPowerWatts !== undefined && (
+                  <span className="text-xs font-medium text-ink-tertiary font-num">
+                    {Math.abs(overview.batteryPowerWatts).toFixed(1)} W
+                  </span>
+                )}
+              </div>
+              <MicroBar
+                percent={battPct ?? 0}
+                tone={battPct !== null && battPct <= 20 ? 'danger' : 'emerald'}
+              />
+              <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
+                <span>
+                  健康度{' '}
+                  {overview?.batteryHealthPercent !== null &&
+                  overview?.batteryHealthPercent !== undefined
+                    ? `${overview.batteryHealthPercent.toFixed(0)}%`
+                    : '—'}
+                </span>
+                <span>
+                  {overview?.batteryCharging ? '充电中' : battPct !== null ? '使用电池' : '外接电源'}
+                </span>
+              </div>
+            </div>
+
+            <div
+              data-composite-row="true"
+              role="button"
+              tabIndex={0}
+              onClick={onRunCheckup}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { onRunCheckup() }
+              }}
+              className="cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                  <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-violet">
+                    <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
+                  </span>
+                  本机安全
+                </span>
+                <span className="text-2xs text-ink-tertiary font-num">
+                  {checkup ? formatTimeShort(checkup.checkedAt).slice(6, 11) : '—'}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1 font-display">
+                <span className="text-xl font-semibold text-ink-primary">{score}</span>
+                <span className="text-xs font-medium text-ink-tertiary">/ 100</span>
+              </div>
+              <MicroBar
+                percent={score}
+                tone={score >= 85 ? 'emerald' : score >= 70 ? 'accent' : 'danger'}
+              />
+              <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
+                <span>暴露 {overview?.exposedPortCount ?? 0}</span>
+                <span>
+                  缺失 {overview?.orphanStartupCount ?? 0} · 未读 {unreadEventsCount}
+                </span>
+              </div>
             </div>
           </div>
 
-          <div
-            data-composite-row="true"
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigate('storage')}
-            onKeyDown={(e) => e.key === 'Enter' && onNavigate('storage')}
-            className="group mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-sky">
-                  <HardDrive className="h-3 w-3" strokeWidth={1.75} />
-                </span>
-                磁盘可用
-              </span>
-              <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-hairline bg-chrome px-3 py-1.5">
+            <div className="inline-flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
+              <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+              <span>快捷控制</span>
+            </div>
+            <div className="mg-btn-group divide-x divide-line-hairline flex-wrap">
+              <button
+                type="button"
+                role="option"
+                aria-selected={caffeinateActive}
+                onClick={() => void onToggleKeepAwake()}
+                className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
+                  caffeinateActive
+                    ? 'bg-accent-soft text-accent-ink'
+                    : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
+                }`}
+              >
+                <Coffee className="h-3 w-3" strokeWidth={1.75} />
+                {caffeinateActive ? '常亮中' : '防休眠'}
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={pureDesktopActive}
+                onClick={() => onExecuteQuickAction('toggle_desktop_icons')}
+                className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
+                  pureDesktopActive
+                    ? 'bg-accent-soft text-accent-ink'
+                    : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
+                }`}
+              >
+                <MonitorOff className="h-3 w-3" strokeWidth={1.75} />
+                {pureDesktopActive ? '纯净中' : '纯净桌面'}
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                onClick={() => onExecuteQuickAction('clear_clipboard')}
+                className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+              >
+                <ClipboardX className="h-3 w-3" strokeWidth={1.75} />
+                清剪贴板
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                onClick={() => onExecuteQuickAction('flush_dns')}
+                className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+              >
+                <Globe className="h-3 w-3" strokeWidth={1.75} />
+                刷新 DNS
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={systemDarkMode}
+                onClick={() => onExecuteQuickAction('toggle_system_dark_mode')}
+                className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
+                  systemDarkMode
+                    ? 'bg-accent-soft text-accent-ink'
+                    : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
+                }`}
+              >
+                {systemDarkMode ? (
+                  <Moon className="h-3 w-3" strokeWidth={1.75} />
+                ) : (
+                  <Sun className="h-3 w-3" strokeWidth={1.75} />
+                )}
+                {systemDarkMode ? '深色' : '浅色'}
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={systemMuted}
+                onClick={() => onExecuteQuickAction('toggle_mute')}
+                className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
+                  systemMuted
+                    ? 'bg-accent-soft text-accent-ink'
+                    : 'text-ink-secondary hover:bg-hover hover:text-ink-primary'
+                }`}
+              >
+                {systemMuted ? (
+                  <VolumeX className="h-3 w-3" strokeWidth={1.75} />
+                ) : (
+                  <Volume2 className="h-3 w-3" strokeWidth={1.75} />
+                )}
+                {systemMuted ? '已静音' : '静音'}
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                onClick={() => onExecuteQuickAction('sleep_display')}
+                className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+              >
+                <Lock className="h-3 w-3" strokeWidth={1.75} />
+                息屏
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                onClick={() => onNavigate('storage')}
+                className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-accent-ink transition-colors hover:bg-accent-soft mg-focus"
+              >
+                <Sparkles className="h-3 w-3" strokeWidth={1.75} />
                 清理
-                <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
-              </span>
+              </button>
             </div>
-            <div className="flex items-baseline font-display">
-              <span className="text-xl font-semibold text-ink-primary">
-                {diskParts.whole}
-                {diskParts.dec && (
-                  <span className="text-sm font-medium text-ink-secondary">{diskParts.dec}</span>
-                )}
-              </span>
-              <span className="ml-1.5 text-xs font-medium text-ink-tertiary">
-                {diskParts.unit} 可用
-              </span>
-            </div>
-            <MicroBar percent={diskUsedPct} tone={diskUsedPct >= 88 ? 'danger' : 'accent'} />
-            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
-              <span>已用 {diskUsedPct.toFixed(0)}%</span>
-              <span>{overview ? `共 ${formatBytes(overview.diskTotalBytes)}` : '—'}</span>
-            </div>
-          </div>
-
-          <div
-            data-composite-row="true"
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigate('battery')}
-            onKeyDown={(e) => e.key === 'Enter' && onNavigate('battery')}
-            className="group mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-emerald">
-                  <BatteryMedium className="h-3 w-3" strokeWidth={1.75} />
-                </span>
-                电池与功耗
-              </span>
-              <span className="inline-flex items-center text-2xs font-medium text-ink-tertiary group-hover:text-ink-primary transition-colors">
-                详情
-                <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1.5 font-display">
-              <span className="text-xl font-semibold text-ink-primary">
-                {battPct !== null ? `${battPct}%` : '—'}
-              </span>
-              {overview?.batteryPowerWatts !== null && overview?.batteryPowerWatts !== undefined && (
-                <span className="text-xs font-medium text-ink-tertiary font-num">
-                  {Math.abs(overview.batteryPowerWatts).toFixed(1)} W
-                </span>
-              )}
-            </div>
-            <MicroBar
-              percent={battPct ?? 0}
-              tone={battPct !== null && battPct <= 20 ? 'danger' : 'emerald'}
-            />
-            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
-              <span>
-                健康度{' '}
-                {overview?.batteryHealthPercent !== null &&
-                overview?.batteryHealthPercent !== undefined
-                  ? `${overview.batteryHealthPercent.toFixed(0)}%`
-                  : '—'}
-              </span>
-              <span>{overview?.batteryCharging ? '充电中' : battPct !== null ? '使用电池' : '外接电源'}</span>
-            </div>
-          </div>
-
-          <div
-            data-composite-row="true"
-            role="button"
-            tabIndex={0}
-            onClick={onRunCheckup}
-            onKeyDown={(e) => e.key === 'Enter' && onRunCheckup()}
-            className="mg-card-interactive cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 mg-focus"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-violet">
-                  <ShieldCheck className="h-3 w-3" strokeWidth={1.75} />
-                </span>
-                本机安全
-              </span>
-              <span className="text-2xs text-ink-tertiary font-num">
-                {checkup ? formatTimeShort(checkup.checkedAt).slice(6, 11) : '—'}
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1 font-display">
-              <span className="text-xl font-semibold text-ink-primary">{score}</span>
-              <span className="text-xs font-medium text-ink-tertiary">/ 100</span>
-            </div>
-            <MicroBar
-              percent={score}
-              tone={score >= 85 ? 'emerald' : score >= 70 ? 'accent' : 'danger'}
-            />
-            <div className="flex items-center justify-between text-2xs text-ink-tertiary font-num">
-              <span>暴露 {overview?.exposedPortCount ?? 0}</span>
-              <span>
-                缺失 {overview?.orphanStartupCount ?? 0} · 未读 {unreadEventsCount}
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* Compact Quick Control Strip */}
-        <section className="mg-card flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
-          <div className="inline-flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
-            <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
-            <span>快捷控制</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="sm"
-              variant={caffeinateActive ? 'accent' : 'secondary'}
-              onClick={() => void onToggleKeepAwake()}
-            >
-              <Coffee className="h-3 w-3" strokeWidth={1.75} />
-              {caffeinateActive ? '常亮中' : '防休眠'}
-            </Button>
-            <Button
-              size="sm"
-              variant={pureDesktopActive ? 'accent' : 'secondary'}
-              onClick={() => onExecuteQuickAction('toggle_desktop_icons')}
-            >
-              <MonitorOff className="h-3 w-3" strokeWidth={1.75} />
-              {pureDesktopActive ? '纯净中' : '纯净桌面'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => onExecuteQuickAction('clear_clipboard')}
-            >
-              <ClipboardX className="h-3 w-3" strokeWidth={1.75} />
-              清空剪贴板
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => onExecuteQuickAction('flush_dns')}
-            >
-              <Globe className="h-3 w-3" strokeWidth={1.75} />
-              刷新 DNS
-            </Button>
-            <Button
-              size="sm"
-              variant={systemDarkMode ? 'accent' : 'secondary'}
-              onClick={() => onExecuteQuickAction('toggle_system_dark_mode')}
-            >
-              {systemDarkMode ? (
-                <Moon className="h-3 w-3" strokeWidth={1.75} />
-              ) : (
-                <Sun className="h-3 w-3" strokeWidth={1.75} />
-              )}
-              {systemDarkMode ? '系统深色' : '系统浅色'}
-            </Button>
-            <Button
-              size="sm"
-              variant={systemMuted ? 'accent' : 'secondary'}
-              onClick={() => onExecuteQuickAction('toggle_mute')}
-            >
-              {systemMuted ? (
-                <VolumeX className="h-3 w-3" strokeWidth={1.75} />
-              ) : (
-                <Volume2 className="h-3 w-3" strokeWidth={1.75} />
-              )}
-              {systemMuted ? '已静音' : '系统静音'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => onExecuteQuickAction('sleep_display')}
-            >
-              <Lock className="h-3 w-3" strokeWidth={1.75} />
-              立即息屏
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => onNavigate('storage')}>
-              <Sparkles className="h-3 w-3 text-accent" strokeWidth={1.75} />
-              深度清理
-            </Button>
           </div>
         </section>
 
         {/* Row 2: Equal-Height 7:5 Bento (Real-time Trend + Top 6 Memory Apps) */}
-        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
+        <section className="grid grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
           <div className="mg-card p-3 lg:col-span-7 flex flex-col justify-between">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -680,7 +723,7 @@ export function OverviewView({
         </section>
 
         {/* Row 3: Equal-Height 7:5 Structured Bottom Ledger (Findings + System State) */}
-        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
+        <section className="grid grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
           <div className="mg-card overflow-hidden lg:col-span-7 flex flex-col">
             <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">安全检查</h2>

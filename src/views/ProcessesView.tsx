@@ -398,7 +398,7 @@ export function ProcessesView({
             )}
           </div>
 
-          <div className="flex min-h-10 flex-wrap items-center gap-1.5 py-1.5">
+          <div className="flex min-h-10 flex-wrap items-center gap-2 py-1.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
@@ -420,105 +420,117 @@ export function ProcessesView({
               />
             </div>
 
-            {tab === 'apps' &&
-              (
-                [
-                  ['all', '全部', allGroups.length],
-                  ['heavy', '高负载', liveSummary.heavyCount],
-                  ['desktop', '桌面应用', bucketStats.desktop.count],
-                  ['dev', '开发服务', bucketStats.dev.count],
-                  ['network', '网络代理', bucketStats.network.count],
-                  ['system', '系统进程', bucketStats.system.count]
-                ] as const
-              ).map(([key, label, count]) => {
-                const active = bucketFilter === key
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setBucketFilter(key)}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
-                      active
-                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
-                    }`}
-                  >
-                    <span>{label}</span>
-                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
-                  </button>
-                )
-              })}
-
-            {tab === 'ports' &&
-              (
-                [
-                  ['all', '全部端口', portCounts.all],
-                  ['exposed', '对外暴露', portCounts.exposed],
-                  ['local', '仅本机访问', portCounts.local]
-                ] as const
-              ).map(([key, label, count]) => {
-                const active = portFilter === key
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setPortFilter(key)}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
-                      active
-                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
-                    }`}
-                  >
-                    <span>{label}</span>
-                    <span className="font-num text-2xs text-ink-tertiary">{count}</span>
-                  </button>
-                )
-              })}
-          </div>
-
-          <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
-            <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
-              <span className="text-ink-tertiary">应用 / 进程</span>
-              <span className="font-semibold text-ink-primary">
-                {allGroups.length} / {liveSummary.totalProcs}
-              </span>
-            </div>
-            <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
-              <span className="text-ink-tertiary">合计物理内存</span>
-              <span className="font-semibold text-ink-primary">
-                {formatBytes(liveSummary.totalMem)}
-              </span>
-            </div>
-            <div className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs">
-              <span className="text-ink-tertiary">合计 CPU</span>
-              <span className="font-semibold text-ink-primary">
-                {formatPercent(liveSummary.totalCpu)}
-              </span>
-            </div>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'ports' && portFilter === 'exposed'}
-              onClick={() => {
-                setTab('ports')
-                setPortFilter('exposed')
-              }}
-              className="mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus"
-            >
-              <span className="text-ink-tertiary">对外暴露端口</span>
-              <span
-                className={`font-semibold ${
-                  portCounts.exposed > 0 ? 'text-warn' : 'text-ok'
-                }`}
+            {tab === 'apps' && (
+              <div
+                role="tablist"
+                aria-label="筛选应用分类"
+                className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
               >
-                {portCounts.exposed} 个
-              </span>
-            </button>
+                {(
+                  [
+                    ['all', '全部', allGroups.length],
+                    ['heavy', '高负载', liveSummary.heavyCount],
+                    ['desktop', '桌面应用', bucketStats.desktop.count],
+                    ['dev', '开发服务', bucketStats.dev.count],
+                    ['network', '网络代理', bucketStats.network.count],
+                    ['system', '系统进程', bucketStats.system.count]
+                  ] as const
+                ).map(([key, label, count]) => {
+                  const active = bucketFilter === key
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setBucketFilter(key)}
+                      className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
+                        active
+                          ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                          : 'text-ink-secondary hover:text-ink-primary'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="font-num text-ink-tertiary">{count}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {tab === 'ports' && (
+              <div
+                role="tablist"
+                aria-label="筛选端口范围"
+                className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+              >
+                {(
+                  [
+                    ['all', '全部端口', portCounts.all],
+                    ['exposed', '对外暴露', portCounts.exposed],
+                    ['local', '仅本机', portCounts.local]
+                  ] as const
+                ).map(([key, label, count]) => {
+                  const active = portFilter === key
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setPortFilter(key)}
+                      className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
+                        active
+                          ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                          : 'text-ink-secondary hover:text-ink-primary'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="font-num text-ink-tertiary">{count}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
+        </div>
+
+        <div className="grid shrink-0 grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
+          <div className="flex h-7 items-center justify-between px-3 text-2xs">
+            <span className="text-ink-tertiary">应用 / 进程</span>
+            <span className="font-semibold text-ink-primary">
+              {allGroups.length} / {liveSummary.totalProcs}
+            </span>
+          </div>
+          <div className="flex h-7 items-center justify-between px-3 text-2xs">
+            <span className="text-ink-tertiary">物理内存</span>
+            <span className="font-semibold text-ink-primary">
+              {formatBytes(liveSummary.totalMem)}
+            </span>
+          </div>
+          <div className="flex h-7 items-center justify-between px-3 text-2xs">
+            <span className="text-ink-tertiary">合计 CPU</span>
+            <span className="font-semibold text-ink-primary">
+              {formatPercent(liveSummary.totalCpu)}
+            </span>
+          </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'ports' && portFilter === 'exposed'}
+            onClick={() => {
+              setTab('ports')
+              setPortFilter('exposed')
+            }}
+            className="flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus"
+          >
+            <span className="text-ink-tertiary">暴露端口</span>
+            <span
+              className={`font-semibold ${portCounts.exposed > 0 ? 'text-warn' : 'text-ok'}`}
+            >
+              {portCounts.exposed} 个
+            </span>
+          </button>
         </div>
 
         {/* Tab 1: Apps Table */}

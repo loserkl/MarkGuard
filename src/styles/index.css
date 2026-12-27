@@ -83,7 +83,26 @@
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--surface-sheen), var(--shadow-card);
+  box-shadow: var(--shadow-card);
+}
+
+/* Unified seamless upper deck (fuses KPIs, tabs, and action strips with 1px hairlines) */
+.mg-deck {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+/* Joined compact action button group eliminating gap fragmentation */
+.mg-btn-group {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-default);
+  background-color: var(--bg-window);
 }
 
 .mg-hero-plate {
@@ -154,17 +173,15 @@
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--surface-sheen), var(--shadow-card);
+  box-shadow: var(--shadow-card);
   transition:
-    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mg-card-interactive:hover {
   border-color: var(--line-strong);
-  box-shadow: var(--surface-sheen), var(--shadow-card-hover);
-  transform: translateY(-1px);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .mg-btn-primary {

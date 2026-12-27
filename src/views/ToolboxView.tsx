@@ -131,10 +131,10 @@ export function ToolboxView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-3.5 py-2.5 space-y-2.5">
-        {/* Hardware Specification Card */}
-        <section className="mg-hero-plate p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline pb-2.5">
+      <div className="w-full px-3 py-2 space-y-2">
+        {/* Unified Upper Deck: Hardware Summary + 6-Col Spec Row + Volumes/Peripherals + Scene Bar */}
+        <section className="mg-deck">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline px-3 py-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="mg-icon-chip inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-accent">
                 <Laptop className="h-4 w-4" strokeWidth={1.75} />
@@ -160,7 +160,7 @@ export function ToolboxView({
                           : 'safe'
                     }
                   >
-                    内存压力{profile.memoryPressureLevel}
+                    内存{profile.memoryPressureLevel}
                   </Badge>
                   <Badge tone="neutral">{profile.modelIdentifier}</Badge>
                 </>
@@ -192,8 +192,8 @@ export function ToolboxView({
             </div>
           </div>
 
-          <div className="mt-2.5 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6 font-num">
-            <div className="mg-subtile px-2.5 py-2">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-line-hairline font-num">
+            <div className="px-3 py-2">
               <div className="text-2xs text-ink-tertiary">处理器</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary truncate">
                 {profile ? profile.chipBrand : '—'}
@@ -202,7 +202,7 @@ export function ToolboxView({
                 {profile ? `${profile.cpuCores} 核` : ''}
               </div>
             </div>
-            <div className="mg-subtile px-2.5 py-2">
+            <div className="px-3 py-2">
               <div className="text-2xs text-ink-tertiary">物理内存</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary">
                 {profile ? formatBytes(profile.memoryTotalBytes) : '—'}
@@ -213,7 +213,7 @@ export function ToolboxView({
                   : 'Swap 未占用'}
               </div>
             </div>
-            <div className="mg-subtile px-2.5 py-2">
+            <div className="px-3 py-2">
               <div className="text-2xs text-ink-tertiary">局域网 IP</div>
               <button
                 type="button"
@@ -229,7 +229,7 @@ export function ToolboxView({
                 )}
               </button>
             </div>
-            <div className="mg-subtile px-2.5 py-2">
+            <div className="px-3 py-2">
               <div className="text-2xs text-ink-tertiary">系统代理</div>
               {profile?.proxySummary ? (
                 <button
@@ -250,13 +250,13 @@ export function ToolboxView({
                 <div className="mt-0.5 text-xs font-medium text-ink-primary truncate">直连</div>
               )}
             </div>
-            <div className="mg-subtile px-2.5 py-2">
+            <div className="px-3 py-2">
               <div className="text-2xs text-ink-tertiary">截图格式</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary uppercase">
                 {profile?.screenshotFormat ?? 'PNG'}
               </div>
             </div>
-            <div className="mg-subtile px-2.5 py-2">
+            <div className="px-3 py-2">
               <div className="text-2xs text-ink-tertiary">连续运行</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary">
                 {profile ? formatDurationSecs(profile.uptimeSecs) : '—'}
@@ -266,25 +266,18 @@ export function ToolboxView({
 
           {profile && profile.volumes.length > 0 && (
             <div
-              className={`mt-2.5 pt-2.5 border-t border-line-hairline grid grid-cols-1 gap-2.5 ${
+              className={`border-t border-line-hairline grid grid-cols-1 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline ${
                 hasPeripherals ? 'lg:grid-cols-2' : ''
               }`}
             >
-              <div className="space-y-1.5">
+              <div className="px-3 py-2 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
                   <HardDrive className="h-3 w-3" strokeWidth={1.75} />
                   磁盘卷 ({profile.volumes.length})
                 </div>
-                <div
-                  className={`grid grid-cols-1 gap-2 ${
-                    hasPeripherals ? '' : 'sm:grid-cols-2'
-                  }`}
-                >
+                <div className="space-y-1.5">
                   {profile.volumes.map((v) => (
-                    <div
-                      key={v.mountPoint}
-                      className="rounded-sm border border-line-hairline bg-chrome px-2.5 py-2 space-y-1 font-num"
-                    >
+                    <div key={v.mountPoint} className="space-y-1 font-num">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-medium text-ink-primary truncate">{v.name}</span>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -310,16 +303,16 @@ export function ToolboxView({
               </div>
 
               {hasPeripherals && (
-                <div className="space-y-1.5">
+                <div className="px-3 py-2 space-y-1.5">
                   <div className="flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
                     <Bluetooth className="h-3 w-3" strokeWidth={1.75} />
                     蓝牙外设
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {profile.peripherals.map((dev) => (
                       <div
                         key={dev.name}
-                        className="flex items-center justify-between gap-2 rounded-sm border border-line-hairline bg-chrome px-2.5 py-2 text-xs font-num"
+                        className="flex items-center justify-between gap-2 rounded-sm border border-line-hairline bg-chrome px-2.5 py-1.5 text-xs font-num"
                       >
                         <span className="truncate font-medium text-ink-primary">{dev.name}</span>
                         <Badge
@@ -340,515 +333,492 @@ export function ToolboxView({
               )}
             </div>
           )}
-        </section>
 
-        {/* One-Click Scene Presets Bar */}
-        <section className="mg-card flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
-          <div className="inline-flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
-            <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
-            <span>快捷场景</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busyScene !== null}
-              onClick={() => void runScene('present')}
-            >
-              <Coffee className="h-3 w-3 text-accent" strokeWidth={1.75} />
-              {busyScene === 'present' ? '切换中…' : '演示投屏'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busyScene !== null}
-              onClick={() => void runScene('dev')}
-            >
-              <Sparkles className="h-3 w-3 text-emerald" strokeWidth={1.75} />
-              {busyScene === 'dev' ? '切换中…' : '开发专注'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busyScene !== null}
-              onClick={() => void runScene('away')}
-            >
-              <Monitor className="h-3 w-3 text-warn" strokeWidth={1.75} />
-              {busyScene === 'away' ? '执行中…' : '离开工位'}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busyScene !== null}
-              onClick={() => void runScene('normal')}
-            >
-              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-              恢复日常
-            </Button>
-          </div>
-        </section>
-
-        {/* Categorized 4×4 Daily Mac Management Toolbox */}
-        <section className="space-y-1.5">
-          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
-            <span>桌面与外观</span>
-            <span className="font-num">{activeAppearanceCount} / 4 已开启</span>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {/* 1. Pure Desktop */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.showDesktopIcons === false ? 'border-accent-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <MonitorOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">纯净桌面</h3>
-              </div>
-              <Switch
-                label="切换显示桌面图标"
-                checked={!(profile?.showDesktopIcons ?? true)}
-                disabled={busyAction === 'toggle_desktop_icons'}
-                onChange={(hide) => void execTool('toggle_desktop_icons', !hide)}
-              />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-hairline bg-chrome px-3 py-1.5">
+            <div className="inline-flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
+              <Zap className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+              <span>快捷场景</span>
             </div>
-            <p className="text-2xs text-ink-tertiary">隐藏桌面图标，适合投屏</p>
-          </div>
-
-          {/* 2. Hidden Files */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.showHiddenFiles ? 'border-accent-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">隐藏文件</h3>
-              </div>
-              <Switch
-                label="切换显示隐藏文件"
-                checked={profile?.showHiddenFiles ?? false}
-                disabled={busyAction === 'toggle_hidden_files'}
-                onChange={(checked) => void execTool('toggle_hidden_files', checked)}
-              />
-            </div>
-            <p className="text-2xs text-ink-tertiary">访达显示隐藏配置文件</p>
-          </div>
-
-          {/* 3. File Extensions */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.showFileExtensions ? 'border-accent-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">文件扩展名</h3>
-              </div>
-              <Switch
-                label="切换显示文件扩展名"
-                checked={profile?.showFileExtensions ?? false}
-                disabled={busyAction === 'toggle_file_extensions'}
-                onChange={(checked) => void execTool('toggle_file_extensions', checked)}
-              />
-            </div>
-            <p className="text-2xs text-ink-tertiary">访达始终显示完整后缀</p>
-          </div>
-
-          {/* 4. System Dark Mode */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.systemDarkMode ? 'border-accent-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">系统深色</h3>
-              </div>
-              <Switch
-                label="切换系统深色外观"
-                checked={profile?.systemDarkMode ?? false}
-                disabled={busyAction === 'toggle_system_dark_mode'}
-                onChange={(checked) => void execTool('toggle_system_dark_mode', checked)}
-              />
-            </div>
-            <p className="text-2xs text-ink-tertiary">切换系统浅色 / 深色外观</p>
-          </div>
-          </div>
-        </section>
-
-        <section className="space-y-1.5">
-          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
-            <span>访达与窗口</span>
-            <span className="font-num">4 项工具</span>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {/* 5. Finder Pathbar */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.showFinderPathbar ? 'border-accent-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Laptop className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">访达路径栏</h3>
-              </div>
-              <Switch
-                label="切换访达路径栏"
-                checked={profile?.showFinderPathbar ?? false}
-                disabled={busyAction === 'toggle_finder_pathbar'}
-                onChange={(checked) => void execTool('toggle_finder_pathbar', checked)}
-              />
-            </div>
-            <p className="text-2xs text-ink-tertiary">访达底部显示完整目录路径</p>
-          </div>
-
-          {/* 6. Dock Autohide */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.dockAutohide ? 'border-accent-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <PanelBottom className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">程序坞隐藏</h3>
-              </div>
-              <Switch
-                label="切换程序坞自动隐藏"
-                checked={profile?.dockAutohide ?? false}
-                disabled={busyAction === 'toggle_dock_autohide'}
-                onChange={(checked) => void execTool('toggle_dock_autohide', checked)}
-              />
-            </div>
-            <p className="text-2xs text-ink-tertiary">腾出更多屏幕纵向工作空间</p>
-          </div>
-
-          {/* 7. Sleep Display Now */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Monitor className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">立即息屏</h3>
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busyAction === 'sleep_display'}
-                onClick={() => void execTool('sleep_display')}
+            <div className="mg-btn-group divide-x divide-line-hairline">
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                disabled={busyScene !== null}
+                onClick={() => void runScene('present')}
+                className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
               >
-                息屏
-              </Button>
+                <Coffee className="h-3 w-3 text-accent" strokeWidth={1.75} />
+                {busyScene === 'present' ? '切换中…' : '演示投屏'}
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                disabled={busyScene !== null}
+                onClick={() => void runScene('dev')}
+                className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+              >
+                <Sparkles className="h-3 w-3 text-emerald" strokeWidth={1.75} />
+                {busyScene === 'dev' ? '切换中…' : '开发专注'}
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                disabled={busyScene !== null}
+                onClick={() => void runScene('away')}
+                className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+              >
+                <Monitor className="h-3 w-3 text-warn" strokeWidth={1.75} />
+                {busyScene === 'away' ? '执行中…' : '离开工位'}
+              </button>
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                disabled={busyScene !== null}
+                onClick={() => void runScene('normal')}
+                className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-tertiary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+              >
+                <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                恢复日常
+              </button>
             </div>
-            <p className="text-2xs text-ink-tertiary">离开座位一键息屏锁机</p>
           </div>
+        </section>
 
-          {/* 8. Reset Shell UI */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+        {/* 2×2 Clean Grouped Toolbox Cards (MavltBackup 07-security style) */}
+        <section className="grid grid-cols-1 gap-2 lg:grid-cols-2 items-stretch">
+          {/* Card 1: 桌面与外观 */}
+          <div className="mg-card overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
+              <h3 className="text-xs font-semibold text-ink-primary">桌面与外观</h3>
+              <span className="text-2xs text-ink-tertiary font-num">
+                {activeAppearanceCount} / 4 开启
               </span>
-              <h3 className="text-xs font-semibold text-ink-primary truncate">界面重置</h3>
             </div>
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="secondary"
-                className="flex-1"
-                disabled={busyAction === 'restart_finder'}
-                onClick={() => void execTool('restart_finder')}
-              >
-                访达
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="flex-1"
-                disabled={busyAction === 'restart_dock'}
-                onClick={() => void execTool('restart_dock')}
-              >
-                程序坞
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="flex-1"
-                disabled={busyAction === 'restart_menubar'}
-                onClick={() => void execTool('restart_menubar')}
-              >
-                菜单栏
-              </Button>
-            </div>
-          </div>
-          </div>
-        </section>
-
-        <section className="space-y-1.5">
-          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
-            <span>剪贴板与视听</span>
-            <span className="font-num">4 项工具</span>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-
-          {/* 9. Clear Clipboard */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <ClipboardX className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">清空剪贴板</h3>
+            <div className="flex-1 divide-y divide-line-hairline px-3">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <MonitorOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">纯净桌面</div>
+                    <div className="text-2xs text-ink-tertiary truncate">隐藏桌面图标</div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换显示桌面图标"
+                  checked={!(profile?.showDesktopIcons ?? true)}
+                  disabled={busyAction === 'toggle_desktop_icons'}
+                  onChange={(hide) => void execTool('toggle_desktop_icons', !hide)}
+                />
               </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busyAction === 'clear_clipboard'}
-                onClick={() => void execTool('clear_clipboard')}
-              >
-                清空
-              </Button>
-            </div>
-            <p className="text-2xs text-ink-tertiary">清除已复制的密码与隐私</p>
-          </div>
 
-          {/* 10. Strip Clipboard Formatting */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Scissors className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">剪贴板去格式</h3>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">隐藏文件</div>
+                    <div className="text-2xs text-ink-tertiary truncate">显示隐藏配置文件</div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换显示隐藏文件"
+                  checked={profile?.showHiddenFiles ?? false}
+                  disabled={busyAction === 'toggle_hidden_files'}
+                  onChange={(checked) => void execTool('toggle_hidden_files', checked)}
+                />
               </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busyAction === 'strip_clipboard_formatting'}
-                onClick={() => void execTool('strip_clipboard_formatting')}
-              >
-                净化
-              </Button>
-            </div>
-            <p className="text-2xs text-ink-tertiary">去除富文本样式，仅保留纯文本</p>
-          </div>
 
-          {/* 11. System Mute */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.systemMuted ? 'border-warn-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  {profile?.systemMuted ? (
-                    <VolumeX className="h-3.5 w-3.5 text-warn" strokeWidth={1.75} />
-                  ) : (
-                    <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  )}
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">系统静音</h3>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">文件扩展名</div>
+                    <div className="text-2xs text-ink-tertiary truncate">显示完整文件后缀</div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换显示文件扩展名"
+                  checked={profile?.showFileExtensions ?? false}
+                  disabled={busyAction === 'toggle_file_extensions'}
+                  onChange={(checked) => void execTool('toggle_file_extensions', checked)}
+                />
               </div>
-              <Switch
-                label="切换系统静音"
-                checked={profile?.systemMuted ?? false}
-                disabled={
-                  profile?.systemMuted === null ||
-                  profile?.systemMuted === undefined ||
-                  busyAction === 'toggle_mute'
-                }
-                onChange={(checked) => void execTool('toggle_mute', checked)}
-              />
-            </div>
-            <p className="text-2xs text-ink-tertiary">开会或图书馆一键静音输出</p>
-          </div>
 
-          {/* 12. Screenshot Format & Shadow */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">截图设置</h3>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">系统深色</div>
+                    <div className="text-2xs text-ink-tertiary truncate">切换浅色 / 深色外观</div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换系统深色外观"
+                  checked={profile?.systemDarkMode ?? false}
+                  disabled={busyAction === 'toggle_system_dark_mode'}
+                  onChange={(checked) => void execTool('toggle_system_dark_mode', checked)}
+                />
               </div>
-              <DropdownSelect
-                ariaLabel="选择系统截图格式"
-                value={profile?.screenshotFormat ?? 'png'}
-                options={[
-                  { value: 'png', label: 'PNG' },
-                  { value: 'jpg', label: 'JPG' },
-                  { value: 'webp', label: 'WebP' }
-                ]}
-                onChange={(fmt) => void execTool('set_screenshot_format', undefined, fmt)}
-              />
-            </div>
-            <div className="flex items-center justify-between text-2xs text-ink-tertiary">
-              <span>去除窗口阴影</span>
-              <Switch
-                label="切换去除窗口截图阴影"
-                checked={profile?.disableScreenshotShadow ?? false}
-                disabled={busyAction === 'toggle_screenshot_shadow'}
-                onChange={(checked) => void execTool('toggle_screenshot_shadow', checked)}
-              />
             </div>
           </div>
-          </div>
-        </section>
 
-        <section className="space-y-1.5">
-          <div className="flex items-center justify-between px-0.5 text-2xs font-medium text-ink-tertiary">
-            <span>网络与快捷入口</span>
-            <span className="font-num">4 项工具</span>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-
-          {/* 13. Wi-Fi Switch */}
-          <div
-            className={`mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2 ${
-              profile?.wifiEnabled ? 'border-accent-bd' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Wifi className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">Wi-Fi 开关</h3>
+          {/* Card 2: 访达与窗口 */}
+          <div className="mg-card overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
+              <h3 className="text-xs font-semibold text-ink-primary">访达与窗口</h3>
+              <span className="text-2xs text-ink-tertiary font-num">4 项</span>
+            </div>
+            <div className="flex-1 divide-y divide-line-hairline px-3">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Laptop className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">访达路径栏</div>
+                    <div className="text-2xs text-ink-tertiary truncate">底部显示目录路径</div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换访达路径栏"
+                  checked={profile?.showFinderPathbar ?? false}
+                  disabled={busyAction === 'toggle_finder_pathbar'}
+                  onChange={(checked) => void execTool('toggle_finder_pathbar', checked)}
+                />
               </div>
-              <Switch
-                label="切换 Wi-Fi 开关"
-                checked={profile?.wifiEnabled ?? false}
-                disabled={
-                  profile?.wifiEnabled === null ||
-                  profile?.wifiEnabled === undefined ||
-                  busyAction === 'toggle_wifi'
-                }
-                onChange={(checked) => void execTool('toggle_wifi', checked)}
-              />
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <PanelBottom className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">程序坞隐藏</div>
+                    <div className="text-2xs text-ink-tertiary truncate">自动隐藏腾出空间</div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换程序坞自动隐藏"
+                  checked={profile?.dockAutohide ?? false}
+                  disabled={busyAction === 'toggle_dock_autohide'}
+                  onChange={(checked) => void execTool('toggle_dock_autohide', checked)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Monitor className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">立即息屏</div>
+                    <div className="text-2xs text-ink-tertiary truncate">一键熄屏锁机</div>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAction === 'sleep_display'}
+                  onClick={() => void execTool('sleep_display')}
+                >
+                  息屏
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">界面重置</div>
+                    <div className="text-2xs text-ink-tertiary truncate">卡顿时重启桌面组件</div>
+                  </div>
+                </div>
+                <div className="mg-btn-group divide-x divide-line-hairline shrink-0">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAction === 'restart_finder'}
+                    onClick={() => void execTool('restart_finder')}
+                    className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    访达
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAction === 'restart_dock'}
+                    onClick={() => void execTool('restart_dock')}
+                    className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    程序坞
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    disabled={busyAction === 'restart_menubar'}
+                    onClick={() => void execTool('restart_menubar')}
+                    className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
+                  >
+                    菜单栏
+                  </button>
+                </div>
+              </div>
             </div>
-            <p className="text-2xs text-ink-tertiary">
-              {profile?.wifiEnabled === null
-                ? '未检测到 Wi-Fi 硬件'
-                : '快速开启或关闭无线网络'}
-            </p>
           </div>
 
-          {/* 14. Flush DNS */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">刷新 DNS</h3>
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busyAction === 'flush_dns'}
-                onClick={() => void execTool('flush_dns')}
-              >
-                {busyAction === 'flush_dns' ? '刷新中…' : '刷新'}
-              </Button>
+          {/* Card 3: 剪贴板与视听 */}
+          <div className="mg-card overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
+              <h3 className="text-xs font-semibold text-ink-primary">剪贴板与视听</h3>
+              <span className="text-2xs text-ink-tertiary font-num">4 项</span>
             </div>
-            <p className="text-2xs text-ink-tertiary">切换代理或解析异常时重置</p>
-          </div>
-
-          {/* 15. Copy Proxy / IP */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </span>
-                <h3 className="text-xs font-semibold text-ink-primary truncate">复制网络地址</h3>
+            <div className="flex-1 divide-y divide-line-hairline px-3">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <ClipboardX className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">清空剪贴板</div>
+                    <div className="text-2xs text-ink-tertiary truncate">清除密码与隐私</div>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAction === 'clear_clipboard'}
+                  onClick={() => void execTool('clear_clipboard')}
+                >
+                  清空
+                </Button>
               </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  const addr = profile?.proxySummary
-                    ? `IP: ${profile.localIp} | 代理: ${profile.proxySummary}`
-                    : profile?.localIp ?? ''
-                  if (addr) {
-                    void navigator.clipboard.writeText(addr)
-                    onNotify('ok', `已复制：${addr}`)
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Scissors className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">剪贴板去格式</div>
+                    <div className="text-2xs text-ink-tertiary truncate">仅保留纯文本</div>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAction === 'strip_clipboard_formatting'}
+                  onClick={() => void execTool('strip_clipboard_formatting')}
+                >
+                  净化
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    {profile?.systemMuted ? (
+                      <VolumeX className="h-3.5 w-3.5 text-warn" strokeWidth={1.75} />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">系统静音</div>
+                    <div className="text-2xs text-ink-tertiary truncate">一键静音输出</div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换系统静音"
+                  checked={profile?.systemMuted ?? false}
+                  disabled={
+                    profile?.systemMuted === null ||
+                    profile?.systemMuted === undefined ||
+                    busyAction === 'toggle_mute'
                   }
-                }}
-              >
-                复制
-              </Button>
+                  onChange={(checked) => void execTool('toggle_mute', checked)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">截图设置</div>
+                    <div className="text-2xs text-ink-tertiary truncate">格式与无阴影</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <DropdownSelect
+                    ariaLabel="选择系统截图格式"
+                    value={profile?.screenshotFormat ?? 'png'}
+                    options={[
+                      { value: 'png', label: 'PNG' },
+                      { value: 'jpg', label: 'JPG' },
+                      { value: 'webp', label: 'WebP' }
+                    ]}
+                    onChange={(fmt) => void execTool('set_screenshot_format', undefined, fmt)}
+                  />
+                  <span className="text-2xs text-ink-tertiary">去阴影</span>
+                  <Switch
+                    label="切换去除窗口截图阴影"
+                    checked={profile?.disableScreenshotShadow ?? false}
+                    disabled={busyAction === 'toggle_screenshot_shadow'}
+                    onChange={(checked) => void execTool('toggle_screenshot_shadow', checked)}
+                  />
+                </div>
+              </div>
             </div>
-            <p className="truncate font-mono-code text-2xs text-ink-tertiary">
-              {profile?.localIp ?? '—'}
-              {profile?.proxySummary ? ` · ${profile.proxySummary}` : ''}
-            </p>
           </div>
 
-          {/* 16. System Settings Quick Jump */}
-          <div className="mg-card-interactive min-h-20 p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
-                <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-              </span>
-              <h3 className="text-xs font-semibold text-ink-primary truncate">系统设置</h3>
+          {/* Card 4: 网络与系统设置 */}
+          <div className="mg-card overflow-hidden flex flex-col">
+            <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
+              <h3 className="text-xs font-semibold text-ink-primary">网络与系统设置</h3>
+              <span className="text-2xs text-ink-tertiary font-num">4 项</span>
             </div>
-            <div className="flex items-center gap-1">
-              <Button
-                size="sm"
-                variant="secondary"
-                className="flex-1 px-1"
-                onClick={() => void execTool('open_system_pane', undefined, 'network')}
-              >
-                网络
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="flex-1 px-1"
-                onClick={() => void execTool('open_system_pane', undefined, 'privacy')}
-              >
-                隐私
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="flex-1 px-1"
-                onClick={() => void execTool('open_system_pane', undefined, 'bluetooth')}
-              >
-                蓝牙
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="flex-1 px-1"
-                onClick={() => void execTool('open_system_pane', undefined, 'storage')}
-              >
-                存储
-              </Button>
+            <div className="flex-1 divide-y divide-line-hairline px-3">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Wifi className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">Wi-Fi 开关</div>
+                    <div className="text-2xs text-ink-tertiary truncate">
+                      {profile?.wifiEnabled === null ? '未检测到网卡' : '切换无线网络'}
+                    </div>
+                  </div>
+                </div>
+                <Switch
+                  label="切换 Wi-Fi 开关"
+                  checked={profile?.wifiEnabled ?? false}
+                  disabled={
+                    profile?.wifiEnabled === null ||
+                    profile?.wifiEnabled === undefined ||
+                    busyAction === 'toggle_wifi'
+                  }
+                  onChange={(checked) => void execTool('toggle_wifi', checked)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">刷新 DNS</div>
+                    <div className="text-2xs text-ink-tertiary truncate">重置解析缓存</div>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAction === 'flush_dns'}
+                  onClick={() => void execTool('flush_dns')}
+                >
+                  {busyAction === 'flush_dns' ? '刷新中…' : '刷新'}
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">复制网络地址</div>
+                    <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                      {profile?.localIp ?? '—'}
+                      {profile?.proxySummary ? ` · ${profile.proxySummary}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const addr = profile?.proxySummary
+                      ? `IP: ${profile.localIp} | 代理: ${profile.proxySummary}`
+                      : profile?.localIp ?? ''
+                    if (addr) {
+                      void navigator.clipboard.writeText(addr)
+                      onNotify('ok', `已复制：${addr}`)
+                    }
+                  }}
+                >
+                  复制
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
+                    <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-ink-primary">系统设置</div>
+                    <div className="text-2xs text-ink-tertiary truncate">直达常用系统面板</div>
+                  </div>
+                </div>
+                <div className="mg-btn-group divide-x divide-line-hairline shrink-0">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => void execTool('open_system_pane', undefined, 'network')}
+                    className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                  >
+                    网络
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => void execTool('open_system_pane', undefined, 'privacy')}
+                    className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                  >
+                    隐私
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => void execTool('open_system_pane', undefined, 'bluetooth')}
+                    className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                  >
+                    蓝牙
+                  </button>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => void execTool('open_system_pane', undefined, 'storage')}
+                    className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                  >
+                    存储
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
           </div>
         </section>
       </div>

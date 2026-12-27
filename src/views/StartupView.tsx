@@ -616,28 +616,34 @@ export function StartupView({
                     savePersisted('startup.appSort', next)
                   }}
                 />
-                {(
-                  [
-                    ['all', '全部'],
-                    ['running', '运行中'],
-                    ['with_data', '含关联数据']
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={appFilter === key}
-                    onClick={() => setAppFilter(key)}
-                    className={`inline-flex h-7 items-center rounded-sm border px-2 text-2xs transition-colors mg-focus ${
-                      appFilter === key
-                        ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                        : 'border-line bg-window text-ink-secondary hover:bg-hover'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                <div
+                  role="tablist"
+                  aria-label="筛选已安装应用"
+                  className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+                >
+                  {(
+                    [
+                      ['all', '全部'],
+                      ['running', '运行中'],
+                      ['with_data', '含关联数据']
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={appFilter === key}
+                      onClick={() => setAppFilter(key)}
+                      className={`inline-flex h-6 items-center rounded-xs px-2 text-2xs transition-colors mg-focus ${
+                        appFilter === key
+                          ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                          : 'text-ink-secondary hover:text-ink-primary'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 {installedApps.length > 0 && (
                   <Button
                     size="sm"
@@ -670,33 +676,39 @@ export function StartupView({
 
             {tab === 'startup' && (
               <>
-                {(
-                  [
-                    ['all', '全部', counts.all],
-                    ['orphan', '文件缺失', counts.orphan],
-                    ['user', '当前用户', counts.user],
-                    ['running', '运行中', counts.running]
-                  ] as const
-                ).map(([key, label, count]) => {
-                  const active = filter === key
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setFilter(key)}
-                      className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
-                        active
-                          ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                          : 'border-line bg-window text-ink-secondary hover:bg-hover'
-                      }`}
-                    >
-                      <span>{label}</span>
-                      <span className="font-num text-2xs text-ink-tertiary">{count}</span>
-                    </button>
-                  )
-                })}
+                <div
+                  role="tablist"
+                  aria-label="筛选启动项状态"
+                  className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+                >
+                  {(
+                    [
+                      ['all', '全部', counts.all],
+                      ['orphan', '文件缺失', counts.orphan],
+                      ['user', '当前用户', counts.user],
+                      ['running', '运行中', counts.running]
+                    ] as const
+                  ).map(([key, label, count]) => {
+                    const active = filter === key
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setFilter(key)}
+                        className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
+                          active
+                            ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                            : 'text-ink-secondary hover:text-ink-primary'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        <span className="font-num text-ink-tertiary">{count}</span>
+                      </button>
+                    )
+                  })}
+                </div>
                 <div className="ml-auto flex items-center gap-1.5">
                   <Button
                     size="sm"
@@ -833,7 +845,7 @@ export function StartupView({
             )}
           </div>
 
-          <div className="mb-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4 font-num">
+          <div className="-mx-3.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
             <button
               type="button"
               role="tab"
@@ -842,8 +854,8 @@ export function StartupView({
                 setTab('apps')
                 if (installedApps.length === 0) { onRefreshApps() }
               }}
-              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
-                tab === 'apps' ? 'border-accent-bd' : ''
+              className={`flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus ${
+                tab === 'apps' ? 'bg-selected' : ''
               }`}
             >
               <span className="text-ink-tertiary">已装应用</span>
@@ -856,8 +868,8 @@ export function StartupView({
               role="tab"
               aria-selected={tab === 'startup'}
               onClick={() => setTab('startup')}
-              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
-                tab === 'startup' ? 'border-accent-bd' : ''
+              className={`flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus ${
+                tab === 'startup' ? 'bg-selected' : ''
               }`}
             >
               <span className="text-ink-tertiary">开机启动</span>
@@ -876,15 +888,15 @@ export function StartupView({
                 setTab('residue')
                 if (residueGroups.length === 0) { onScanResidues() }
               }}
-              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
-                tab === 'residue' ? 'border-accent-bd' : ''
+              className={`flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus ${
+                tab === 'residue' ? 'bg-selected' : ''
               }`}
             >
               <span className="text-ink-tertiary">卸载残留</span>
               <span className="font-semibold text-ink-primary">
                 {residueGroups.length > 0
                   ? `${residueGroups.length} · ${formatBytes(totalResidueSize)}`
-                  : '点击扫描'}
+                  : '待扫描'}
               </span>
             </button>
             <button
@@ -897,8 +909,8 @@ export function StartupView({
                   onRefreshApps()
                 }
               }}
-              className={`mg-subtile flex h-7 items-center justify-between px-2.5 text-2xs transition-colors hover:border-line-strong mg-focus ${
-                tab === 'profiles' ? 'border-accent-bd' : ''
+              className={`flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus ${
+                tab === 'profiles' ? 'bg-selected' : ''
               }`}
             >
               <span className="text-ink-tertiary">场景启停</span>

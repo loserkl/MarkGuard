@@ -9,35 +9,35 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* 4-Tier Porcelain Depth Hierarchy */
-  --bg-shell: #eef1f6;
-  --bg-sidebar: #eff2f7;
-  --bg-stage: #f5f7fb;
-  --bg-window: #ffffff;
-  --bg-inspector: #f8f9fc;
-  --bg-chrome: #f6f8fb;
-  --bg-elevated: #ffffff;
+  /* 4-Tier Porcelain Depth Hierarchy (aligned with MavltBackup Studio Light) */
+  --bg-shell: #e8ecf3;
+  --bg-sidebar: #edf0f5;
+  --bg-stage: #edf0f5;
+  --bg-window: #fcfcfd;
+  --bg-inspector: #f5f7fb;
+  --bg-chrome: #f5f7fb;
+  --bg-elevated: #fcfcfd;
   --bg-stone: #eff2f7;
-  --bg-putty: #e6eaf2;
-  --bg-subtle: #edf0f6;
-  --bg-hover: rgba(15, 23, 42, 0.038);
-  --bg-selected: rgba(78, 99, 230, 0.085);
-  --bg-nav-active: #ffffff;
-  --bg-seg-track: #edf0f6;
-  --bg-seg-active: #ffffff;
-  --bg-input: #f8f9fc;
-  --bg-popover: rgba(255, 255, 255, 0.96);
+  --bg-putty: #e4e8f0;
+  --bg-subtle: #eff2f7;
+  --bg-hover: rgba(15, 23, 42, 0.042);
+  --bg-selected: rgba(37, 99, 235, 0.085);
+  --bg-nav-active: #fcfcfd;
+  --bg-seg-track: #edf0f5;
+  --bg-seg-active: #fcfcfd;
+  --bg-input: #ffffff;
+  --bg-popover: rgba(252, 252, 253, 0.96);
 
   /* Ambient Stage Halo & Plate Gradients */
-  --ambient-stage: radial-gradient(80% 45% at 50% 0%, rgba(78, 99, 230, 0.055) 0%, transparent 72%);
-  --hero-plate-bg: linear-gradient(180deg, #ffffff 0%, #f9fafe 100%);
+  --ambient-stage: none;
+  --hero-plate-bg: linear-gradient(180deg, #fcfcfd 0%, #f8fafc 100%);
   --btn-primary-bg: linear-gradient(180deg, #222631 0%, #14171f 100%);
-  --btn-accent-bg: linear-gradient(180deg, #586dec 0%, #4559dc 100%);
+  --btn-accent-bg: linear-gradient(180deg, #2f6ef0 0%, #2563eb 100%);
   --backdrop-scrim: rgba(15, 23, 42, 0.28);
 
   /* Micro-Bar Recessed Track & Gradients */
   --bar-track-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.07);
-  --bar-fill-accent: linear-gradient(90deg, #4e63e6 0%, #687bf0 100%);
+  --bar-fill-accent: linear-gradient(90deg, #2563eb 0%, #3b82f6 100%);
   --bar-fill-emerald: linear-gradient(90deg, #059669 0%, #10b981 100%);
   --bar-fill-danger: linear-gradient(90deg, #dc2626 0%, #ef4444 100%);
   --bar-fill-ink: linear-gradient(90deg, #272c38 0%, #475066 100%);
@@ -68,14 +68,14 @@
   --ink-tertiary: #7d8597;
   --ink-on-accent: #ffffff;
 
-  /* Signature Indigo Primary Accent */
-  --accent: #4e63e6;
-  --accent-hover: #3f53d1;
-  --accent-ink: #4e63e6;
-  --accent-soft: #eef1fe;
-  --accent-mid: #c5cdf9;
-  --accent-bd: rgba(78, 99, 230, 0.24);
-  --focus-ring: rgba(78, 99, 230, 0.28);
+  /* Crisp Restrained Blue Accent (aligned with MavltBackup) */
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-ink: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-mid: #bfdbfe;
+  --accent-bd: rgba(37, 99, 235, 0.24);
+  --focus-ring: rgba(37, 99, 235, 0.22);
 
   /* Harmonious Data & Semantic Palette */
   --emerald: #10b981;
@@ -116,10 +116,10 @@
   --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.96);
   --nav-active-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.07);
   --shadow-control: 0 1px 2px rgba(15, 23, 42, 0.055), 0 0.5px 0 rgba(15, 23, 42, 0.04);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.045), 0 6px 18px -6px rgba(15, 23, 42, 0.065);
-  --shadow-card-hover: 0 10px 26px -8px rgba(15, 23, 42, 0.11), 0 2px 6px -1px rgba(15, 23, 42, 0.05);
-  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(15, 23, 42, 0.18), 0 2px 6px -2px rgba(15, 23, 42, 0.12);
-  --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(78, 99, 230, 0.3), 0 3px 10px -3px rgba(78, 99, 230, 0.26);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 4px 12px -4px rgba(15, 23, 42, 0.09), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(15, 23, 42, 0.16);
+  --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(37, 99, 235, 0.24);
   --kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 1.5px 0 rgba(15, 23, 42, 0.16), 0 2px 3px rgba(15, 23, 42, 0.04);
   --shadow-popover: 0 14px 36px -6px rgba(15, 23, 42, 0.14), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
   --shadow-modal: 0 26px 68px -12px rgba(15, 23, 42, 0.22), 0 6px 18px -4px rgba(15, 23, 42, 0.08);
@@ -144,26 +144,26 @@
   color-scheme: dark;
 
   /* MavltBackup-aligned 4-Tier Velvet Slate Graphite Dark Palette */
-  --bg-shell: #0b0e14;
-  --bg-sidebar: #0c0f15;
-  --bg-stage: #10141c;
-  --bg-window: #121620;
-  --bg-inspector: #141925;
-  --bg-chrome: #151a25;
-  --bg-elevated: #171d29;
-  --bg-stone: #1a202e;
-  --bg-putty: #232b3c;
-  --bg-subtle: #1e2534;
-  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-shell: #0e1117;
+  --bg-sidebar: #0e1117;
+  --bg-stage: #12151c;
+  --bg-window: #181c25;
+  --bg-inspector: #151922;
+  --bg-chrome: #151922;
+  --bg-elevated: #181c25;
+  --bg-stone: #1e232f;
+  --bg-putty: #252c3b;
+  --bg-subtle: #1e232f;
+  --bg-hover: rgba(255, 255, 255, 0.048);
   --bg-selected: rgba(59, 130, 246, 0.15);
-  --bg-nav-active: rgba(255, 255, 255, 0.085);
+  --bg-nav-active: rgba(255, 255, 255, 0.095);
   --bg-seg-track: #10141d;
   --bg-seg-active: #242c3e;
-  --bg-input: #0f131c;
-  --bg-popover: rgba(24, 30, 42, 0.96);
+  --bg-input: #131720;
+  --bg-popover: rgba(27, 32, 43, 0.96);
 
-  /* Subtle Top Atmospheric Glow & Plate Gradients */
-  --ambient-stage: radial-gradient(75% 42% at 50% 0%, rgba(59, 130, 246, 0.075) 0%, transparent 72%);
+  /* Subtle Atmospheric Glow & Plate Gradients */
+  --ambient-stage: none;
   --hero-plate-bg: linear-gradient(180deg, #1b2230 0%, #161b26 100%);
   --btn-primary-bg: linear-gradient(180deg, #4b8df8 0%, #2f73e8 100%);
   --btn-accent-bg: linear-gradient(180deg, #4b8df8 0%, #2f73e8 100%);
@@ -236,8 +236,8 @@
   --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --nav-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.32);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.42), 0 6px 18px -6px rgba(0, 0, 0, 0.45);
-  --shadow-card-hover: 0 10px 26px -8px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-card-hover: 0 6px 18px -6px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.1);
   --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.38);
   --btn-accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.38);
   --kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 0 rgba(0, 0, 0, 0.55);

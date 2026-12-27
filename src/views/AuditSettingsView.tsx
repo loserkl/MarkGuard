@@ -281,10 +281,10 @@ export function AuditSettingsView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-3.5 py-2.5 space-y-2.5">
-        {/* Band 1: Hero Summary Plate */}
-        <section className="mg-hero-plate p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline pb-2.5">
+      <div className="w-full px-3 py-2 space-y-2">
+        {/* Unified Quarantine Deck: Header + Attached KPI Rail + Tabs + Workspace */}
+        <section className="mg-deck">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline px-3 py-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="mg-icon-chip inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-accent">
                 <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
@@ -294,7 +294,7 @@ export function AuditSettingsView({
                   隔离箱与审计账本
                 </h2>
                 <div className="text-2xs text-ink-tertiary truncate">
-                  本地 SQLite 账本 · 跨设备原子隔离与 SHA-256 校验
+                  可撤销隔离与本地变更审计
                 </div>
               </div>
             </div>
@@ -302,24 +302,44 @@ export function AuditSettingsView({
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               {diagnostics && (
                 <Badge tone={diagnostics.dbIntegrityOk ? 'safe' : 'danger'} className="font-num">
-                  SQLite {diagnostics.dbIntegrityOk ? '正常' : '异常'} ·{' '}
+                  账本{diagnostics.dbIntegrityOk ? '正常' : '异常'} ·{' '}
                   {formatBytes(diagnostics.dbSizeBytes)}
                 </Badge>
               )}
-              {diagnostics?.quarantineDir && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => onRevealPath(diagnostics.quarantineDir)}
+              <div className="mg-btn-group divide-x divide-line-hairline">
+                {diagnostics?.quarantineDir && (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => onRevealPath(diagnostics.quarantineDir)}
+                    className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                  >
+                    <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
+                    打开目录
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  onClick={exportFullLedger}
+                  className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
                 >
-                  <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
-                  打开目录
-                </Button>
-              )}
-              <Button size="sm" variant="secondary" onClick={exportFullLedger}>
-                <Download className="h-3 w-3" strokeWidth={1.75} />
-                导出记录
-              </Button>
+                  <Download className="h-3 w-3" strokeWidth={1.75} />
+                  导出记录
+                </button>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  onClick={onOpenSettings}
+                  className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                >
+                  <Settings className="h-3 w-3" strokeWidth={1.75} />
+                  设置
+                </button>
+              </div>
               {activeQuarantineCount > 0 && (
                 <Button
                   size="sm"
@@ -331,14 +351,10 @@ export function AuditSettingsView({
                   清空隔离箱
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={onOpenSettings}>
-                <Settings className="h-3 w-3" strokeWidth={1.75} />
-                设置
-              </Button>
             </div>
           </div>
 
-          <div className="mt-2.5 grid grid-cols-2 gap-2 lg:grid-cols-4 font-num">
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline bg-chrome font-num">
             <button
               type="button"
               role="tab"
@@ -347,14 +363,16 @@ export function AuditSettingsView({
                 setTab('rollback')
                 setStatusFilter('quarantined')
               }}
-              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+              className={`px-3 py-2 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'rollback' && statusFilter === 'quarantined' ? 'bg-selected' : ''
+              }`}
             >
               <div className="text-2xs text-ink-tertiary">当前暂存</div>
-              <div className="mt-0.5 text-sm font-semibold text-warn">
-                {activeQuarantineCount} 项
-              </div>
-              <div className="text-2xs text-ink-tertiary">
-                占用 {formatBytes(activeQuarantineBytes)}
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <span className="text-sm font-semibold text-warn">{activeQuarantineCount} 项</span>
+                <span className="text-2xs text-ink-tertiary">
+                  {formatBytes(activeQuarantineBytes)}
+                </span>
               </div>
             </button>
 
@@ -366,12 +384,14 @@ export function AuditSettingsView({
                 setTab('rollback')
                 setStatusFilter('restored')
               }}
-              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+              className={`px-3 py-2 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'rollback' && statusFilter === 'restored' ? 'bg-selected' : ''
+              }`}
             >
-              <div className="text-2xs text-ink-tertiary">已恢复原位</div>
-              <div className="mt-0.5 text-sm font-semibold text-ok">{restoredCount} 项</div>
-              <div className="text-2xs text-ink-tertiary">
-                共 {formatBytes(restoredBytes)}
+              <div className="text-2xs text-ink-tertiary">已恢复</div>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <span className="text-sm font-semibold text-ok">{restoredCount} 项</span>
+                <span className="text-2xs text-ink-tertiary">{formatBytes(restoredBytes)}</span>
               </div>
             </button>
 
@@ -383,14 +403,14 @@ export function AuditSettingsView({
                 setTab('rollback')
                 setStatusFilter('purged')
               }}
-              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+              className={`px-3 py-2 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'rollback' && statusFilter === 'purged' ? 'bg-selected' : ''
+              }`}
             >
-              <div className="text-2xs text-ink-tertiary">历史已释放</div>
-              <div className="mt-0.5 text-sm font-semibold text-ink-primary">
-                {purgedCount} 项
-              </div>
-              <div className="text-2xs text-ink-tertiary">
-                共释放 {formatBytes(purgedBytes)}
+              <div className="text-2xs text-ink-tertiary">已释放</div>
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <span className="text-sm font-semibold text-ink-primary">{purgedCount} 项</span>
+                <span className="text-2xs text-ink-tertiary">{formatBytes(purgedBytes)}</span>
               </div>
             </button>
 
@@ -399,20 +419,19 @@ export function AuditSettingsView({
               role="tab"
               aria-selected={tab === 'sentinel'}
               onClick={() => setTab('sentinel')}
-              className="mg-subtile px-3 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+              className={`px-3 py-2 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'sentinel' ? 'bg-selected' : ''
+              }`}
             >
               <div className="text-2xs text-ink-tertiary">变更提醒</div>
-              <div className="mt-0.5 text-sm font-semibold text-accent">
-                {unreadEventCount} 条未读
+              <div className="mt-0.5 flex items-baseline gap-1.5">
+                <span className="text-sm font-semibold text-accent">{unreadEventCount} 未读</span>
+                <span className="text-2xs text-ink-tertiary">共 {events.length} 条</span>
               </div>
-              <div className="text-2xs text-ink-tertiary">共 {events.length} 条记录</div>
             </button>
           </div>
-        </section>
 
-        {/* Band 2: Structured Master-Detail Workspace Card */}
-        <section className="mg-card overflow-hidden">
-          <div className="flex min-h-10 flex-wrap items-end justify-between gap-2.5 border-b border-line px-3.5">
+          <div className="flex min-h-10 flex-wrap items-end justify-between gap-2.5 border-y border-line px-3.5">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="切换隔离箱与变更记录"

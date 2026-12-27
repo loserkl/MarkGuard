@@ -434,91 +434,21 @@ export function StorageView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-3.5 py-2.5 space-y-2.5">
-        {/* Full-Width APFS Disk Overview Card */}
-        <section className="mg-hero-plate p-3">
-          <div className="flex flex-wrap items-start justify-between gap-2.5">
-            <div>
-              <div className="text-2xs font-medium text-ink-secondary">内置磁盘可用空间</div>
-              <div className="mt-0.5 flex items-baseline gap-2">
+      <div className="w-full px-3 py-2 space-y-2">
+        {/* Unified Storage Deck: Disk Summary + Attached Metric Rail + Tabs + Workspace */}
+        <section className="mg-deck">
+          <div className="px-3 py-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2 min-w-0">
+                <span className="text-2xs font-medium text-ink-secondary">内置磁盘可用</span>
                 <span className="font-display text-xl font-semibold text-ink-primary">
                   {vol ? formatBytes(vol.availableBytes) : '—'}
                 </span>
                 <span className="text-2xs text-ink-tertiary font-num">
-                  已用 {vol ? formatBytes(vol.usedBytes) : '—'} / 共{' '}
+                  已用 {vol ? formatBytes(vol.usedBytes) : '—'} /{' '}
                   {vol ? formatBytes(vol.totalBytes) : '—'}（{vol ? vol.usedPercent.toFixed(1) : 0}%）
                 </span>
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 text-xs font-num">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'caches'}
-                onClick={() => setTab('caches')}
-                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
-              >
-                <div className="text-2xs text-ink-tertiary">可清理缓存</div>
-                <div className="text-xs font-semibold text-accent">
-                  {formatBytes(snapshot?.totalCleanableBytes ?? 0)}
-                </div>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'installers'}
-                onClick={() => setTab('installers')}
-                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
-              >
-                <div className="text-2xs text-ink-tertiary">残留安装包</div>
-                <div className="text-xs font-semibold text-ok">
-                  {installerItems !== null
-                    ? `${installedPkgItems.length} 项 · ${formatBytes(installedPkgTotal)}`
-                    : '点击扫描'}
-                </div>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'dev'}
-                onClick={() => setTab('dev')}
-                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
-              >
-                <div className="text-2xs text-ink-tertiary">开发依赖</div>
-                <div className="text-xs font-semibold text-violet">
-                  {devArtifacts !== null ? formatBytes(devTotal) : '点击扫描'}
-                </div>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'large'}
-                onClick={() => setTab('large')}
-                className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
-              >
-                <div className="text-2xs text-ink-tertiary">当前大文件</div>
-                <div className="text-xs font-semibold text-ink-primary">
-                  {formatBytes(largeTotal)}
-                </div>
-              </button>
-              {snapshot?.trashSummary && (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  title="在访达中打开废纸篓"
-                  onClick={() => onRevealPath(snapshot.trashSummary?.path ?? '')}
-                  className="mg-subtile px-2.5 py-1 text-left transition-colors hover:border-line-strong mg-focus"
-                >
-                  <div className="text-2xs text-ink-tertiary">
-                    废纸篓 ({snapshot.trashSummary.itemCount})
-                  </div>
-                  <div className="text-xs font-semibold text-warn">
-                    {formatBytes(snapshot.trashSummary.sizeBytes)}
-                  </div>
-                </button>
-              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -541,16 +471,92 @@ export function StorageView({
                 {anyBusy ? '扫描中…' : '重新扫描'}
               </Button>
             </div>
-          </div>
-
-          <div className="mt-2.5">
             <TwoToneBar primaryPercent={vol?.usedPercent ?? 0} secondaryPercent={cleanableRatio} />
           </div>
-        </section>
 
-        {/* Main Card with 4 Flagship Tabs */}
-        <section className="mg-card overflow-hidden">
-          <div className="flex h-10 items-end border-b border-line px-3.5">
+          <div
+            className={`grid grid-cols-2 ${
+              snapshot?.trashSummary ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+            } border-t border-line-hairline divide-y sm:divide-y-0 sm:divide-x divide-line-hairline bg-chrome font-num`}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'caches'}
+              onClick={() => setTab('caches')}
+              className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'caches' ? 'bg-selected' : ''
+              }`}
+            >
+              <div className="text-2xs text-ink-tertiary">可清理缓存</div>
+              <div className="text-xs font-semibold text-accent">
+                {formatBytes(snapshot?.totalCleanableBytes ?? 0)}
+              </div>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'installers'}
+              onClick={() => setTab('installers')}
+              className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'installers' ? 'bg-selected' : ''
+              }`}
+            >
+              <div className="text-2xs text-ink-tertiary">残留安装包</div>
+              <div className="text-xs font-semibold text-ok">
+                {installerItems !== null
+                  ? `${installedPkgItems.length} 项 · ${formatBytes(installedPkgTotal)}`
+                  : '待扫描'}
+              </div>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'dev'}
+              onClick={() => setTab('dev')}
+              className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'dev' ? 'bg-selected' : ''
+              }`}
+            >
+              <div className="text-2xs text-ink-tertiary">开发依赖</div>
+              <div className="text-xs font-semibold text-violet">
+                {devArtifacts !== null ? formatBytes(devTotal) : '待扫描'}
+              </div>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'large'}
+              onClick={() => setTab('large')}
+              className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
+                tab === 'large' ? 'bg-selected' : ''
+              }`}
+            >
+              <div className="text-2xs text-ink-tertiary">大文件</div>
+              <div className="text-xs font-semibold text-ink-primary">
+                {formatBytes(largeTotal)}
+              </div>
+            </button>
+            {snapshot?.trashSummary && (
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                title="在访达中打开废纸篓"
+                onClick={() => onRevealPath(snapshot.trashSummary?.path ?? '')}
+                className="px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus"
+              >
+                <div className="text-2xs text-ink-tertiary">
+                  废纸篓 ({snapshot.trashSummary.itemCount})
+                </div>
+                <div className="text-xs font-semibold text-warn">
+                  {formatBytes(snapshot.trashSummary.sizeBytes)}
+                </div>
+              </button>
+            )}
+          </div>
+
+          <div className="flex h-10 items-end border-y border-line px-3.5">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="切换缓存清理、目录占比、开发依赖与大文件"

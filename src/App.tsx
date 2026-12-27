@@ -32,9 +32,7 @@ import type {
   TelemetrySample,
   WeeklyNetworkStats
 } from './lib/types'
-import { Button } from './ui/Button'
 import { GlobalContextMenu } from './ui/ContextMenu'
-import { IconButton } from './ui/IconButton'
 import { ToastStack, type ToastMessage } from './ui/Toast'
 import { TooltipProvider } from './ui/Tooltip'
 import { OverviewView } from './views/OverviewView'
@@ -1306,59 +1304,74 @@ export function App() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                size="md"
-                variant="secondary"
-                title={`刷新当前页 (${formatShortcut(MOD_KEY, 'R')})`}
-                onClick={handleManualRefreshCurrent}
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 text-ink-secondary ${currentViewBusy ? 'animate-spin' : ''}`}
-                  strokeWidth={1.75}
-                />
-                刷新
-              </Button>
-
-              <IconButton
-                surface="subtle"
-                label={livePaused ? '继续自动刷新' : '暂停自动刷新'}
-                onClick={() => setLivePaused((v) => !v)}
-              >
-                {livePaused ? (
-                  <Play className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
-                ) : (
-                  <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
-                )}
-              </IconButton>
-
-              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
-
-              <div className="relative">
-                <IconButton
-                  surface="subtle"
-                  label="变更记录与隔离箱"
-                  onClick={() => navigateTo('audit')}
+              <div className="mg-btn-group divide-x divide-line-hairline">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  title={`刷新当前页 (${formatShortcut(MOD_KEY, 'R')})`}
+                  onClick={handleManualRefreshCurrent}
+                  className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-ink-primary transition-colors hover:bg-hover mg-focus"
                 >
-                  <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </IconButton>
-                {unreadAlerts > 0 && (
-                  <span className="pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" />
-                )}
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-ink-secondary ${currentViewBusy ? 'animate-spin' : ''}`}
+                    strokeWidth={1.75}
+                  />
+                  刷新
+                </button>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={livePaused}
+                  aria-label={livePaused ? '继续自动刷新' : '暂停自动刷新'}
+                  title={livePaused ? '继续自动刷新' : '暂停自动刷新'}
+                  onClick={() => setLivePaused((v) => !v)}
+                  className="inline-flex h-7 w-7 items-center justify-center text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                >
+                  {livePaused ? (
+                    <Play className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </button>
               </div>
 
-              <IconButton
-                surface="subtle"
-                label={`外观主题（当前：${prefs.theme === 'light' ? '浅色' : prefs.theme === 'dark' ? '深色' : '跟随系统'}）`}
-                onClick={cycleTheme}
-              >
-                {prefs.theme === 'light' ? (
-                  <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
-                ) : prefs.theme === 'dark' ? (
-                  <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
-                ) : (
-                  <Monitor className="h-3.5 w-3.5" strokeWidth={1.75} />
-                )}
-              </IconButton>
+              <div className="mg-btn-group divide-x divide-line-hairline">
+                <div className="relative">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={view === 'audit'}
+                    aria-label="变更记录与隔离箱"
+                    title="变更记录与隔离箱"
+                    onClick={() => navigateTo('audit')}
+                    className="inline-flex h-7 w-7 items-center justify-center text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                  >
+                    <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                  {unreadAlerts > 0 && (
+                    <span className="pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  aria-label={`外观主题（当前：${prefs.theme === 'light' ? '浅色' : prefs.theme === 'dark' ? '深色' : '跟随系统'}）`}
+                  title={`外观主题（当前：${prefs.theme === 'light' ? '浅色' : prefs.theme === 'dark' ? '深色' : '跟随系统'}）`}
+                  onClick={cycleTheme}
+                  className="inline-flex h-7 w-7 items-center justify-center text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
+                >
+                  {prefs.theme === 'light' ? (
+                    <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : prefs.theme === 'dark' ? (
+                    <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Monitor className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </button>
+              </div>
             </div>
           </header>
 
