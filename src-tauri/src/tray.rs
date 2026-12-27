@@ -244,10 +244,27 @@ pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
         svc.set_window_visible(true);
     }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.show();
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+    } else if let Some(base_cfg) = app.config().app.windows.first() {
+        #[allow(unused_mut)]
+        let mut win_cfg = base_cfg.clone();
+        #[cfg(not(dev))]
+        if let Ok(url) = crate::updater::webview_protocol_url() {
+            win_cfg.url = url;
+        }
+        if let Ok(builder) = tauri::WebviewWindowBuilder::from_config(app, &win_cfg) {
+            if let Ok(win) = builder.build() {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }
     }
 }
 

@@ -55,7 +55,14 @@ pub fn run() {
                     win_cfg.url = updater::webview_protocol_url()
                         .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
                 }
-                tauri::WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?.build()?;
+                let win =
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?.build()?;
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = app.handle().show();
+                }
+                let _ = win.show();
+                let _ = win.set_focus();
             }
             #[cfg(target_os = "macos")]
             {
@@ -242,7 +249,19 @@ pub fn run() {
             commands::open_release_page,
         ]);
 
-    if let Err(err) = builder.run(tauri::generate_context!()) {
-        error!("MavltGuard 运行失败: {err}");
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => {
+            app.run(|app_handle, event| {
+                #[cfg(target_os = "macos")]
+                if let tauri::RunEvent::Reopen { .. } = event {
+                    tray::reveal_main_window(app_handle);
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (app_handle, event);
+            });
+        }
+        Err(err) => {
+            error!("MavltGuard 运行失败: {err}");
+        }
     }
 }
