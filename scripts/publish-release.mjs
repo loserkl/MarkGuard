@@ -6,7 +6,7 @@ import path from 'node:path'
 
 const GITEE_MAX_ASSET_BYTES = 100 * 1024 * 1024
 const DEFAULT_GITEE_REPO = 'losertangxuesong/mavlt-guard'
-const DEFAULT_GITHUB_REPO = 'loserkl/MavltGuard'
+const DEFAULT_GITHUB_REPO = 'loserkl/MarkGuard'
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 function parseArgs(argv) {

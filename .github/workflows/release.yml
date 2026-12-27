@@ -157,8 +157,8 @@ jobs:
           node scripts/release-hot.mjs --skip-build --version "${VER}" --min-native "${VER}" \
             --out-dir artifacts \
             --manifest-name mavltguard-update.github.json \
-            --base-url "https://github.com/loserkl/MavltGuard/releases/download/${TAG}" \
-            --release-url "https://github.com/loserkl/MavltGuard/releases/tag/${TAG}" \
+            --base-url "https://github.com/loserkl/MarkGuard/releases/download/${TAG}" \
+            --release-url "https://github.com/loserkl/MarkGuard/releases/tag/${TAG}" \
             --notes "MavltGuard ${TAG} 在线热更新"
       - name: Prepare SHA256SUMS and Release Notes
         shell: bash
@@ -189,7 +189,7 @@ jobs:
               body = [
                 "### ✨ 更新亮点",
                 "",
-                `- **MavltGuard ${tag}**：详见 [CHANGELOG.md](https://github.com/loserkl/MavltGuard/blob/${tag}/CHANGELOG.md)。`,
+                `- **MavltGuard ${tag}**：详见 [CHANGELOG.md](https://github.com/loserkl/MarkGuard/blob/${tag}/CHANGELOG.md)。`,
                 "",
                 "### 📦 全平台下载与校验说明",
                 "",

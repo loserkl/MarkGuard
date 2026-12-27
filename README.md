@@ -12,8 +12,8 @@ macOS / Windows 原生桌面客户端 · 零遥测 · 纯 Rust + Tauri 2 · ~450
 [![License](https://img.shields.io/badge/License-MIT%20%7C%20Apache--2.0-blue.svg)](./LICENSE-MIT)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](#下载安装)
 [![Gitee Stars](https://gitee.com/losertangxuesong/mavlt-guard/badge/star.svg?theme=dark)](https://gitee.com/losertangxuesong/mavlt-guard/stargazers)
-[![GitHub Stars](https://img.shields.io/github/stars/loserkl/MavltGuard?style=flat&logo=github)](https://github.com/loserkl/MavltGuard/stargazers)
-[![CI](https://github.com/loserkl/MavltGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/loserkl/MavltGuard/actions/workflows/ci.yml)
+[![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkGuard?style=flat&logo=github)](https://github.com/loserkl/MarkGuard/stargazers)
+[![CI](https://github.com/loserkl/MarkGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/loserkl/MarkGuard/actions/workflows/ci.yml)
 
 [核心特性](#核心特性) · [下载安装](#下载安装) · [在线热更新](#在线热更新) · [安全边界](#权限分层与安全边界) · [本地开发](#本地开发与打包) · [Mavlt 家族](#mavlt-家族三件套)
 
@@ -45,12 +45,12 @@ MavltGuard 面向开发者与重度桌面用户，把**后台进程与端口洞�
 
 | 平台 | 适用设备 | 国内直连：Gitee 码云 | 镜像与多平台：GitHub Releases |
 | --- | --- | --- | --- |
-| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Mac | [MavltGuard-0.1.0-macos-aarch64.dmg](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-aarch64.dmg) | [MavltGuard-0.1.0-macos-aarch64.dmg](https://github.com/loserkl/MavltGuard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-aarch64.dmg) |
-| **macOS Intel** | Intel 芯片 Mac | —（见 GitHub Releases） | [MavltGuard-0.1.0-macos-x64.dmg](https://github.com/loserkl/MavltGuard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-x64.dmg) |
-| **Windows 64 位 (x64)** | 主流 Windows 10/11 | —（见 GitHub Releases） | [安装版 setup.exe](https://github.com/loserkl/MavltGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64-setup.exe) · [MSI 安装包](https://github.com/loserkl/MavltGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64.msi) · [免安装 zip](https://github.com/loserkl/MavltGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64-portable.zip) |
-| **在线热更新包** | 已安装旧版客户端 | [mavltguard-update.json](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/mavltguard-update.json) · [mavltguard-hot-0.1.0.tar.gz](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/mavltguard-hot-0.1.0.tar.gz) | [mavltguard-update.json](https://github.com/loserkl/MavltGuard/releases/download/v0.1.0/mavltguard-update.json) · [mavltguard-hot-0.1.0.tar.gz](https://github.com/loserkl/MavltGuard/releases/download/v0.1.0/mavltguard-hot-0.1.0.tar.gz) |
+| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Mac | [MavltGuard-0.1.0-macos-aarch64.dmg](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-aarch64.dmg) | [MavltGuard-0.1.0-macos-aarch64.dmg](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-aarch64.dmg) |
+| **macOS Intel** | Intel 芯片 Mac | —（见 GitHub Releases） | [MavltGuard-0.1.0-macos-x64.dmg](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-macos-x64.dmg) |
+| **Windows 64 位 (x64)** | 主流 Windows 10/11 | —（见 GitHub Releases） | [安装版 setup.exe](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64-setup.exe) · [MSI 安装包](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64.msi) · [免安装 zip](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/MavltGuard-0.1.0-windows-x64-portable.zip) |
+| **在线热更新包** | 已安装旧版客户端 | [mavltguard-update.json](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/mavltguard-update.json) · [mavltguard-hot-0.1.0.tar.gz](https://gitee.com/losertangxuesong/mavlt-guard/releases/download/v0.1.0/mavltguard-hot-0.1.0.tar.gz) | [mavltguard-update.json](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/mavltguard-update.json) · [mavltguard-hot-0.1.0.tar.gz](https://github.com/loserkl/MarkGuard/releases/download/v0.1.0/mavltguard-hot-0.1.0.tar.gz) |
 
-发行版详情与校验文件 `SHA256SUMS.txt`：[Gitee Releases v0.1.0](https://gitee.com/losertangxuesong/mavlt-guard/releases/tag/v0.1.0) · [GitHub Releases v0.1.0](https://github.com/loserkl/MavltGuard/releases/tag/v0.1.0) · [CHANGELOG.md](./CHANGELOG.md)
+发行版详情与校验文件 `SHA256SUMS.txt`：[Gitee Releases v0.1.0](https://gitee.com/losertangxuesong/mavlt-guard/releases/tag/v0.1.0) · [GitHub Releases v0.1.0](https://github.com/loserkl/MarkGuard/releases/tag/v0.1.0) · [CHANGELOG.md](./CHANGELOG.md)
 
 <details>
 <summary><b>首次打开提示安全拦截 / 完整性校验</b></summary>
