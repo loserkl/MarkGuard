@@ -32,7 +32,11 @@ import {
 } from '../lib/platform'
 import { guardApi } from '../lib/api'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
-import type { ProcessInspectDetails, ProcessesAndPortsSnapshot } from '../lib/types'
+import type {
+  PortOwnerInsight,
+  ProcessInspectDetails,
+  ProcessesAndPortsSnapshot
+} from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -52,6 +56,7 @@ type DrawerTab = 'about' | 'children'
 
 interface ProcessesViewProps {
   snapshot: ProcessesAndPortsSnapshot | null
+  netXrayPorts?: PortOwnerInsight[]
   loading: boolean
   livePaused: boolean
   initialGroupId?: string | null
@@ -62,6 +67,7 @@ interface ProcessesViewProps {
   onStopProcess: (pid: number, force: boolean) => Promise<void>
   onStopAppGroup: (appName: string, pids: number[], force: boolean) => Promise<void>
   onOpenLocalPort: (port: number) => Promise<void>
+  onDiagnosePort?: (port: number) => void
   onOpenAppBundle: (appPath: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -69,12 +75,14 @@ interface ProcessesViewProps {
 
 export function ProcessesView({
   snapshot,
+  netXrayPorts,
   initialGroupId,
   initialTab,
   onClearInitialFocus,
   onStopProcess,
   onStopAppGroup,
   onOpenLocalPort,
+  onDiagnosePort,
   onOpenAppBundle,
   onRevealPath,
   onNotify
@@ -90,6 +98,13 @@ export function ProcessesView({
       (v): v is SortBy => v === 'memory' || v === 'cpu' || v === 'name'
     )
   )
+  const portInsightMap = useMemo(() => {
+    const map = new Map<string, PortOwnerInsight>()
+    for (const item of netXrayPorts ?? []) {
+      map.set(`${item.protocol}-${item.bindAddress}-${item.port}-${item.pid}`, item)
+    }
+    return map
+  }, [netXrayPorts])
   const [query, setQuery] = useState('')
   const [hoveringList, setHoveringList] = useState(false)
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>(() =>
@@ -676,6 +691,7 @@ export function ProcessesView({
                     <div className="divide-y divide-line-hairline border-b border-line-hairline">
                       {sec.ports.map((item) => {
                         const key = `${item.protocol}-${item.bindAddress}-${item.port}-${item.pid}`
+                        const insight = portInsightMap.get(key)
                         const selected =
                           activePort &&
                           `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}` ===
@@ -704,6 +720,21 @@ export function ProcessesView({
                               </span>
                               {item.serviceLabel && (
                                 <Badge tone="info">{item.serviceLabel}</Badge>
+                              )}
+                              {insight?.dockerContainer && (
+                                <Badge tone="info">容器</Badge>
+                              )}
+                              {insight?.isConflict && (
+                                <Badge tone="danger">冲突</Badge>
+                              )}
+                              {insight?.isZombie && (
+                                <Badge tone="danger">僵尸</Badge>
+                              )}
+                              {insight?.isOrphan && (
+                                <Badge tone="warn">孤儿</Badge>
+                              )}
+                              {insight && insight.closeWaitCount >= 50 && (
+                                <Badge tone="warn">CW {insight.closeWaitCount}</Badge>
                               )}
                               <span className="shrink-0 font-mono-code text-2xs text-ink-tertiary tabular-nums">
                                 #{item.pid}
@@ -1344,6 +1375,15 @@ export function ProcessesView({
                       >
                         {copiedKey === 'port-addr' ? '已复制' : '复制地址'}
                       </Button>
+                      {onDiagnosePort && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onDiagnosePort(activePort.port)}
+                        >
+                          分流诊断
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="secondary"

@@ -16,14 +16,17 @@ use crate::domain::dictionary::{extract_app_bundle, group_processes_by_app};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
-    DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
-    HardwareProfile, InstalledAppSummary, InstallerPackageItem, IpScope, LaptopToolResult,
-    ListeningPort, NetworkAppSummary, NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot,
-    ProcessEntry, ProcessInspectDetails, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord,
-    RollbackStatus, SelfDiagnostics, SentinelEvent, SleepAssertion, StartupItem,
-    StorageInsightSnapshot, SystemOverview, WeeklyNetworkStats,
+    DirectoryUsageSnapshot, DockerPortMapping, DuplicateScanSnapshot, FirewallBlockedApp,
+    FirewallRuleSuggestion, HardwareProfile, InstalledAppSummary, InstallerPackageItem, IpScope,
+    LaptopToolResult, ListeningPort, NetDiagnoseReport, NetXraySnapshot, NetworkAppSummary,
+    NetworkConnection, NetworkEnvSnapshot, NetworkRadarSnapshot, PortOwnerInsight, ProcessEntry,
+    ProcessInspectDetails, ProcessesAndPortsSnapshot, RiskLevel, RollbackRecord, RollbackStatus,
+    SelfDiagnostics, SentinelEvent, SleepAssertion, StartupItem, StorageInsightSnapshot,
+    SystemOverview, WeeklyNetworkStats,
 };
-use crate::domain::safety::{assess_connection_risk, is_protected_process};
+use crate::domain::safety::{
+    assess_connection_risk, is_protected_process, validate_loopback_controller_url,
+};
 use crate::geoip::identify_remote_ip;
 use crate::platform::{create_platform_probe, ClamshellDisplayState, PlatformProbe};
 use crate::quarantine::QuarantineVault;
@@ -135,6 +138,21 @@ pub struct TrayVitals {
     pub disk_available_bytes: u64,
     pub caffeinate_active: bool,
     pub show_desktop_icons: bool,
+    pub net_mode_badge: String,
+    pub net_proxy_line: String,
+    pub net_vpn_line: Option<String>,
+    pub dev_port_count: usize,
+    pub port_conflict_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NetBaselineState {
+    proxy_summary: Option<String>,
+    proxy_alive: bool,
+    tun_names: Vec<String>,
+    vpn_names: Vec<String>,
+    default_iface: Option<String>,
+    kernel_names: Vec<String>,
 }
 
 impl Drop for KeepAwakeState {
@@ -146,6 +164,17 @@ impl Drop for KeepAwakeState {
     }
 }
 
+#[derive(Debug, Clone)]
+struct TrayNetSummaryCache {
+    mode_badge: String,
+    proxy_line: String,
+    vpn_line: Option<String>,
+    dev_port_count: usize,
+    conflict_count: usize,
+}
+
+type DockerPortsCacheEntry = (Instant, (bool, Vec<DockerPortMapping>));
+
 pub struct GuardServices {
     pub db: Arc<GuardDb>,
     pub quarantine: Arc<QuarantineVault>,
@@ -156,6 +185,10 @@ pub struct GuardServices {
     ports_cache: Mutex<Option<(Instant, Vec<ListeningPort>)>>,
     sleep_cache: Mutex<Option<(Instant, Vec<SleepAssertion>)>>,
     startup_cache: Mutex<Option<(Instant, Vec<StartupItem>)>>,
+    net_xray_cache: Mutex<Option<(Instant, NetXraySnapshot)>>,
+    docker_ports_cache: Mutex<Option<DockerPortsCacheEntry>>,
+    tray_net_cache: Mutex<Option<(Instant, TrayNetSummaryCache)>>,
+    last_net_baseline: Mutex<Option<NetBaselineState>>,
     alert_cooldowns: Mutex<HashMap<String, Instant>>,
     window_visible: AtomicBool,
     clamshell_enabled: AtomicBool,
@@ -212,6 +245,10 @@ impl GuardServices {
             ports_cache: Mutex::new(None),
             sleep_cache: Mutex::new(None),
             startup_cache: Mutex::new(None),
+            net_xray_cache: Mutex::new(None),
+            docker_ports_cache: Mutex::new(None),
+            tray_net_cache: Mutex::new(None),
+            last_net_baseline: Mutex::new(None),
             alert_cooldowns: Mutex::new(HashMap::new()),
             window_visible: AtomicBool::new(true),
             clamshell_enabled: AtomicBool::new(initial_clamshell),
@@ -893,6 +930,138 @@ impl GuardServices {
             }
         }
 
+        // Network topology change timeline (proxy/TUN/VPN/default route/kernel exit)
+        if prefs.sentinel_enabled {
+            let light = checkup::collect_lightweight_net_summary(self);
+            let cur = NetBaselineState {
+                proxy_summary: light.proxy_summary,
+                proxy_alive: light.proxy_alive,
+                tun_names: light.tun_names,
+                vpn_names: light.vpn_names,
+                default_iface: light.default_iface,
+                kernel_names: light.kernel_names,
+            };
+            let prev_opt = self
+                .last_net_baseline
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.replace(cur.clone()));
+
+            if let Some(prev) = prev_opt {
+                if prev.proxy_summary != cur.proxy_summary
+                    || (prev.proxy_alive != cur.proxy_alive && cur.proxy_summary.is_some())
+                {
+                    let (sev, title, detail) = if cur.proxy_summary.is_some() && !cur.proxy_alive {
+                        (
+                            RiskLevel::Danger,
+                            "系统代理端口失联".to_string(),
+                            format!(
+                                "系统代理 {} 仍开启，但监听端口已无进程响应。",
+                                cur.proxy_summary.as_deref().unwrap_or("")
+                            ),
+                        )
+                    } else if let Some(ref p) = cur.proxy_summary {
+                        (
+                            RiskLevel::Info,
+                            format!("系统代理已切换：{p}"),
+                            "本机代理配置发生变更，浏览器与系统应用分流路径随之更新。".to_string(),
+                        )
+                    } else {
+                        (
+                            RiskLevel::Info,
+                            "系统代理已关闭（切回直连）".to_string(),
+                            format!(
+                                "此前代理：{}",
+                                prev.proxy_summary.as_deref().unwrap_or("已开启")
+                            ),
+                        )
+                    };
+                    let event = SentinelEvent {
+                        id: Uuid::new_v4().to_string(),
+                        event_type: "net_proxy_change".to_string(),
+                        severity: sev,
+                        title,
+                        detail,
+                        target_id: None,
+                        created_at: Utc::now().to_rfc3339(),
+                        dismissed: false,
+                    };
+                    self.db.insert_sentinel_event(&event)?;
+                    new_events += 1;
+                }
+
+                if prev.tun_names != cur.tun_names {
+                    let title = if cur.tun_names.is_empty() {
+                        "代理 TUN 虚拟网卡已关闭".to_string()
+                    } else {
+                        format!("代理 TUN 已接管（{}）", cur.tun_names.join(", "))
+                    };
+                    let event = SentinelEvent {
+                        id: Uuid::new_v4().to_string(),
+                        event_type: "net_tun_change".to_string(),
+                        severity: RiskLevel::Info,
+                        title,
+                        detail: "虚拟网卡状态变化可能影响 Fake-IP 缓存与内网路由分流。".to_string(),
+                        target_id: None,
+                        created_at: Utc::now().to_rfc3339(),
+                        dismissed: false,
+                    };
+                    self.db.insert_sentinel_event(&event)?;
+                    new_events += 1;
+                }
+
+                if prev.default_iface != cur.default_iface || prev.vpn_names != cur.vpn_names {
+                    let to_if = cur.default_iface.as_deref().unwrap_or("无");
+                    let from_if = prev.default_iface.as_deref().unwrap_or("无");
+                    let title = if !cur.vpn_names.is_empty() && prev.vpn_names.is_empty() {
+                        format!("企业 VPN 已接入（{}）", cur.vpn_names.join(", "))
+                    } else if cur.vpn_names.is_empty() && !prev.vpn_names.is_empty() {
+                        "企业 VPN 已断开".to_string()
+                    } else {
+                        format!("默认路由出口切换：{from_if} → {to_if}")
+                    };
+                    let event = SentinelEvent {
+                        id: Uuid::new_v4().to_string(),
+                        event_type: "net_route_change".to_string(),
+                        severity: RiskLevel::Info,
+                        title,
+                        detail: format!("当前默认出口网卡：{to_if}"),
+                        target_id: None,
+                        created_at: Utc::now().to_rfc3339(),
+                        dismissed: false,
+                    };
+                    self.db.insert_sentinel_event(&event)?;
+                    new_events += 1;
+                }
+
+                let exited: Vec<&String> = prev
+                    .kernel_names
+                    .iter()
+                    .filter(|k| !cur.kernel_names.contains(k))
+                    .collect();
+                if !exited.is_empty() {
+                    let names = exited
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join("、");
+                    let event = SentinelEvent {
+                        id: Uuid::new_v4().to_string(),
+                        event_type: "net_kernel_exit".to_string(),
+                        severity: RiskLevel::Warn,
+                        title: format!("代理内核已退出：{names}"),
+                        detail: "如系统代理或 Fake-IP 缓存仍在生效，请检查是否导致接口超时。"
+                            .to_string(),
+                        target_id: None,
+                        created_at: Utc::now().to_rfc3339(),
+                        dismissed: false,
+                    };
+                    self.db.insert_sentinel_event(&event)?;
+                    new_events += 1;
+                }
+            }
+        }
+
         Ok(new_events)
     }
 
@@ -931,7 +1100,9 @@ impl GuardServices {
             low_disk_alert_gb: prefs.low_disk_alert_gb.clamp(5, 200),
             desktop_notifications_enabled: prefs.desktop_notifications_enabled,
             menubar_style: match prefs.menubar_style.as_str() {
-                "compact" | "cpu_mem" | "network" | "power" | "icon_only" => prefs.menubar_style,
+                "compact" | "cpu_mem" | "network" | "net_mode" | "power" | "icon_only" => {
+                    prefs.menubar_style
+                }
                 _ => "compact".to_string(),
             },
             quarantine_remind_days: prefs.quarantine_remind_days.min(365),
@@ -939,7 +1110,22 @@ impl GuardServices {
                 "off" | "opt_shift_g" | "cmd_shift_m" | "opt_space" => prefs.global_hotkey,
                 _ => "opt_shift_g".to_string(),
             },
+            clash_controller_url: if prefs.clash_controller_url.trim().is_empty() {
+                String::new()
+            } else {
+                validate_loopback_controller_url(&prefs.clash_controller_url)
+                    .map_err(GuardError::InvalidInput)?
+            },
+            clash_controller_secret: prefs
+                .clash_controller_secret
+                .trim()
+                .chars()
+                .take(256)
+                .collect(),
         };
+        if let Ok(mut guard) = self.net_xray_cache.lock() {
+            *guard = None;
+        }
         self.db.save_preferences(&clamped)
     }
 
@@ -1029,6 +1215,7 @@ impl GuardServices {
             .lock()
             .map(|t| (t.last_total_up_bps, t.last_total_down_bps))
             .unwrap_or((0, 0));
+        let net_tray = self.cached_tray_net_summary(15);
         TrayVitals {
             show_menubar_metrics: prefs.show_menubar_metrics,
             menubar_style: prefs.menubar_style,
@@ -1043,7 +1230,83 @@ impl GuardServices {
             disk_available_bytes: disk.available_bytes,
             caffeinate_active,
             show_desktop_icons,
+            net_mode_badge: net_tray.mode_badge,
+            net_proxy_line: net_tray.proxy_line,
+            net_vpn_line: net_tray.vpn_line,
+            dev_port_count: net_tray.dev_port_count,
+            port_conflict_count: net_tray.conflict_count,
         }
+    }
+
+    fn cached_tray_net_summary(&self, ttl_secs: u64) -> TrayNetSummaryCache {
+        if let Ok(guard) = self.tray_net_cache.lock() {
+            if let Some((at, ref snap)) = *guard {
+                if at.elapsed() < Duration::from_secs(ttl_secs) {
+                    return snap.clone();
+                }
+            }
+        }
+        let light = checkup::collect_lightweight_net_summary(self);
+        let packed = TrayNetSummaryCache {
+            mode_badge: light.mode_badge,
+            proxy_line: light.proxy_line,
+            vpn_line: light.vpn_line,
+            dev_port_count: light.dev_port_count,
+            conflict_count: light.conflict_count,
+        };
+        if let Ok(mut guard) = self.tray_net_cache.lock() {
+            *guard = Some((Instant::now(), packed.clone()));
+        }
+        packed
+    }
+
+    pub(crate) fn cached_docker_port_mappings(
+        &self,
+        ttl_secs: u64,
+    ) -> (bool, Vec<DockerPortMapping>) {
+        if let Ok(guard) = self.docker_ports_cache.lock() {
+            if let Some((at, ref val)) = *guard {
+                if at.elapsed() < Duration::from_secs(ttl_secs) {
+                    return val.clone();
+                }
+            }
+        }
+        let fresh = self.platform.list_docker_port_mappings();
+        if let Ok(mut guard) = self.docker_ports_cache.lock() {
+            *guard = Some((Instant::now(), fresh.clone()));
+        }
+        fresh
+    }
+
+    pub fn get_net_xray(&self, force_refresh: bool) -> GuardResult<NetXraySnapshot> {
+        if !force_refresh {
+            if let Ok(guard) = self.net_xray_cache.lock() {
+                if let Some((at, ref snap)) = *guard {
+                    if at.elapsed() < Duration::from_secs(10) {
+                        return Ok(snap.clone());
+                    }
+                }
+            }
+        } else if let Ok(mut guard) = self.docker_ports_cache.lock() {
+            *guard = None;
+        }
+        let snap = checkup::build_net_xray_snapshot(self, true, true)?;
+        if let Ok(mut guard) = self.net_xray_cache.lock() {
+            *guard = Some((Instant::now(), snap.clone()));
+        }
+        Ok(snap)
+    }
+
+    pub fn diagnose_net_target(
+        &self,
+        target: &str,
+        active_probe: bool,
+    ) -> GuardResult<NetDiagnoseReport> {
+        checkup::diagnose_net_target(self, target, active_probe)
+    }
+
+    pub fn inspect_port_owner(&self, port: u16) -> GuardResult<Vec<PortOwnerInsight>> {
+        checkup::inspect_port_owner(self, port)
     }
 
     pub fn get_weekly_network_stats(&self) -> GuardResult<WeeklyNetworkStats> {

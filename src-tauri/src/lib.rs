@@ -247,6 +247,9 @@ pub fn run() {
             commands::apply_hot_update,
             commands::rollback_hot_update,
             commands::open_release_page,
+            commands::get_net_xray,
+            commands::diagnose_net_target,
+            commands::inspect_port_owner,
         ]);
 
     match builder.build(tauri::generate_context!()) {

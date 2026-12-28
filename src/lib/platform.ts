@@ -104,6 +104,13 @@ export async function copyPlainText(raw: string): Promise<boolean> {
   }
 }
 
+export function buildTerminatePidCommand(pid: number): string {
+  if (IS_MAC) {
+    return `kill -15 ${pid}`
+  }
+  return `taskkill /PID ${pid}`
+}
+
 export function buildPidToGroupMap(
   groups: readonly AppProcessGroup[]
 ): Map<number, AppProcessGroup> {

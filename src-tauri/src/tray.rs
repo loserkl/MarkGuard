@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::services::{GuardServices, TrayVitals};
 
@@ -19,6 +19,14 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             let id = event.id().as_ref();
             match id {
                 "show" => reveal_main_window(app),
+                "open_net_xray" => {
+                    reveal_main_window(app);
+                    let _ = app.emit("markguard://open-net-xray", ());
+                }
+                "diagnose_clipboard" => {
+                    reveal_main_window(app);
+                    let _ = app.emit("markguard://diagnose-clipboard", ());
+                }
                 "quit" => app.exit(0),
                 "toggle_awake" => {
                     if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
@@ -131,6 +139,10 @@ pub fn update_tray_vitals<R: Runtime>(app: &AppHandle<R>, vitals: &TrayVitals) {
                     fmt_compact_rate(vitals.download_bps),
                     fmt_compact_rate(vitals.upload_bps)
                 ),
+                "net_mode" => match vitals.net_mode_badge.as_str() {
+                    "代理失联" => " 代理失联⚠".to_string(),
+                    other => format!(" {other}"),
+                },
                 "power" => {
                     if let Some(pct) = vitals.battery_percent {
                         let bolt = if vitals.battery_charging { "⚡" } else { "" };
@@ -187,6 +199,43 @@ fn build_tray_menu<R: Runtime>(
 
         let status1 = MenuItem::with_id(app, "status_1", line1, false, None::<&str>)?;
         let status2 = MenuItem::with_id(app, "status_2", line2, false, None::<&str>)?;
+        let sep_xray = PredefinedMenuItem::separator(app)?;
+        let xray_proxy =
+            MenuItem::with_id(app, "xray_proxy", &v.net_proxy_line, false, None::<&str>)?;
+        let xray_vpn = if let Some(ref vpn) = v.net_vpn_line {
+            Some(MenuItem::with_id(
+                app,
+                "xray_vpn",
+                vpn,
+                false,
+                None::<&str>,
+            )?)
+        } else {
+            None
+        };
+        let ports_line = if v.port_conflict_count > 0 {
+            format!(
+                "开发端口：{} 个监听 · {} 个冲突 ⚠",
+                v.dev_port_count, v.port_conflict_count
+            )
+        } else {
+            format!("开发端口：{} 个监听", v.dev_port_count)
+        };
+        let xray_ports = MenuItem::with_id(app, "xray_ports", ports_line, false, None::<&str>)?;
+        let open_xray_item = MenuItem::with_id(
+            app,
+            "open_net_xray",
+            "打开网络 X 光（分流诊断）",
+            true,
+            None::<&str>,
+        )?;
+        let diag_clip_item = MenuItem::with_id(
+            app,
+            "diagnose_clipboard",
+            "诊断剪贴板中的地址",
+            true,
+            None::<&str>,
+        )?;
         let sep1 = PredefinedMenuItem::separator(app)?;
         let show_item =
             MenuItem::with_id(app, "show", "打开 MarkGuard 主窗口", true, None::<&str>)?;
@@ -216,22 +265,52 @@ fn build_tray_menu<R: Runtime>(
         let sep2 = PredefinedMenuItem::separator(app)?;
         let quit_item = MenuItem::with_id(app, "quit", "退出 MarkGuard", true, None::<&str>)?;
 
-        Menu::with_items(
-            app,
-            &[
-                &status1,
-                &status2,
-                &sep1,
-                &show_item,
-                &awake_item,
-                &desktop_item,
-                &clip_item,
-                &sleep_item,
-                &dns_item,
-                &sep2,
-                &quit_item,
-            ],
-        )
+        if let Some(ref vpn_item) = xray_vpn {
+            Menu::with_items(
+                app,
+                &[
+                    &status1,
+                    &status2,
+                    &sep_xray,
+                    &xray_proxy,
+                    vpn_item,
+                    &xray_ports,
+                    &open_xray_item,
+                    &diag_clip_item,
+                    &sep1,
+                    &show_item,
+                    &awake_item,
+                    &desktop_item,
+                    &clip_item,
+                    &sleep_item,
+                    &dns_item,
+                    &sep2,
+                    &quit_item,
+                ],
+            )
+        } else {
+            Menu::with_items(
+                app,
+                &[
+                    &status1,
+                    &status2,
+                    &sep_xray,
+                    &xray_proxy,
+                    &xray_ports,
+                    &open_xray_item,
+                    &diag_clip_item,
+                    &sep1,
+                    &show_item,
+                    &awake_item,
+                    &desktop_item,
+                    &clip_item,
+                    &sleep_item,
+                    &dns_item,
+                    &sep2,
+                    &quit_item,
+                ],
+            )
+        }
     } else {
         let show_item =
             MenuItem::with_id(app, "show", "打开 MarkGuard 主窗口", true, None::<&str>)?;

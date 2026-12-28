@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sysinfo::ProcessesToUpdate;
@@ -10,8 +11,9 @@ use super::storage::resolve_app_bundle_root;
 use super::MacOsPlatform;
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    FirewallBlockedApp, FirewallRuleSuggestion, HostsFileEntry, NetworkEnvSnapshot,
-    NetworkInterfaceInfo,
+    DockerPortMapping, FirewallBlockedApp, FirewallRuleSuggestion, HostsFileEntry,
+    NetworkEnvSnapshot, NetworkInterfaceInfo, PortTcpStateSummary, RouteEntry, RouteLookupResult,
+    SystemProxyConfig,
 };
 use crate::domain::safety::is_protected_path;
 use crate::platform::{
@@ -232,6 +234,321 @@ impl MacOsPlatform {
             proxy_summary,
         }
     }
+
+    pub(super) fn probe_system_proxy_config_impl(&self) -> SystemProxyConfig {
+        let raw = Self::run_cmd("/usr/sbin/scutil", &["--proxy"]).unwrap_or_default();
+        parse_macos_proxy_full(&raw)
+    }
+
+    pub(super) fn list_routes_impl(&self) -> Vec<RouteEntry> {
+        let raw = Self::run_cmd("/usr/sbin/netstat", &["-rn", "-f", "inet"]).unwrap_or_default();
+        parse_macos_routes(&raw)
+    }
+
+    pub(super) fn lookup_route_impl(&self, target_ip: &str) -> Option<RouteLookupResult> {
+        let ip: IpAddr = target_ip.trim().parse().ok()?;
+        let ip_str = ip.to_string();
+        let args: Vec<&str> = match ip {
+            IpAddr::V4(_) => vec!["-n", "get", &ip_str],
+            IpAddr::V6(_) => vec!["-n", "get", "-inet6", &ip_str],
+        };
+        let raw = Self::run_cmd("/sbin/route", &args).ok()?;
+        parse_macos_route_get(&raw, &ip_str)
+    }
+
+    pub(super) fn list_tcp_state_counts_impl(&self) -> HashMap<u16, PortTcpStateSummary> {
+        let raw = Self::run_cmd("/usr/sbin/netstat", &["-anp", "tcp"]).unwrap_or_default();
+        parse_macos_tcp_states(&raw)
+    }
+
+    pub(super) fn list_docker_port_mappings_impl(&self) -> (bool, Vec<DockerPortMapping>) {
+        // Skip spawning docker CLI completely when no Docker daemon/desktop process is running.
+        let docker_alive = match self.lock_sys() {
+            Ok(mut sys) => {
+                sys.refresh_processes(ProcessesToUpdate::All, false);
+                sys.processes().values().any(|p| {
+                    let n = p.name().to_string_lossy().to_ascii_lowercase();
+                    n.contains("docker")
+                        || n.contains("orbstack")
+                        || n.contains("colima")
+                        || n.contains("lima")
+                })
+            }
+            Err(_) => false,
+        };
+        if !docker_alive {
+            return (false, Vec::new());
+        }
+
+        let docker_bin = [
+            "/usr/local/bin/docker",
+            "/opt/homebrew/bin/docker",
+            "/Applications/Docker.app/Contents/Resources/bin/docker",
+        ]
+        .iter()
+        .find(|p| Path::new(p).exists())
+        .copied()
+        .unwrap_or("docker");
+
+        let Ok(mut child) = Command::new(docker_bin)
+            .args(["ps", "--format", "{{.Names}}\t{{.Image}}\t{{.Ports}}"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return (true, Vec::new());
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let finished = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(35));
+                }
+                Err(_) => break None,
+            }
+        };
+        if finished.is_none_or(|st| !st.success()) {
+            return (true, Vec::new());
+        }
+        let Ok(output) = child.wait_with_output() else {
+            return (true, Vec::new());
+        };
+        let raw = String::from_utf8_lossy(&output.stdout);
+        (true, parse_docker_ps_ports(&raw))
+    }
+
+    pub(super) fn list_zombie_pids_impl(&self) -> HashSet<u32> {
+        let raw = Self::run_cmd("/bin/ps", &["-axo", "pid=,stat="]).unwrap_or_default();
+        let mut out = HashSet::new();
+        for line in raw.lines() {
+            let mut cols = line.split_whitespace();
+            let Some(pid_s) = cols.next() else {
+                continue;
+            };
+            let Some(stat) = cols.next() else {
+                continue;
+            };
+            if stat.starts_with('Z') {
+                if let Ok(pid) = pid_s.parse::<u32>() {
+                    out.insert(pid);
+                }
+            }
+        }
+        out
+    }
+}
+
+pub(super) fn parse_macos_proxy_full(raw: &str) -> SystemProxyConfig {
+    let mut cfg = SystemProxyConfig::default();
+    let mut in_exceptions = false;
+
+    for raw_line in raw.lines() {
+        let line = raw_line.trim();
+        if line.starts_with("ExceptionsList") {
+            in_exceptions = true;
+            continue;
+        }
+        if in_exceptions {
+            if line == "}" {
+                in_exceptions = false;
+                continue;
+            }
+            if let Some((_, rhs)) = line.split_once(':') {
+                let item = rhs.trim();
+                if !item.is_empty() {
+                    cfg.bypass_list.push(item.to_string());
+                }
+            }
+            continue;
+        }
+        let Some((lhs, rhs)) = line.split_once(':') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+        match key {
+            "HTTPEnable" => cfg.http_enabled = val == "1",
+            "HTTPProxy" => cfg.http_host = val.to_string(),
+            "HTTPPort" => cfg.http_port = val.parse::<u16>().unwrap_or(0),
+            "HTTPSEnable" => cfg.https_enabled = val == "1",
+            "HTTPSProxy" => cfg.https_host = val.to_string(),
+            "HTTPSPort" => cfg.https_port = val.parse::<u16>().unwrap_or(0),
+            "SOCKSEnable" => cfg.socks_enabled = val == "1",
+            "SOCKSProxy" => cfg.socks_host = val.to_string(),
+            "SOCKSPort" => cfg.socks_port = val.parse::<u16>().unwrap_or(0),
+            "ProxyAutoConfigEnable" => cfg.pac_enabled = val == "1",
+            "ProxyAutoConfigURLString" if !val.is_empty() => cfg.pac_url = Some(val.to_string()),
+            _ => {}
+        }
+    }
+    cfg
+}
+
+pub(super) fn parse_macos_routes(raw: &str) -> Vec<RouteEntry> {
+    let mut routes = Vec::new();
+    let mut seen = HashSet::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Routing")
+            || trimmed.starts_with("Internet")
+            || trimmed.starts_with("Destination")
+        {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let dest = cols[0];
+        let gw = cols[1];
+        let iface = cols[3];
+        let is_default = dest == "default";
+        let is_split_override = matches!(
+            dest,
+            "0/1"
+                | "128.0/1"
+                | "128/1"
+                | "10"
+                | "10/8"
+                | "172.16/12"
+                | "192.168"
+                | "198.18/15"
+                | "198.18"
+        ) || dest.starts_with("198.18.")
+            || dest.starts_with("100.64");
+
+        if (is_default || is_split_override) && seen.insert((dest.to_string(), iface.to_string())) {
+            routes.push(RouteEntry {
+                destination: dest.to_string(),
+                gateway: gw.to_string(),
+                interface: iface.to_string(),
+                is_default,
+                is_split_override,
+            });
+        }
+    }
+    routes
+}
+
+pub(super) fn parse_macos_route_get(raw: &str, dest_ip: &str) -> Option<RouteLookupResult> {
+    let mut destination = dest_ip.to_string();
+    let mut gateway = None;
+    let mut interface = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some((lhs, rhs)) = trimmed.split_once(':') {
+            let key = lhs.trim();
+            let val = rhs.trim();
+            if val.is_empty() {
+                continue;
+            }
+            match key {
+                "destination" => destination = val.to_string(),
+                "gateway" => gateway = Some(val.to_string()),
+                "interface" => interface = Some(val.to_string()),
+                _ => {}
+            }
+        }
+    }
+    if gateway.is_none() && interface.is_none() {
+        None
+    } else {
+        Some(RouteLookupResult {
+            destination,
+            gateway,
+            interface,
+            source_ip: None,
+        })
+    }
+}
+
+pub(super) fn parse_macos_tcp_states(raw: &str) -> HashMap<u16, PortTcpStateSummary> {
+    let mut map: HashMap<u16, PortTcpStateSummary> = HashMap::new();
+    for line in raw.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 6 || !cols[0].starts_with("tcp") {
+            continue;
+        }
+        let local = cols[3];
+        let state = cols[5];
+        if !matches!(state, "ESTABLISHED" | "CLOSE_WAIT" | "TIME_WAIT") {
+            continue;
+        }
+        let Some((_, port_str)) = local.rsplit_once('.') else {
+            continue;
+        };
+        let Ok(port) = port_str.parse::<u16>() else {
+            continue;
+        };
+        let entry = map.entry(port).or_insert_with(|| PortTcpStateSummary {
+            port,
+            established: 0,
+            close_wait: 0,
+            time_wait: 0,
+        });
+        match state {
+            "ESTABLISHED" => entry.established += 1,
+            "CLOSE_WAIT" => entry.close_wait += 1,
+            "TIME_WAIT" => entry.time_wait += 1,
+            _ => {}
+        }
+    }
+    map
+}
+
+pub(super) fn parse_docker_ps_ports(raw: &str) -> Vec<DockerPortMapping> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split('\t').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let container_name = parts[0].trim().to_string();
+        let image = parts[1].trim().to_string();
+        let ports_str = parts[2].trim();
+        if ports_str.is_empty() {
+            continue;
+        }
+        for segment in ports_str.split(',') {
+            let seg = segment.trim();
+            let Some((host_side, container_side)) = seg.split_once("->") else {
+                continue;
+            };
+            let Some((host_ip, host_port)) = split_host_port(host_side.trim()) else {
+                continue;
+            };
+            let (container_port, protocol) = container_side
+                .trim()
+                .split_once('/')
+                .map(|(p, proto)| (p.to_string(), proto.to_ascii_uppercase()))
+                .unwrap_or_else(|| (container_side.trim().to_string(), "TCP".to_string()));
+            if seen.insert((container_name.clone(), host_port, protocol.clone())) {
+                out.push(DockerPortMapping {
+                    container_name: container_name.clone(),
+                    image: image.clone(),
+                    host_ip,
+                    host_port,
+                    container_port,
+                    protocol,
+                });
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn parse_macos_proxy(raw: &str) -> Option<String> {

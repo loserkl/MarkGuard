@@ -16,8 +16,11 @@ import type {
   InstalledAppSummary,
   InstallerPackageItem,
   LaptopToolResult,
+  NetDiagnoseReport,
+  NetXraySnapshot,
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
+  PortOwnerInsight,
   ProcessInspectDetails,
   ProcessesAndPortsSnapshot,
   RollbackRecord,
@@ -112,5 +115,10 @@ export const guardApi = {
   applyHotUpdate: (manifest: HotUpdateManifest) =>
     invoke<HotUpdateStatus>('apply_hot_update', { manifest }),
   rollbackHotUpdate: () => invoke<HotUpdateStatus>('rollback_hot_update'),
-  openReleasePage: (url: string) => invoke<void>('open_release_page', { url })
+  openReleasePage: (url: string) => invoke<void>('open_release_page', { url }),
+  getNetXray: (forceRefresh = false) =>
+    invoke<NetXraySnapshot>('get_net_xray', { forceRefresh }),
+  diagnoseNetTarget: (target: string, activeProbe = true) =>
+    invoke<NetDiagnoseReport>('diagnose_net_target', { target, activeProbe }),
+  inspectPortOwner: (port: number) => invoke<PortOwnerInsight[]>('inspect_port_owner', { port })
 }

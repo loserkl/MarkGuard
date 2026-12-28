@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   Bell,
   CheckCircle2,
   Database,
   Download,
+  Eye,
+  EyeOff,
   ExternalLink,
   FolderOpen,
   Gauge,
@@ -104,7 +106,16 @@ export function SettingsModal({
   const [confirmReset, setConfirmReset] = useState(false)
   const [confirmRollback, setConfirmRollback] = useState(false)
   const [busyLogin, setBusyLogin] = useState(false)
+  const [clashUrlDraft, setClashUrlDraft] = useState(prefs.clashControllerUrl ?? '')
+  const [clashSecretDraft, setClashSecretDraft] = useState(prefs.clashControllerSecret ?? '')
+  const [showClashSecret, setShowClashSecret] = useState(false)
+  const [savingClash, setSavingClash] = useState(false)
   const [updateState, setUpdateState] = useState<UpdateUiState>({ phase: 'idle' })
+
+  useEffect(() => {
+    setClashUrlDraft(prefs.clashControllerUrl ?? '')
+    setClashSecretDraft(prefs.clashControllerSecret ?? '')
+  }, [prefs.clashControllerUrl, prefs.clashControllerSecret])
 
   const handleCheckUpdate = async () => {
     setUpdateState({ phase: 'checking' })
@@ -310,6 +321,7 @@ export function SettingsModal({
                           { value: 'compact', label: 'CPU · 内存 · 电量' },
                           { value: 'cpu_mem', label: '仅 CPU 与内存' },
                           { value: 'network', label: '实时网速 (↓ ↑)' },
+                          { value: 'net_mode', label: '网络分流模式 (TUN / VPN / 直连)' },
                           { value: 'power', label: '电量与功耗 (W)' },
                           { value: 'icon_only', label: '仅显示图标' }
                         ]}
@@ -360,6 +372,91 @@ export function SettingsModal({
                         disabled={busyLogin}
                         onChange={(next) => void handleLaunchToggle(next)}
                       />
+                    </div>
+
+                    <div className="py-3 space-y-2">
+                      <div>
+                        <div className="font-medium text-ink-primary">
+                          Clash / mihomo 本机只读控制接口（可选）
+                        </div>
+                        <div className="text-2xs text-ink-tertiary">
+                          仅允许连接本机回环地址（如 http://127.0.0.1:9090），用于在「分流诊断」查看实时命中规则与出口节点；留空自动探测
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={clashUrlDraft}
+                          onChange={(e) => setClashUrlDraft(e.target.value)}
+                          placeholder="http://127.0.0.1:9090（留空自动探测）"
+                          className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                        />
+                        <div className="flex items-center gap-1">
+                          <input
+                            type={showClashSecret ? 'text' : 'password'}
+                            value={clashSecretDraft}
+                            onChange={(e) => setClashSecretDraft(e.target.value)}
+                            placeholder="本机 Secret（如无鉴权可留空）"
+                            className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                          />
+                          <IconButton
+                            label={showClashSecret ? '隐藏密钥' : '显示密钥'}
+                            onClick={() => setShowClashSecret((v) => !v)}
+                          >
+                            {showClashSecret ? (
+                              <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            )}
+                          </IconButton>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-end gap-2">
+                        {(clashUrlDraft || clashSecretDraft) && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={savingClash}
+                            onClick={async () => {
+                              setSavingClash(true)
+                              try {
+                                setClashUrlDraft('')
+                                setClashSecretDraft('')
+                                await onSavePrefs({
+                                  ...prefs,
+                                  clashControllerUrl: '',
+                                  clashControllerSecret: ''
+                                })
+                                onNotify('ok', '已清空代理控制接口配置')
+                              } finally {
+                                setSavingClash(false)
+                              }
+                            }}
+                          >
+                            清空
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={savingClash}
+                          onClick={async () => {
+                            setSavingClash(true)
+                            try {
+                              await onSavePrefs({
+                                ...prefs,
+                                clashControllerUrl: clashUrlDraft.trim(),
+                                clashControllerSecret: clashSecretDraft.trim()
+                              })
+                              onNotify('ok', '已保存本机代理控制接口设置')
+                            } finally {
+                              setSavingClash(false)
+                            }
+                          }}
+                        >
+                          保存控制接口
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 )}

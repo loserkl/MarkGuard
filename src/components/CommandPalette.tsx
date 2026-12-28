@@ -16,6 +16,8 @@ export interface QuickActionDef {
 }
 
 const QUICK_ACTIONS: QuickActionDef[] = [
+  { id: 'open_net_xray', label: '打开网络 X 光（分流诊断）', hint: '查看代理、TUN、VPN、路由与端口归属', keywords: 'xray proxy clash tun vpn route 代理 分流 诊断 网络' },
+  { id: 'diagnose_clipboard', label: '诊断剪贴板中的地址', hint: '一键排查剪贴板 URL / 域名 / 端口超时原因', keywords: 'diagnose clipboard url domain port 剪贴板 诊断 超时' },
   { id: 'run_checkup', label: '系统体检', hint: '扫描端口与启动项', keywords: 'checkup audit 体检 安全 检查' },
   { id: 'sleep_display', label: '立即息屏锁机', hint: '离开座位快速息屏', keywords: 'sleep lock 息屏 锁屏' },
   { id: 'toggle_mute', label: '切换系统静音', hint: '静音或恢复输出', keywords: 'mute sound 静音 声音' },
@@ -48,6 +50,7 @@ interface CommandPaletteProps {
   onOpenStartup: (itemId: string) => void
   onOpenSettings: () => void
   onExecuteQuickAction: (actionId: string) => void
+  onDiagnoseTarget: (target: string) => void
 }
 
 export function CommandPalette({
@@ -65,7 +68,8 @@ export function CommandPalette({
   onOpenPorts,
   onOpenStartup,
   onOpenSettings,
-  onExecuteQuickAction
+  onExecuteQuickAction,
+  onDiagnoseTarget
 }: CommandPaletteProps) {
   const [activeIndex, setActiveIndex] = useState(0)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -112,8 +116,31 @@ export function CommandPalette({
     return { nav: matchedNav, actions, apps, ports: matchedPorts, startups }
   }, [query, appGroups, ports, startupItems])
 
+  const directDiagnoseCandidate = useMemo(() => {
+    const raw = query.trim()
+    if (!raw || raw.includes(' ')) {
+      return null
+    }
+    if (/^:\d{2,5}$/.test(raw)) {
+      return `localhost${raw}`
+    }
+    if (/^(?:https?:\/\/|wss?:\/\/)?[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/\S*)?$/.test(raw) && (raw.includes('.') || raw.includes(':') || raw.toLowerCase().startsWith('localhost'))) {
+      return raw
+    }
+    return null
+  }, [query])
+
   const flatItems = useMemo(() => {
     const items: { key: string; run: () => void }[] = []
+    if (directDiagnoseCandidate) {
+      items.push({
+        key: 'diagnose:direct',
+        run: () => {
+          onOpenChange(false)
+          onDiagnoseTarget(directDiagnoseCandidate)
+        }
+      })
+    }
     for (const app of searchResults.apps) {
       items.push({ key: `app:${app.groupId}`, run: () => onOpenApp(app.groupId) })
     }
@@ -155,12 +182,14 @@ export function CommandPalette({
     }
     return items
   }, [
+    directDiagnoseCandidate,
     searchResults,
     onOpenApp,
     onOpenPorts,
     onOpenStartup,
     onOpenChange,
     onExecuteQuickAction,
+    onDiagnoseTarget,
     onSelectView,
     onOpenSettings
   ])
@@ -228,6 +257,40 @@ export function CommandPalette({
           </div>
 
           <div ref={listRef} className="max-h-96 overflow-y-auto p-1.5 space-y-1.5">
+            {directDiagnoseCandidate && (
+              <div>
+                <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">网络 X 光一键诊断</div>
+                {(() => {
+                  const idx = keyToIndex.get('diagnose:direct') ?? -1
+                  const active = idx === activeIndex
+                  return (
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-palette-idx={idx}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => {
+                        onOpenChange(false)
+                        onDiagnoseTarget(directDiagnoseCandidate)
+                      }}
+                      className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                        active ? 'mg-row-selected' : 'hover:bg-hover'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Zap className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+                        <span className="truncate font-medium text-ink-primary">
+                          诊断分流与端口：
+                          <span className="font-mono-code">{directDiagnoseCandidate}</span>
+                        </span>
+                      </span>
+                      <Badge tone="info">回车诊断</Badge>
+                    </button>
+                  )
+                })()}
+              </div>
+            )}
             {searchResults.apps.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">运行中应用</div>

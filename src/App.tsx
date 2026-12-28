@@ -1,4 +1,5 @@
 import { lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { Bell, Monitor, Moon, Pause, Play, RefreshCw, Search, Sun } from 'lucide-react'
 import { CommandPalette } from './components/CommandPalette'
 import { ALL_NAV, Sidebar } from './components/Sidebar'
@@ -20,6 +21,7 @@ import type {
   InstalledAppSummary,
   InstallerPackageItem,
   NavView,
+  NetXraySnapshot,
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
   ProcessesAndPortsSnapshot,
@@ -87,7 +89,9 @@ const DEFAULT_PREFS: AppPreferences = {
   desktopNotificationsEnabled: true,
   menubarStyle: 'compact',
   quarantineRemindDays: 30,
-  globalHotkey: 'opt_shift_g'
+  globalHotkey: 'opt_shift_g',
+  clashControllerUrl: '',
+  clashControllerSecret: ''
 }
 
 const TOGGLE_ACTION_RESOLVERS: Record<string, (profile: HardwareProfile) => boolean> = {
@@ -134,6 +138,10 @@ export function App() {
   const [focusStartupFilter, setFocusStartupFilter] = useState<
     'all' | 'running' | 'orphan' | 'user' | null
   >(null)
+  const [focusNetworkFilter, setFocusNetworkFilter] = useState<
+    'all' | 'public' | 'proxy' | 'firewall' | 'env' | 'weekly' | null
+  >(null)
+  const [focusDiagnoseTarget, setFocusDiagnoseTarget] = useState<string | null>(null)
 
   const [overview, setOverview] = useState<SystemOverview | null>(null)
   const [telemetry, setTelemetry] = useState<TelemetrySample[]>([])
@@ -155,6 +163,8 @@ export function App() {
   const [networkSnap, setNetworkSnap] = useState<NetworkRadarSnapshot | null>(null)
   const [networkEnv, setNetworkEnv] = useState<NetworkEnvSnapshot | null>(null)
   const [loadingNetworkEnv, setLoadingNetworkEnv] = useState(false)
+  const [netXray, setNetXray] = useState<NetXraySnapshot | null>(null)
+  const [loadingXray, setLoadingXray] = useState(false)
   const [weeklyNetStats, setWeeklyNetStats] = useState<WeeklyNetworkStats | null>(null)
   const [firewallApps, setFirewallApps] = useState<FirewallBlockedApp[]>([])
   const [events, setEvents] = useState<SentinelEvent[]>([])
@@ -187,7 +197,8 @@ export function App() {
     dev: 0,
     installers: 0,
     dup: 0,
-    network: 0
+    network: 0,
+    xray: 0
   })
 
   const navigateTo = useCallback((next: NavView) => {
@@ -596,6 +607,30 @@ export function App() {
     }
   }, [])
 
+  const loadNetXray = useCallback(
+    async (forceRefresh = false) => {
+      const seq = ++reqSeqRef.current.xray
+      setLoadingXray(true)
+      try {
+        const snap = await guardApi.getNetXray(forceRefresh)
+        if (seq !== reqSeqRef.current.xray) {
+          return
+        }
+        setNetXray(snap)
+        setNetworkEnv(snap.networkEnv)
+      } catch (err) {
+        if (seq === reqSeqRef.current.xray) {
+          notify('danger', extractErrorMessage(err))
+        }
+      } finally {
+        if (seq === reqSeqRef.current.xray) {
+          setLoadingXray(false)
+        }
+      }
+    },
+    [notify]
+  )
+
   const loadNetwork = useCallback(
     async (silent = false) => {
       const seq = ++reqSeqRef.current.network
@@ -704,8 +739,10 @@ export function App() {
   }, [loadOverview, loadProcesses, loadStartup, handleRunCheckup])
 
   useEffect(() => {
-    if (view === 'processes' && !processesSnap) { void loadProcesses(false) }
-    else if (view === 'battery' && !batterySnap) { void loadBattery(false) }
+    if (view === 'processes') {
+      if (!processesSnap) { void loadProcesses(false) }
+      if (!netXray) { void loadNetXray(false) }
+    } else if (view === 'battery' && !batterySnap) { void loadBattery(false) }
     else if (view === 'storage' && !storageSnap) { void loadStorage() }
     else if (view === 'toolbox' && !hardwareProfile) { void loadHardware() }
     else if (view === 'startup') {
@@ -714,6 +751,7 @@ export function App() {
     } else if (view === 'network') {
       if (!networkSnap) { void loadNetwork(false) }
       if (!networkEnv) { void loadNetworkEnv() }
+      if (!netXray) { void loadNetXray(false) }
       void loadWeeklyNetStats()
       void loadFirewallApps()
     } else if (view === 'audit') { void loadAudit() }
@@ -727,6 +765,7 @@ export function App() {
     startupItems.length,
     networkSnap,
     networkEnv,
+    netXray,
     loadProcesses,
     loadBattery,
     loadStorage,
@@ -735,6 +774,7 @@ export function App() {
     loadStartup,
     loadNetwork,
     loadNetworkEnv,
+    loadNetXray,
     loadWeeklyNetStats,
     loadFirewallApps,
     loadAudit
@@ -912,7 +952,74 @@ export function App() {
     }
   }
 
+  const jumpToNetXray = useCallback(
+    (target?: string) => {
+      setFocusNetworkFilter('env')
+      setFocusDiagnoseTarget(target ?? null)
+      navigateTo('network')
+      setPaletteOpen(false)
+      void loadNetXray(false)
+    },
+    [navigateTo, loadNetXray]
+  )
+
+  const handleDiagnoseClipboardAction = useCallback(async () => {
+    try {
+      const clip = (await navigator.clipboard.readText()).trim()
+      if (!clip) {
+        jumpToNetXray()
+        notify('info', '剪贴板为空，已打开分流诊断页面')
+        return
+      }
+      jumpToNetXray(clip)
+    } catch {
+      jumpToNetXray()
+      notify('info', '请直接在分流诊断输入框中粘贴目标地址')
+    }
+  }, [jumpToNetXray, notify])
+
+  useEffect(() => {
+    let active = true
+    const unlisteners: (() => void)[] = []
+    void listen('markguard://open-net-xray', () => {
+      if (active) {
+        jumpToNetXray()
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisteners.push(fn)
+      } else {
+        fn()
+      }
+    })
+    void listen('markguard://diagnose-clipboard', () => {
+      if (active) {
+        void handleDiagnoseClipboardAction()
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisteners.push(fn)
+      } else {
+        fn()
+      }
+    })
+    return () => {
+      active = false
+      for (const fn of unlisteners) {
+        fn()
+      }
+    }
+  }, [jumpToNetXray, handleDiagnoseClipboardAction])
+
   const handleExecuteQuickAction = async (actionId: string) => {
+    if (actionId === 'open_net_xray') {
+      jumpToNetXray()
+      return
+    }
+    if (actionId === 'diagnose_clipboard') {
+      await handleDiagnoseClipboardAction()
+      return
+    }
     if (actionId === 'run_checkup') {
       navigateTo('overview')
       await handleRunCheckup()
@@ -1190,6 +1297,7 @@ export function App() {
     } else if (view === 'network') {
       void loadNetwork(false)
       void loadNetworkEnv()
+      void loadNetXray(true)
       void loadWeeklyNetStats()
       void loadFirewallApps()
     } else {
@@ -1238,7 +1346,7 @@ export function App() {
       (loadingStorage || loadingDir || loadingDev || loadingInstallers || loadingDup)) ||
     (view === 'toolbox' && loadingHardware) ||
     (view === 'startup' && (loadingApps || loadingStartup || loadingResidue)) ||
-    (view === 'network' && (loadingNetwork || loadingNetworkEnv))
+    (view === 'network' && (loadingNetwork || loadingNetworkEnv || loadingXray))
 
   const statusText = livePaused
     ? '已暂停'
@@ -1408,6 +1516,7 @@ export function App() {
             {view === 'processes' && (
               <ProcessesView
                 snapshot={processesSnap}
+                netXrayPorts={netXray?.ports}
                 loading={loadingProcesses}
                 livePaused={livePaused}
                 initialGroupId={focusGroupId}
@@ -1417,10 +1526,14 @@ export function App() {
                   setFocusProcessTab(null)
                 }}
                 onToggleLivePaused={() => setLivePaused((v) => !v)}
-                onRefresh={() => void loadProcesses(false)}
+                onRefresh={() => {
+                  void loadProcesses(false)
+                  void loadNetXray(true)
+                }}
                 onStopProcess={handleStopProcess}
                 onStopAppGroup={handleStopAppGroup}
                 onOpenLocalPort={handleOpenLocalPort}
+                onDiagnosePort={(port) => jumpToNetXray(`http://localhost:${port}`)}
                 onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
@@ -1514,6 +1627,8 @@ export function App() {
               <NetworkView
                 snapshot={networkSnap}
                 networkEnv={networkEnv}
+                netXray={netXray}
+                loadingXray={loadingXray}
                 weeklyStats={weeklyNetStats}
                 loadingEnv={loadingNetworkEnv}
                 firewallApps={firewallApps}
@@ -1521,13 +1636,27 @@ export function App() {
                 telemetry={telemetry}
                 loading={loadingNetwork}
                 livePaused={livePaused}
+                initialFilter={focusNetworkFilter}
+                initialDiagnoseTarget={focusDiagnoseTarget}
+                onClearInitialFocus={() => {
+                  setFocusNetworkFilter(null)
+                  setFocusDiagnoseTarget(null)
+                }}
                 onToggleLivePaused={() => setLivePaused((v) => !v)}
                 onRefresh={() => {
                   void loadNetwork(false)
                   void loadNetworkEnv()
+                  void loadNetXray(true)
                   void loadWeeklyNetStats()
                   void loadFirewallApps()
                 }}
+                onRefreshXray={(force) => loadNetXray(force)}
+                onDiagnoseTarget={(target, activeProbe) =>
+                  guardApi.diagnoseNetTarget(target, activeProbe)
+                }
+                onInspectPortOwner={(port) => guardApi.inspectPortOwner(port)}
+                onOpenLocalPort={handleOpenLocalPort}
+                onOpenSettings={openSettingsModal}
                 onFlushDns={() => void handleRunLaptopTool('flush_dns')}
                 onRevealPath={handleRevealPath}
                 onStopProcess={handleStopProcess}
@@ -1576,6 +1705,7 @@ export function App() {
           onOpenStartup={(id) => jumpToStartup(id)}
           onOpenSettings={openSettingsModal}
           onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
+          onDiagnoseTarget={(target) => jumpToNetXray(target)}
         />
 
         {settingsOpen && (

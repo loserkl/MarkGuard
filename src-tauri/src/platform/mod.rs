@@ -1,11 +1,13 @@
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::domain::error::GuardResult;
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
-    DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, InstallerPackageItem, ListeningPort, NetworkEnvSnapshot, ProcessEntry,
-    ProcessInspectDetails, SleepAssertion, StartupItem, StorageInsightSnapshot,
+    DockerPortMapping, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
+    HardwareProfile, InstalledAppSummary, InstallerPackageItem, ListeningPort, NetworkEnvSnapshot,
+    PortTcpStateSummary, ProcessEntry, ProcessInspectDetails, RouteEntry, RouteLookupResult,
+    SleepAssertion, StartupItem, StorageInsightSnapshot, SystemProxyConfig,
 };
 
 #[cfg(target_os = "macos")]
@@ -358,6 +360,24 @@ pub trait PlatformProbe: Send + Sync {
             parent_pid: 0,
             parent_name: None,
         }
+    }
+    fn probe_system_proxy_config(&self) -> SystemProxyConfig {
+        SystemProxyConfig::default()
+    }
+    fn list_routes(&self) -> Vec<RouteEntry> {
+        Vec::new()
+    }
+    fn lookup_route(&self, _target_ip: &str) -> Option<RouteLookupResult> {
+        None
+    }
+    fn list_tcp_state_counts(&self) -> HashMap<u16, PortTcpStateSummary> {
+        HashMap::new()
+    }
+    fn list_docker_port_mappings(&self) -> (bool, Vec<DockerPortMapping>) {
+        (false, Vec::new())
+    }
+    fn list_zombie_pids(&self) -> HashSet<u32> {
+        HashSet::new()
     }
 }
 

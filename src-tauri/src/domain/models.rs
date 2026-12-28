@@ -366,6 +366,10 @@ pub struct AppPreferences {
     pub quarantine_remind_days: u32,
     #[serde(default = "default_global_hotkey")]
     pub global_hotkey: String,
+    #[serde(default)]
+    pub clash_controller_url: String,
+    #[serde(default)]
+    pub clash_controller_secret: String,
 }
 
 impl Default for AppPreferences {
@@ -384,6 +388,8 @@ impl Default for AppPreferences {
             menubar_style: "compact".to_string(),
             quarantine_remind_days: 30,
             global_hotkey: "opt_shift_g".to_string(),
+            clash_controller_url: String::new(),
+            clash_controller_secret: String::new(),
         }
     }
 }
@@ -756,4 +762,293 @@ pub struct LaptopToolResult {
     pub show_finder_pathbar: Option<bool>,
     pub dock_autohide: Option<bool>,
     pub system_muted: Option<bool>,
+}
+
+// --- Network X-Ray (Proxy Routing & Port Ownership Diagnosis) ---
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemProxyConfig {
+    pub http_enabled: bool,
+    pub http_host: String,
+    pub http_port: u16,
+    pub https_enabled: bool,
+    pub https_host: String,
+    pub https_port: u16,
+    pub socks_enabled: bool,
+    pub socks_host: String,
+    pub socks_port: u16,
+    pub pac_enabled: bool,
+    pub pac_url: Option<String>,
+    pub bypass_list: Vec<String>,
+    pub proxy_port_alive: bool,
+    pub winhttp_proxy: Option<String>,
+}
+
+impl SystemProxyConfig {
+    pub fn any_enabled(&self) -> bool {
+        (self.http_enabled && !self.http_host.is_empty() && self.http_port > 0)
+            || (self.https_enabled && !self.https_host.is_empty() && self.https_port > 0)
+            || (self.socks_enabled && !self.socks_host.is_empty() && self.socks_port > 0)
+            || self.pac_enabled
+    }
+
+    pub fn active_ports(&self) -> Vec<(String, u16)> {
+        let mut out = Vec::new();
+        if self.http_enabled && !self.http_host.is_empty() && self.http_port > 0 {
+            out.push((self.http_host.clone(), self.http_port));
+        }
+        if self.https_enabled && !self.https_host.is_empty() && self.https_port > 0 {
+            let pair = (self.https_host.clone(), self.https_port);
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        if self.socks_enabled && !self.socks_host.is_empty() && self.socks_port > 0 {
+            let pair = (self.socks_host.clone(), self.socks_port);
+            if !out.contains(&pair) {
+                out.push(pair);
+            }
+        }
+        out
+    }
+
+    pub fn summary_text(&self) -> Option<String> {
+        let http_ok = self.http_enabled && !self.http_host.is_empty() && self.http_port > 0;
+        let socks_ok = self.socks_enabled && !self.socks_host.is_empty() && self.socks_port > 0;
+        match (http_ok, socks_ok) {
+            (true, true)
+                if self.http_host == self.socks_host && self.http_port == self.socks_port =>
+            {
+                Some(format!(
+                    "{}:{} (HTTP/SOCKS)",
+                    self.http_host, self.http_port
+                ))
+            }
+            (true, true) => Some(format!(
+                "HTTP {}:{} · SOCKS {}:{}",
+                self.http_host, self.http_port, self.socks_host, self.socks_port
+            )),
+            (true, false) => Some(format!("{}:{} (HTTP)", self.http_host, self.http_port)),
+            (false, true) => Some(format!("{}:{} (SOCKS)", self.socks_host, self.socks_port)),
+            (false, false)
+                if self.https_enabled && !self.https_host.is_empty() && self.https_port > 0 =>
+            {
+                Some(format!("{}:{} (HTTPS)", self.https_host, self.https_port))
+            }
+            (false, false) if self.pac_enabled => Some("PAC 自动配置".to_string()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyKernelInfo {
+    pub name: String,
+    pub pid: u32,
+    pub exe_path: String,
+    pub listen_ports: Vec<u16>,
+    pub controller_port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelInterfaceInfo {
+    pub name: String,
+    pub kind: String,
+    pub label: String,
+    pub ipv4: Option<String>,
+    pub ipv6: Option<String>,
+    pub is_default_route: bool,
+    pub matched_process: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteEntry {
+    pub destination: String,
+    pub gateway: String,
+    pub interface: String,
+    pub is_default: bool,
+    pub is_split_override: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerPortMapping {
+    pub container_name: String,
+    pub image: String,
+    pub host_ip: String,
+    pub host_port: u16,
+    pub container_port: String,
+    pub protocol: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaProxyProcess {
+    pub pid: u32,
+    pub display_name: String,
+    pub server_port: Option<u16>,
+    pub http_proxy: Option<String>,
+    pub socks_proxy: Option<String>,
+    pub use_system_proxies: bool,
+    pub no_proxy: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClashConnectionHit {
+    pub host: String,
+    pub destination_ip: String,
+    pub destination_port: u16,
+    pub rule: String,
+    pub rule_payload: String,
+    pub chains: Vec<String>,
+    pub process: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClashControllerSummary {
+    pub available: bool,
+    pub endpoint: Option<String>,
+    pub mode: Option<String>,
+    pub tun_enabled: Option<bool>,
+    pub active_connections: usize,
+    pub needs_secret: bool,
+    pub recent_rules: Vec<ClashConnectionHit>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyTopology {
+    pub mode_badge: String,
+    pub mode_summary: String,
+    pub system_proxy: SystemProxyConfig,
+    pub kernels: Vec<ProxyKernelInfo>,
+    pub tunnels: Vec<TunnelInterfaceInfo>,
+    pub default_route: Option<RouteEntry>,
+    pub split_routes: Vec<RouteEntry>,
+    pub dns_servers: Vec<String>,
+    pub dns_fake_ip_active: bool,
+    pub dns_local_takeover: bool,
+    pub docker_running: bool,
+    pub docker_mappings: Vec<DockerPortMapping>,
+    pub java_processes: Vec<JavaProxyProcess>,
+    pub clash: ClashControllerSummary,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortTcpStateSummary {
+    pub port: u16,
+    pub established: usize,
+    pub close_wait: usize,
+    pub time_wait: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortOwnerInsight {
+    pub port: u16,
+    pub protocol: String,
+    pub bind_address: String,
+    pub pid: u32,
+    pub ppid: u32,
+    pub parent_name: Option<String>,
+    pub process_name: String,
+    pub exe_path: String,
+    pub command: String,
+    pub working_dir: Option<String>,
+    pub elapsed: String,
+    pub service_label: Option<String>,
+    pub is_dev_port: bool,
+    pub is_protected: bool,
+    pub is_orphan: bool,
+    pub is_zombie: bool,
+    pub is_conflict: bool,
+    pub conflict_reason: Option<String>,
+    pub docker_container: Option<String>,
+    pub java_hint: Option<String>,
+    pub close_wait_count: usize,
+    pub time_wait_count: usize,
+    pub established_count: usize,
+    pub exposure: String,
+    pub risk: RiskLevel,
+    pub risk_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetXraySnapshot {
+    pub topology: ProxyTopology,
+    pub network_env: NetworkEnvSnapshot,
+    pub ports: Vec<PortOwnerInsight>,
+    pub timeline: Vec<SentinelEvent>,
+    pub captured_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteLookupResult {
+    pub destination: String,
+    pub gateway: Option<String>,
+    pub interface: Option<String>,
+    pub source_ip: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseStep {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub duration_ms: u64,
+    pub summary: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientProxyBehavior {
+    pub client: String,
+    pub path_label: String,
+    pub tone: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnoseVerdict {
+    pub rule_code: String,
+    pub severity: RiskLevel,
+    pub title: String,
+    pub reason: String,
+    pub suggestion: String,
+    pub copyable_snippet: Option<String>,
+    pub action_kind: Option<String>,
+    pub action_target: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetDiagnoseReport {
+    pub raw_input: String,
+    pub host: String,
+    pub port: u16,
+    pub scheme: String,
+    pub resolved_ips: Vec<String>,
+    pub steps: Vec<DiagnoseStep>,
+    pub verdicts: Vec<DiagnoseVerdict>,
+    pub primary_verdict: DiagnoseVerdict,
+    pub client_matrix: Vec<ClientProxyBehavior>,
+    pub clash_matches: Vec<ClashConnectionHit>,
+    pub matched_ports: Vec<PortOwnerInsight>,
+    pub tcp_probe_ms: Option<u64>,
+    pub tcp_probe_ok: Option<bool>,
+    pub tcp_probe_error: Option<String>,
+    pub diagnosed_at: String,
 }

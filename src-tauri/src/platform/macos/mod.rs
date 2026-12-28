@@ -18,10 +18,11 @@ use crate::domain::dictionary::{describe_process, describe_well_known_port};
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
-    DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion, HardwareProfile,
-    InstalledAppSummary, InstallerPackageItem, ListeningPort, NetworkEnvSnapshot, ProcessEntry,
-    ProcessInspectDetails, RiskLevel, SleepAssertion, StartupItem, StartupScope,
-    StorageInsightSnapshot,
+    DockerPortMapping, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
+    HardwareProfile, InstalledAppSummary, InstallerPackageItem, ListeningPort, NetworkEnvSnapshot,
+    PortTcpStateSummary, ProcessEntry, ProcessInspectDetails, RiskLevel, RouteEntry,
+    RouteLookupResult, SleepAssertion, StartupItem, StartupScope, StorageInsightSnapshot,
+    SystemProxyConfig,
 };
 use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
 use crate::platform::{
@@ -965,6 +966,30 @@ impl PlatformProbe for MacOsPlatform {
 
     fn get_network_environment(&self) -> NetworkEnvSnapshot {
         self.get_network_environment_impl()
+    }
+
+    fn probe_system_proxy_config(&self) -> SystemProxyConfig {
+        self.probe_system_proxy_config_impl()
+    }
+
+    fn list_routes(&self) -> Vec<RouteEntry> {
+        self.list_routes_impl()
+    }
+
+    fn lookup_route(&self, target_ip: &str) -> Option<RouteLookupResult> {
+        self.lookup_route_impl(target_ip)
+    }
+
+    fn list_tcp_state_counts(&self) -> HashMap<u16, PortTcpStateSummary> {
+        self.list_tcp_state_counts_impl()
+    }
+
+    fn list_docker_port_mappings(&self) -> (bool, Vec<DockerPortMapping>) {
+        self.list_docker_port_mappings_impl()
+    }
+
+    fn list_zombie_pids(&self) -> HashSet<u32> {
+        self.list_zombie_pids_impl()
     }
 
     fn open_app_bundle(&self, app_path: &str) -> GuardResult<()> {

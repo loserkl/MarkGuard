@@ -1,25 +1,45 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BarChart3,
+  CheckCircle2,
+  Clipboard,
+  Clock,
+  Copy,
+  ExternalLink,
   FolderOpen,
   Globe,
   Info,
   Layers,
   Radio,
+  RefreshCw,
+  Route,
   Search,
   Server,
-  Shield
+  Shield,
+  Terminal,
+  XCircle
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
 import { formatBytes, formatRate } from '../lib/format'
-import { copyPlainText, OPEN_IN_FM_LABEL, readPersisted, savePersisted } from '../lib/platform'
+import {
+  buildTerminatePidCommand,
+  copyPlainText,
+  OPEN_IN_FM_LABEL,
+  readPersisted,
+  savePersisted
+} from '../lib/platform'
+import { extractErrorMessage } from '../lib/api'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   FirewallBlockedApp,
+  NetDiagnoseReport,
+  NetXraySnapshot,
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
+  PortOwnerInsight,
   TelemetrySample,
   WeeklyNetworkStats
 } from '../lib/types'
@@ -32,15 +52,29 @@ import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
+import { Switch } from '../ui/Switch'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type NetFilter = 'all' | 'public' | 'proxy' | 'firewall' | 'env' | 'weekly'
 type NetSort = 'traffic' | 'rate' | 'conns' | 'name'
 type DrawerTab = 'clusters' | 'about'
+type XraySubTab = 'ports' | 'config' | 'java' | 'clash'
+
+const DIAGNOSE_PRESETS = ['http://localhost:8080/api', 'api.corp.internal:443', 'github.com']
+
+function formatTimelineClock(iso: string): string {
+  const dt = new Date(iso)
+  if (Number.isNaN(dt.getTime())) {
+    return iso.slice(11, 16)
+  }
+  return dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+}
 
 interface NetworkViewProps {
   snapshot: NetworkRadarSnapshot | null
   networkEnv: NetworkEnvSnapshot | null
+  netXray: NetXraySnapshot | null
+  loadingXray: boolean
   weeklyStats: WeeklyNetworkStats | null
   loadingEnv: boolean
   firewallApps: FirewallBlockedApp[]
@@ -48,8 +82,16 @@ interface NetworkViewProps {
   telemetry: TelemetrySample[]
   loading: boolean
   livePaused: boolean
+  initialFilter?: NetFilter | null
+  initialDiagnoseTarget?: string | null
+  onClearInitialFocus?: () => void
   onToggleLivePaused: () => void
   onRefresh: () => void
+  onRefreshXray: (force?: boolean) => Promise<void>
+  onDiagnoseTarget: (target: string, activeProbe: boolean) => Promise<NetDiagnoseReport>
+  onInspectPortOwner: (port: number) => Promise<PortOwnerInsight[]>
+  onOpenLocalPort: (port: number) => Promise<void>
+  onOpenSettings: () => void
   onFlushDns: () => void
   onRevealPath: (path: string) => void
   onStopProcess: (pid: number, force: boolean) => Promise<void>
@@ -62,11 +104,21 @@ interface NetworkViewProps {
 export function NetworkView({
   snapshot,
   networkEnv,
+  netXray,
+  loadingXray,
   weeklyStats,
   loadingEnv,
   firewallApps,
   firewallEnabled,
   telemetry,
+  initialFilter,
+  initialDiagnoseTarget,
+  onClearInitialFocus,
+  onRefreshXray,
+  onDiagnoseTarget,
+  onInspectPortOwner,
+  onOpenLocalPort,
+  onOpenSettings,
   onFlushDns,
   onRevealPath,
   onStopProcess,
@@ -94,7 +146,123 @@ export function NetworkView({
   const [busyFirewall, setBusyFirewall] = useState(false)
   const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
+  const [xraySubTab, setXraySubTab] = useState<XraySubTab>('ports')
+  const [devPortsOnly, setDevPortsOnly] = useState(true)
+  const [portQuery, setPortQuery] = useState('')
+  const [selectedXrayPortKey, setSelectedXrayPortKey] = useState<string | null>(null)
+  const [portDetailCache, setPortDetailCache] = useState<Record<string, PortOwnerInsight>>({})
+  const [diagInput, setDiagInput] = useState('')
+  const [activeTcpProbe, setActiveTcpProbe] = useState(true)
+  const [diagnosing, setDiagnosing] = useState(false)
+  const [diagReport, setDiagReport] = useState<NetDiagnoseReport | null>(null)
+  const diagSeqRef = useRef(0)
   const frozenOrderRef = useRef<Map<string, number>>(new Map())
+
+  const runDiagnosis = useCallback(
+    async (rawTarget: string) => {
+      const target = rawTarget.trim()
+      if (!target) {
+        onNotify('info', '请先输入要诊断的域名、IP 或 URL')
+        return
+      }
+      const seq = ++diagSeqRef.current
+      setDiagnosing(true)
+      try {
+        const report = await onDiagnoseTarget(target, activeTcpProbe)
+        if (seq === diagSeqRef.current) {
+          setDiagReport(report)
+        }
+      } catch (err) {
+        if (seq === diagSeqRef.current) {
+          onNotify('danger', extractErrorMessage(err))
+        }
+      } finally {
+        if (seq === diagSeqRef.current) {
+          setDiagnosing(false)
+        }
+      }
+    },
+    [activeTcpProbe, onDiagnoseTarget, onNotify]
+  )
+
+  useEffect(() => {
+    if (initialFilter) {
+      setFilter(initialFilter)
+    }
+    if (initialDiagnoseTarget) {
+      setFilter('env')
+      setDiagInput(initialDiagnoseTarget)
+      void runDiagnosis(initialDiagnoseTarget)
+    }
+    if (initialFilter || initialDiagnoseTarget) {
+      onClearInitialFocus?.()
+    }
+  }, [initialFilter, initialDiagnoseTarget, onClearInitialFocus, runDiagnosis])
+
+  const xrayPorts = useMemo(() => {
+    const base = netXray?.ports ?? []
+    const pq = portQuery.trim().toLowerCase()
+    return base.filter((p) => {
+      if (devPortsOnly && !p.isDevPort && !p.isConflict && !p.isOrphan && !p.isZombie) {
+        return false
+      }
+      if (!pq) {
+        return true
+      }
+      return (
+        String(p.port).includes(pq) ||
+        p.processName.toLowerCase().includes(pq) ||
+        (p.dockerContainer ?? '').toLowerCase().includes(pq) ||
+        (p.javaHint ?? '').toLowerCase().includes(pq) ||
+        p.bindAddress.toLowerCase().includes(pq)
+      )
+    })
+  }, [netXray?.ports, devPortsOnly, portQuery])
+
+  const selectedXrayPort = useMemo(() => {
+    if (!selectedXrayPortKey) {
+      return null
+    }
+    const base =
+      (netXray?.ports ?? []).find(
+        (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === selectedXrayPortKey
+      ) ?? null
+    if (!base) {
+      return null
+    }
+    return portDetailCache[selectedXrayPortKey] ?? base
+  }, [netXray?.ports, selectedXrayPortKey, portDetailCache])
+
+  const handleSelectXrayPort = async (item: PortOwnerInsight) => {
+    const key = `${item.protocol}-${item.bindAddress}-${item.port}-${item.pid}`
+    setSelectedXrayPortKey(key)
+    if (portDetailCache[key]?.workingDir) {
+      return
+    }
+    try {
+      const detailedList = await onInspectPortOwner(item.port)
+      const hit = detailedList.find((d) => d.pid === item.pid && d.bindAddress === item.bindAddress)
+      if (hit) {
+        setPortDetailCache((prev) => ({ ...prev, [key]: hit }))
+      }
+    } catch {
+      // Keep base snapshot details
+    }
+  }
+
+  const handleDiagnoseClipboard = async () => {
+    try {
+      const clip = (await navigator.clipboard.readText()).trim()
+      if (!clip) {
+        onNotify('info', '剪贴板为空，请先复制需要诊断的地址或端口')
+        return
+      }
+      setDiagInput(clip)
+      await runDiagnosis(clip)
+    } catch {
+      onNotify('danger', '无法读取剪贴板，请直接粘贴到输入框中诊断')
+    }
+  }
 
   const q = query.trim().toLowerCase()
   const upSeries = useMemo(() => telemetry.map((t) => t.uploadBps), [telemetry])
@@ -216,6 +384,10 @@ export function NetworkView({
     try {
       await onStopProcess(stopTarget.pid, false)
       setStopTarget(null)
+      if (filter === 'env') {
+        setSelectedXrayPortKey(null)
+        void onRefreshXray(true)
+      }
     } finally {
       setBusyStop(false)
     }
@@ -259,9 +431,9 @@ export function NetworkView({
                 },
                 {
                   value: 'env',
-                  label: '本机配置',
-                  count: networkEnv?.dnsServers.length ?? 0,
-                  icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  label: '分流诊断',
+                  count: netXray?.ports.filter((p) => p.isConflict || p.isOrphan || p.isZombie).length || undefined,
+                  icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
                   value: 'weekly',
@@ -481,128 +653,891 @@ export function NetworkView({
             </section>
           </div>
         ) : filter === 'env' ? (
-          <div className="mg-scroll-pane flex-1 border-t border-line p-3.5 space-y-3">
-            <section className="mg-card p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-ink-primary">活跃 DNS 服务器</h2>
-                <Button size="sm" variant="secondary" onClick={onFlushDns}>
-                  刷新 DNS 缓存
-                </Button>
-              </div>
-              {loadingEnv && !networkEnv ? (
-                <div className="text-xs text-ink-tertiary">正在读取 DNS 配置…</div>
-              ) : (networkEnv?.dnsServers.length ?? 0) === 0 ? (
-                <div className="text-xs text-ink-tertiary">未检测到活跃 DNS 服务器</div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {(networkEnv?.dnsServers ?? []).map((ip) => (
-                    <button
-                      key={ip}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      onClick={() => {
-                        void navigator.clipboard.writeText(ip)
-                        onNotify('ok', `已复制 DNS：${ip}`)
-                      }}
-                      className="mg-subtile cursor-pointer px-3 py-1.5 font-mono-code text-xs font-medium text-ink-primary hover:border-line-strong hover:bg-hover transition-colors mg-focus"
+          <div className="mg-scroll-pane flex-1 border-t border-line p-2.5 space-y-2.5">
+            {/* A. Seamless 6-Tile Network X-Ray Panorama Deck */}
+            <section className="mg-deck">
+              <div className="flex items-center justify-between gap-2 border-b border-line bg-chrome px-3 py-1.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Route className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
+                  <h2 className="text-xs font-semibold text-ink-primary">本机网络全景</h2>
+                  {netXray && (
+                    <Badge
+                      tone={
+                        netXray.topology.modeBadge === '代理失联'
+                          ? 'danger'
+                          : netXray.topology.modeBadge === '直连'
+                            ? 'safe'
+                            : 'info'
+                      }
                     >
-                      {ip}
-                    </button>
-                  ))}
+                      {netXray.topology.modeBadge}
+                    </Badge>
+                  )}
+                  <span className="hidden md:inline truncate text-2xs text-ink-tertiary">
+                    {netXray?.topology.modeSummary ?? (loadingXray ? '正在探测路由与代理状态…' : '')}
+                  </span>
                 </div>
-              )}
-              {networkEnv?.proxySummary && (
-                <div className="pt-1 text-2xs text-ink-tertiary font-mono-code">
-                  当前系统代理：{networkEnv.proxySummary}
-                </div>
-              )}
-            </section>
-
-            <section className="mg-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
-                <h2 className="text-sm font-semibold text-ink-primary">网络接口</h2>
-                <span className="text-2xs text-ink-tertiary font-num">
-                  {networkEnv?.interfaces.length ?? 0} 个接口
-                </span>
-              </div>
-              <div className="divide-y divide-line-hairline">
-                {(networkEnv?.interfaces ?? []).map((iface) => (
-                  <div
-                    key={iface.name}
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button size="sm" variant="ghost" onClick={onFlushDns}>
+                    刷新 DNS
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={loadingXray}
+                    onClick={() => void onRefreshXray(true)}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono-code font-semibold text-ink-primary">
-                        {iface.name}
-                      </span>
-                      <Badge tone={iface.status === 'active' ? 'safe' : 'neutral'}>
-                        {iface.status === 'active' ? '活跃' : '未连接'}
-                      </Badge>
-                    </div>
-                    <div className="flex items-center gap-2 min-w-0 font-mono-code text-2xs">
-                      {iface.ipv4 && (
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={false}
-                          onClick={() => {
-                            void navigator.clipboard.writeText(iface.ipv4 ?? '')
-                            onNotify('ok', `已复制 IPv4：${iface.ipv4}`)
-                          }}
-                          className="cursor-pointer rounded-xs bg-subtle px-2 py-0.5 text-ink-primary hover:bg-selected transition-colors mg-focus"
+                    <RefreshCw
+                      className={`h-3 w-3 ${loadingXray ? 'animate-spin' : ''}`}
+                      strokeWidth={1.75}
+                    />
+                    刷新全景
+                  </Button>
+                </div>
+              </div>
+
+              {(() => {
+                const topo = netXray?.topology
+                const sp = topo?.systemProxy
+                const proxyEnabled =
+                  !!sp &&
+                  ((sp.httpEnabled && sp.httpPort > 0) ||
+                    (sp.httpsEnabled && sp.httpsPort > 0) ||
+                    (sp.socksEnabled && sp.socksPort > 0) ||
+                    sp.pacEnabled)
+                const proxyText =
+                  networkEnv?.proxySummary ??
+                  (sp?.httpEnabled && sp.httpPort > 0
+                    ? `${sp.httpHost}:${sp.httpPort}`
+                    : sp?.socksEnabled && sp.socksPort > 0
+                      ? `${sp.socksHost}:${sp.socksPort}`
+                      : sp?.pacEnabled
+                        ? 'PAC 自动配置'
+                        : '未开启')
+                const tunList = (topo?.tunnels ?? []).filter((t) => t.kind === 'proxy_tun')
+                const vpnList = (topo?.tunnels ?? []).filter(
+                  (t) => t.kind === 'corp_vpn' || t.kind === 'mesh_vpn'
+                )
+                const dnsList = topo?.dnsServers ?? networkEnv?.dnsServers ?? []
+                return (
+                  <div className="grid grid-cols-2 lg:grid-cols-3 divide-x divide-y divide-line-hairline text-xs">
+                    <div className="px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-2xs text-ink-tertiary">系统代理</span>
+                        <Badge
+                          tone={
+                            !proxyEnabled
+                              ? 'neutral'
+                              : sp?.proxyPortAlive
+                                ? 'safe'
+                                : 'danger'
+                          }
                         >
-                          {iface.ipv4}
-                        </button>
-                      )}
-                      {iface.ipv6 && (
-                        <span className="hidden sm:inline truncate max-w-44 text-ink-tertiary">
-                          {iface.ipv6}
-                        </span>
-                      )}
+                          {!proxyEnabled ? '直连' : sp?.proxyPortAlive ? '端口存活' : '端口失联'}
+                        </Badge>
+                      </div>
+                      <div className="truncate font-mono-code font-semibold text-ink-primary">
+                        {proxyText}
+                      </div>
+                      <div className="truncate text-2xs text-ink-tertiary font-num">
+                        绕过规则 {sp?.bypassList.length ?? 0} 条
+                        {sp?.winhttpProxy ? ` · WinHTTP ${sp.winhttpProxy}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-2xs text-ink-tertiary">TUN 虚拟网卡</span>
+                        <Badge tone={tunList.length > 0 ? 'info' : 'neutral'}>
+                          {tunList.length > 0 ? '已接管' : '未开启'}
+                        </Badge>
+                      </div>
+                      <div className="truncate font-mono-code font-semibold text-ink-primary">
+                        {tunList[0]
+                          ? `${tunList[0].name} ${tunList[0].ipv4 ?? ''}`.trim()
+                          : '无代理 TUN'}
+                      </div>
+                      <div className="truncate text-2xs text-ink-tertiary">
+                        {tunList[0]?.matchedProcess
+                          ? `内核：${tunList[0].matchedProcess}`
+                          : topo?.kernels[0]
+                            ? `运行内核：${topo.kernels[0].name}`
+                            : '未检测到代理内核'}
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-2xs text-ink-tertiary">企业 VPN / 组网</span>
+                        <Badge tone={vpnList.length > 0 ? 'warn' : 'neutral'}>
+                          {vpnList.length > 0 ? `${vpnList.length} 个活跃` : '未连接'}
+                        </Badge>
+                      </div>
+                      <div className="truncate font-semibold text-ink-primary">
+                        {vpnList[0]?.label ?? '未接入 VPN'}
+                      </div>
+                      <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                        {vpnList[0]
+                          ? `${vpnList[0].name} · ${vpnList[0].ipv4 ?? vpnList[0].ipv6 ?? ''}`
+                          : '无 VPN 路由抢占'}
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-2xs text-ink-tertiary">活跃 DNS</span>
+                        <Badge
+                          tone={
+                            topo?.dnsFakeIpActive
+                              ? 'warn'
+                              : topo?.dnsLocalTakeover
+                                ? 'info'
+                                : 'safe'
+                          }
+                        >
+                          {topo?.dnsFakeIpActive
+                            ? 'Fake-IP'
+                            : topo?.dnsLocalTakeover
+                              ? '本机接管'
+                              : `${dnsList.length} 台`}
+                        </Badge>
+                      </div>
+                      <div className="truncate font-mono-code font-semibold text-ink-primary">
+                        {dnsList[0] ?? '—'}
+                      </div>
+                      <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                        {dnsList.length > 1 ? `备用 ${dnsList.slice(1, 3).join(', ')}` : '默认系统解析'}
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-2xs text-ink-tertiary">默认路由</span>
+                        <Badge tone={(topo?.splitRoutes.length ?? 0) > 0 ? 'info' : 'neutral'}>
+                          {(topo?.splitRoutes.length ?? 0) > 0
+                            ? `${topo?.splitRoutes.length} 条分段`
+                            : '标准默认'}
+                        </Badge>
+                      </div>
+                      <div className="truncate font-mono-code font-semibold text-ink-primary">
+                        {topo?.defaultRoute
+                          ? `${topo.defaultRoute.interface} → ${topo.defaultRoute.gateway}`
+                          : '—'}
+                      </div>
+                      <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                        {(topo?.splitRoutes.length ?? 0) > 0
+                          ? topo?.splitRoutes
+                              .slice(0, 2)
+                              .map((r) => `${r.destination}@${r.interface}`)
+                              .join(' · ')
+                          : '无全局 0/1 分段接管'}
+                      </div>
+                    </div>
+
+                    <div className="px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-2xs text-ink-tertiary">Docker · 内核控制</span>
+                        <Badge
+                          tone={
+                            topo?.clash.available
+                              ? 'safe'
+                              : topo?.clash.needsSecret
+                                ? 'warn'
+                                : 'neutral'
+                          }
+                        >
+                          {topo?.clash.available
+                            ? `${(topo.clash.mode ?? 'RULE').toUpperCase()}`
+                            : topo?.clash.needsSecret
+                              ? '需填密钥'
+                              : topo?.dockerRunning
+                                ? 'Docker 运行'
+                                : '纯本地'}
+                        </Badge>
+                      </div>
+                      <div className="truncate font-semibold text-ink-primary font-num">
+                        Docker {topo?.dockerMappings.length ?? 0} 映射 · JVM {topo?.javaProcesses.length ?? 0} 个
+                      </div>
+                      <div className="truncate font-mono-code text-2xs text-ink-tertiary font-num">
+                        {topo?.clash.available
+                          ? `活跃规则连接 ${topo.clash.activeConnections} 条`
+                          : topo?.kernels[0]
+                            ? `监听 :${topo.kernels[0].listenPorts.slice(0, 3).join(', :')}`
+                            : '未开启本机控制接口'}
+                      </div>
                     </div>
                   </div>
-                ))}
-              </div>
+                )
+              })()}
             </section>
 
-            <section className="mg-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
-                <h2 className="text-sm font-semibold text-ink-primary">自定义 Hosts 映射</h2>
+            {/* B. One-Click Target Diagnosis (R1–R11 + Client Proxy Matrix) */}
+            <section className="mg-card p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Search className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+                  <h2 className="text-xs font-semibold text-ink-primary">
+                    一键分流与端口诊断
+                  </h2>
+                  <div className="hidden sm:flex items-center gap-1">
+                    {DIAGNOSE_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        role="option"
+                        aria-selected={diagInput === preset}
+                        onClick={() => {
+                          setDiagInput(preset)
+                          void runDiagnosis(preset)
+                        }}
+                        className="rounded-xs border border-line bg-subtle px-1.5 py-0.5 font-mono-code text-2xs text-ink-secondary hover:border-line-strong hover:text-ink-primary transition-colors mg-focus"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-2xs text-ink-tertiary">TCP 探活 (3s)</span>
+                  <Switch
+                    label="切换主动 TCP 探活"
+                    checked={activeTcpProbe}
+                    onChange={setActiveTcpProbe}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={diagInput}
+                  onChange={(e) => setDiagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      void runDiagnosis(diagInput)
+                    }
+                  }}
+                  placeholder="粘贴超时的 URL、域名或端口，如 http://localhost:8080/api、api.corp.internal:443、github.com"
+                  className="h-7 flex-1 rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                />
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => onRevealPath(networkEnv?.hostsPath || '/etc/hosts')}
+                  disabled={diagnosing}
+                  onClick={() => void handleDiagnoseClipboard()}
                 >
-                  <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {OPEN_IN_FM_LABEL}
+                  <Clipboard className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  剪贴板
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={diagnosing}
+                  onClick={() => void runDiagnosis(diagInput)}
+                >
+                  {diagnosing ? '诊断中…' : '一键诊断'}
                 </Button>
               </div>
-              {(networkEnv?.hostsEntries.length ?? 0) === 0 ? (
-                <div className="p-3 text-xs text-ink-tertiary">当前无自定义 Hosts 记录</div>
-              ) : (
-                <div className="divide-y divide-line-hairline">
-                  {(networkEnv?.hostsEntries ?? []).map((entry, idx) => (
-                    <button
-                      key={`${entry.ip}-${idx}`}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      onClick={() => {
-                        const line = `${entry.ip} ${entry.hostnames.join(' ')}`
-                        void navigator.clipboard.writeText(line)
-                        onNotify('ok', `已复制：${line}`)
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left text-xs hover:bg-hover transition-colors mg-focus"
+
+              {diagReport && (
+                <div className="space-y-2.5 pt-1">
+                  {/* Primary Verdict Card */}
+                  <div className="mg-inset-card p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Badge tone={diagReport.primaryVerdict.severity}>
+                          {diagReport.primaryVerdict.ruleCode}
+                        </Badge>
+                        <span className="text-xs font-semibold text-ink-primary">
+                          {diagReport.primaryVerdict.title}
+                        </span>
+                      </div>
+                      <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                        {diagReport.host}:{diagReport.port}
+                        {diagReport.tcpProbeMs !== null ? ` · ${diagReport.tcpProbeMs} ms` : ''}
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-ink-secondary">
+                      {diagReport.primaryVerdict.reason}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-hairline pt-2">
+                      <span className="text-2xs text-ink-primary">
+                        建议：{diagReport.primaryVerdict.suggestion}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {diagReport.primaryVerdict.copyableSnippet && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={async () => {
+                              const snippet = diagReport.primaryVerdict.copyableSnippet ?? ''
+                              if (await copyPlainText(snippet)) {
+                                onNotify('ok', `已复制：${snippet}`)
+                              }
+                            }}
+                          >
+                            <Copy className="h-3 w-3" strokeWidth={1.75} />
+                            复制建议规则
+                          </Button>
+                        )}
+                        {diagReport.primaryVerdict.actionKind === 'flush_dns' && (
+                          <Button size="sm" variant="primary" onClick={onFlushDns}>
+                            一键刷新 DNS
+                          </Button>
+                        )}
+                        {diagReport.primaryVerdict.actionKind === 'open_port' && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void onOpenLocalPort(diagReport.port)}
+                          >
+                            <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                            打开 127.0.0.1:{diagReport.port}
+                          </Button>
+                        )}
+                        {diagReport.primaryVerdict.actionKind === 'reveal_hosts' && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              onRevealPath(networkEnv?.hostsPath || '/etc/hosts')
+                            }
+                          >
+                            定位 hosts 文件
+                          </Button>
+                        )}
+                        {diagReport.primaryVerdict.actionKind === 'stop_process' &&
+                          diagReport.primaryVerdict.actionTarget && (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => {
+                                const pid = Number(diagReport.primaryVerdict.actionTarget)
+                                if (Number.isFinite(pid) && pid > 0) {
+                                  setStopTarget({
+                                    pid,
+                                    name:
+                                      diagReport.matchedPorts[0]?.processName ?? `PID ${pid}`
+                                  })
+                                }
+                              }}
+                            >
+                              温和终止 #{diagReport.primaryVerdict.actionTarget}
+                            </Button>
+                          )}
+                      </div>
+                    </div>
+
+                    {diagReport.verdicts.length > 1 && (
+                      <div className="divide-y divide-line-hairline border-t border-line-hairline pt-1.5">
+                        {diagReport.verdicts.slice(1).map((v, idx) => (
+                          <div
+                            key={`${v.ruleCode}-${idx}`}
+                            className="flex items-center justify-between gap-2 py-1 text-2xs"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Badge tone={v.severity}>{v.ruleCode}</Badge>
+                              <span className="truncate font-medium text-ink-primary">
+                                {v.title}
+                              </span>
+                            </div>
+                            {v.copyableSnippet && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={async () => {
+                                  if (await copyPlainText(v.copyableSnippet ?? '')) {
+                                    onNotify('ok', `已复制：${v.copyableSnippet}`)
+                                  }
+                                }}
+                              >
+                                复制规则
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step-by-Step Pipeline + Client Proxy Matrix */}
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+                    <div className="mg-inset-card overflow-hidden">
+                      <div className="border-b border-line-hairline bg-chrome px-2.5 py-1.5 text-2xs font-semibold text-ink-primary">
+                        逐步链路检查
+                      </div>
+                      <div className="divide-y divide-line-hairline">
+                        {diagReport.steps.map((step) => (
+                          <div
+                            key={step.id}
+                            className="flex items-start justify-between gap-2 px-2.5 py-1.5 text-2xs"
+                          >
+                            <div className="flex items-start gap-1.5 min-w-0">
+                              {step.status === 'ok' ? (
+                                <CheckCircle2
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ok"
+                                  strokeWidth={1.75}
+                                />
+                              ) : step.status === 'danger' ? (
+                                <XCircle
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
+                                  strokeWidth={1.75}
+                                />
+                              ) : step.status === 'warn' ? (
+                                <AlertTriangle
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn"
+                                  strokeWidth={1.75}
+                                />
+                              ) : (
+                                <Info
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent"
+                                  strokeWidth={1.75}
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-medium text-ink-primary">{step.title}</div>
+                                <div className="break-all font-mono-code text-ink-secondary">
+                                  {step.summary}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="shrink-0 font-num text-ink-tertiary">
+                              {step.durationMs} ms
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mg-inset-card overflow-hidden">
+                      <div className="border-b border-line-hairline bg-chrome px-2.5 py-1.5 text-2xs font-semibold text-ink-primary">
+                        客户端代理差异矩阵（为什么浏览器能通、服务不通）
+                      </div>
+                      <div className="divide-y divide-line-hairline">
+                        {diagReport.clientMatrix.map((row) => (
+                          <div key={row.client} className="px-2.5 py-1.5 text-2xs space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-ink-primary">{row.client}</span>
+                              <Badge tone={row.tone}>{row.pathLabel}</Badge>
+                            </div>
+                            <div className="text-ink-tertiary">{row.note}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {diagReport.clashMatches.length > 0 && (
+                    <div className="mg-inset-card overflow-hidden">
+                      <div className="border-b border-line-hairline bg-chrome px-2.5 py-1.5 text-2xs font-semibold text-ink-primary">
+                        Clash / mihomo 实时规则命中（{diagReport.clashMatches.length} 条）
+                      </div>
+                      <div className="divide-y divide-line-hairline">
+                        {diagReport.clashMatches.map((hit, idx) => (
+                          <div
+                            key={`${hit.host}-${hit.destinationIp}-${idx}`}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
+                          >
+                            <div className="min-w-0 font-mono-code">
+                              <span className="font-medium text-ink-primary">
+                                {hit.host || hit.destinationIp}:{hit.destinationPort}
+                              </span>
+                              <span className="ml-2 text-ink-tertiary">
+                                {hit.rule}
+                                {hit.rulePayload ? `(${hit.rulePayload})` : ''}
+                              </span>
+                            </div>
+                            <Badge tone="info">
+                              {hit.chains.length > 0
+                                ? [...hit.chains].reverse().join(' → ')
+                                : 'DIRECT'}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* C. Port X-Ray + Preserved DNS/Interfaces/Hosts + Java Params + Clash Live Rules */}
+            <section className="mg-card overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-chrome px-3">
+                <UnderlineTabs
+                  className="border-b-0"
+                  ariaLabel="切换 X 光明细视图"
+                  value={xraySubTab}
+                  onChange={setXraySubTab}
+                  options={[
+                    {
+                      value: 'ports',
+                      label: '端口透视',
+                      count: xrayPorts.length,
+                      icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    },
+                    {
+                      value: 'config',
+                      label: 'DNS · 网卡 · Hosts',
+                      count: networkEnv?.dnsServers.length ?? 0,
+                      icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    },
+                    {
+                      value: 'java',
+                      label: 'Java 代理参数',
+                      count: netXray?.topology.javaProcesses.length ?? 0,
+                      icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    },
+                    {
+                      value: 'clash',
+                      label: '代理规则直览',
+                      count: netXray?.topology.clash.recentRules.length ?? 0,
+                      icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    }
+                  ]}
+                />
+                {xraySubTab === 'ports' && (
+                  <div className="flex items-center gap-2 py-1">
+                    <input
+                      type="text"
+                      value={portQuery}
+                      onChange={(e) => setPortQuery(e.target.value)}
+                      placeholder="筛选端口 / 进程 / 容器…"
+                      className="h-6 w-40 rounded-sm border border-line bg-input px-2 text-2xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                    />
+                    <div
+                      role="tablist"
+                      aria-label="筛选开发端口"
+                      className="inline-flex items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
                     >
-                      <span className="font-mono-code font-medium text-ink-primary">
-                        {entry.ip}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={devPortsOnly}
+                        onClick={() => setDevPortsOnly(true)}
+                        className={`rounded-xs px-2 py-0.5 font-medium transition-colors mg-focus ${
+                          devPortsOnly
+                            ? 'bg-segActive text-ink-primary shadow-sm'
+                            : 'text-ink-tertiary hover:text-ink-primary'
+                        }`}
+                      >
+                        开发端口
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={!devPortsOnly}
+                        onClick={() => setDevPortsOnly(false)}
+                        className={`rounded-xs px-2 py-0.5 font-medium transition-colors mg-focus ${
+                          !devPortsOnly
+                            ? 'bg-segActive text-ink-primary shadow-sm'
+                            : 'text-ink-tertiary hover:text-ink-primary'
+                        }`}
+                      >
+                        全部监听
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {xraySubTab === 'ports' && (
+                <div>
+                  {xrayPorts.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-ink-tertiary">
+                      {loadingXray ? '正在扫描本机监听端口…' : '当前筛选条件下没有监听端口'}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-line-hairline">
+                      {xrayPorts.map((item) => {
+                        const rowKey = `${item.protocol}-${item.bindAddress}-${item.port}-${item.pid}`
+                        const selected = selectedXrayPortKey === rowKey
+                        return (
+                          <div
+                            key={rowKey}
+                            data-composite-row="true"
+                            onClick={() => void handleSelectXrayPort(item)}
+                            className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer transition-colors ${
+                              selected ? 'mg-row-selected' : 'hover:bg-hover'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-14 shrink-0 font-mono-code font-semibold text-ink-primary tabular-nums">
+                                :{item.port}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate font-medium text-ink-primary">
+                                    {item.processName}
+                                  </span>
+                                  <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                                    #{item.pid}
+                                  </span>
+                                  {item.dockerContainer && (
+                                    <Badge tone="info">容器 {item.dockerContainer}</Badge>
+                                  )}
+                                  {item.javaHint && (
+                                    <Badge tone="neutral">{item.javaHint}</Badge>
+                                  )}
+                                  {item.isConflict && <Badge tone="danger">冲突</Badge>}
+                                  {item.isZombie && <Badge tone="danger">僵尸</Badge>}
+                                  {item.isOrphan && <Badge tone="warn">孤儿</Badge>}
+                                  {item.closeWaitCount >= 50 && (
+                                    <Badge tone="warn">CW {item.closeWaitCount}</Badge>
+                                  )}
+                                </div>
+                                <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                                  {item.bindAddress} · 运行 {item.elapsed}
+                                  {item.parentName ? ` · 父进程 ${item.parentName}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {item.establishedCount > 0 && (
+                                <span className="font-num text-2xs text-ink-tertiary">
+                                  EST {item.establishedCount}
+                                </span>
+                              )}
+                              <Badge tone={item.risk}>{item.exposure}</Badge>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {xraySubTab === 'config' && (
+                <div className="p-3 space-y-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-ink-primary">活跃 DNS 服务器</h3>
+                      <Button size="sm" variant="secondary" onClick={onFlushDns}>
+                        刷新 DNS 缓存
+                      </Button>
+                    </div>
+                    {loadingEnv && !networkEnv ? (
+                      <div className="text-xs text-ink-tertiary">正在读取 DNS 配置…</div>
+                    ) : (networkEnv?.dnsServers.length ?? 0) === 0 ? (
+                      <div className="text-xs text-ink-tertiary">未检测到活跃 DNS 服务器</div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(networkEnv?.dnsServers ?? []).map((ip) => (
+                          <button
+                            key={ip}
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            onClick={() => {
+                              void copyPlainText(ip)
+                              onNotify('ok', `已复制 DNS：${ip}`)
+                            }}
+                            className="mg-subtile cursor-pointer px-2.5 py-1 font-mono-code text-xs font-medium text-ink-primary hover:border-line-strong hover:bg-hover transition-colors mg-focus"
+                          >
+                            {ip}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border-t border-line-hairline pt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-ink-primary">网络接口</h3>
+                      <span className="text-2xs text-ink-tertiary font-num">
+                        {networkEnv?.interfaces.length ?? 0} 个接口
                       </span>
-                      <span className="truncate font-mono-code text-2xs text-ink-secondary">
-                        {entry.hostnames.join(', ')}
-                      </span>
-                    </button>
-                  ))}
+                    </div>
+                    <div className="divide-y divide-line-hairline rounded-sm border border-line-hairline">
+                      {(networkEnv?.interfaces ?? []).map((iface) => (
+                        <div
+                          key={iface.name}
+                          className="flex items-center justify-between gap-3 px-2.5 py-1.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono-code font-semibold text-ink-primary">
+                              {iface.name}
+                            </span>
+                            <Badge tone={iface.status === 'active' ? 'safe' : 'neutral'}>
+                              {iface.status === 'active' ? '活跃' : '未连接'}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center gap-2 min-w-0 font-mono-code text-2xs">
+                            {iface.ipv4 && (
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={false}
+                                onClick={() => {
+                                  void copyPlainText(iface.ipv4 ?? '')
+                                  onNotify('ok', `已复制 IPv4：${iface.ipv4}`)
+                                }}
+                                className="cursor-pointer rounded-xs bg-subtle px-2 py-0.5 text-ink-primary hover:bg-selected transition-colors mg-focus"
+                              >
+                                {iface.ipv4}
+                              </button>
+                            )}
+                            {iface.ipv6 && (
+                              <span className="hidden sm:inline truncate max-w-44 text-ink-tertiary">
+                                {iface.ipv6}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-line-hairline pt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-ink-primary">自定义 Hosts 映射</h3>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onRevealPath(networkEnv?.hostsPath || '/etc/hosts')}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        {OPEN_IN_FM_LABEL}
+                      </Button>
+                    </div>
+                    {(networkEnv?.hostsEntries.length ?? 0) === 0 ? (
+                      <div className="text-xs text-ink-tertiary">当前无自定义 Hosts 记录</div>
+                    ) : (
+                      <div className="divide-y divide-line-hairline rounded-sm border border-line-hairline">
+                        {(networkEnv?.hostsEntries ?? []).map((entry, idx) => (
+                          <button
+                            key={`${entry.ip}-${idx}`}
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            onClick={() => {
+                              const line = `${entry.ip} ${entry.hostnames.join(' ')}`
+                              void copyPlainText(line)
+                              onNotify('ok', `已复制：${line}`)
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 px-2.5 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
+                          >
+                            <span className="font-mono-code font-medium text-ink-primary">
+                              {entry.ip}
+                            </span>
+                            <span className="truncate font-mono-code text-2xs text-ink-secondary">
+                              {entry.hostnames.join(', ')}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {xraySubTab === 'java' && (
+                <div className="divide-y divide-line-hairline">
+                  {(netXray?.topology.javaProcesses.length ?? 0) === 0 ? (
+                    <div className="p-4 text-center text-xs text-ink-tertiary">
+                      当前未检测到运行中的 Java / Spring Boot 进程
+                    </div>
+                  ) : (
+                    (netXray?.topology.javaProcesses ?? []).map((jp) => (
+                      <div
+                        key={jp.pid}
+                        className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium text-ink-primary">
+                              {jp.displayName}
+                            </span>
+                            <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                              #{jp.pid}
+                            </span>
+                            {jp.serverPort && (
+                              <Badge tone="info">:{jp.serverPort}</Badge>
+                            )}
+                          </div>
+                          <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                            {jp.httpProxy
+                              ? `HTTP 代理 ${jp.httpProxy}`
+                              : jp.socksProxy
+                                ? `SOCKS 代理 ${jp.socksProxy}`
+                                : jp.useSystemProxies
+                                  ? '已启用 useSystemProxies=true'
+                                  : '未配置 JVM 代理参数（默认忽略系统代理直连）'}
+                          </div>
+                        </div>
+                        <Badge
+                          tone={
+                            jp.httpProxy || jp.socksProxy || jp.useSystemProxies
+                              ? 'info'
+                              : 'neutral'
+                          }
+                        >
+                          {jp.httpProxy || jp.socksProxy || jp.useSystemProxies ? '走代理' : '直连'}
+                        </Badge>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {xraySubTab === 'clash' && (
+                <div className="p-3 space-y-2">
+                  {netXray?.topology.clash.available ? (
+                    <>
+                      <div className="flex items-center justify-between text-2xs text-ink-tertiary">
+                        <span className="font-mono-code">
+                          控制接口：{netXray.topology.clash.endpoint} · 模式：
+                          {(netXray.topology.clash.mode ?? 'rule').toUpperCase()}
+                        </span>
+                        <span className="font-num">
+                          活跃连接 {netXray.topology.clash.activeConnections} 条
+                        </span>
+                      </div>
+                      {netXray.topology.clash.recentRules.length === 0 ? (
+                        <div className="py-3 text-center text-xs text-ink-tertiary">
+                          当前暂无活跃规则连接
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-line-hairline rounded-sm border border-line-hairline">
+                          {netXray.topology.clash.recentRules.slice(0, 20).map((hit, idx) => (
+                            <div
+                              key={`${hit.host}-${hit.destinationIp}-${idx}`}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-mono-code font-medium text-ink-primary">
+                                  {hit.host || hit.destinationIp}:{hit.destinationPort}
+                                </div>
+                                <div className="truncate text-ink-tertiary">
+                                  {hit.rule}
+                                  {hit.rulePayload ? `(${hit.rulePayload})` : ''}
+                                  {hit.process ? ` · ${hit.process}` : ''}
+                                </div>
+                              </div>
+                              <Badge tone="info">
+                                {hit.chains.length > 0
+                                  ? [...hit.chains].reverse().join(' → ')
+                                  : 'DIRECT'}
+                              </Badge>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="py-3 text-center space-y-2">
+                      <div className="text-xs text-ink-secondary">
+                        {netXray?.topology.clash.needsSecret
+                          ? '本机 Clash / mihomo 控制接口需要密钥才能读取规则命中'
+                          : netXray?.topology.clash.error ||
+                            '未探测到本机 Clash / mihomo 控制接口（默认回环端口 9090 / 9097）'}
+                      </div>
+                      <Button size="sm" variant="secondary" onClick={onOpenSettings}>
+                        在设置中配置本机控制接口与密钥
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -850,39 +1785,280 @@ export function NetworkView({
             </div>
           </div>
         ) : filter === 'env' ? (
-          <div className="p-3 space-y-2.5">
-            <div className="mg-inset-card p-3 space-y-2">
-              <div className="flex items-center gap-2">
-                <Server className="h-4 w-4 text-accent" strokeWidth={1.75} />
-                <h2 className="text-sm font-semibold text-ink-primary">环境摘要</h2>
+          selectedXrayPort ? (
+            <div className="flex h-full flex-col overflow-hidden">
+              <div className="border-b border-line bg-card px-3.5 pt-3.5 pb-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-code text-lg font-semibold text-ink-primary tabular-nums">
+                      :{selectedXrayPort.port}
+                    </span>
+                    <Badge tone={selectedXrayPort.risk}>{selectedXrayPort.exposure}</Badge>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedXrayPortKey(null)}
+                  >
+                    返回总览
+                  </Button>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-ink-tertiary">
+                  <span className="font-medium text-ink-primary">
+                    {selectedXrayPort.processName}
+                  </span>
+                  <span className="font-mono-code tabular-nums">#{selectedXrayPort.pid}</span>
+                  {selectedXrayPort.isConflict && <Badge tone="danger">冲突</Badge>}
+                  {selectedXrayPort.isZombie && <Badge tone="danger">僵尸</Badge>}
+                  {selectedXrayPort.isOrphan && <Badge tone="warn">孤儿</Badge>}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-2 font-num text-xs">
-                <div className="mg-subtile px-2.5 py-2">
-                  <div className="text-2xs text-ink-tertiary">DNS 服务器</div>
-                  <div className="text-base font-semibold text-ink-primary">
-                    {networkEnv?.dnsServers.length ?? 0}
+
+              <div className="mg-scroll-pane flex-1 p-3 space-y-2.5 text-xs">
+                {selectedXrayPort.conflictReason && (
+                  <div className="mg-inset-card p-2.5 text-2xs text-danger leading-relaxed">
+                    {selectedXrayPort.conflictReason}
+                  </div>
+                )}
+
+                <div className="mg-inset-card p-3 space-y-1.5">
+                  <div className="text-2xs font-semibold text-ink-primary">连接状态统计</div>
+                  <div className="grid grid-cols-3 gap-1.5 font-num text-center">
+                    <div className="mg-subtile py-1.5">
+                      <div className="text-2xs text-ink-tertiary">活跃</div>
+                      <div className="text-sm font-semibold text-ink-primary">
+                        {selectedXrayPort.establishedCount}
+                      </div>
+                    </div>
+                    <div className="mg-subtile py-1.5">
+                      <div className="text-2xs text-ink-tertiary">CLOSE_WAIT</div>
+                      <div
+                        className={`text-sm font-semibold ${
+                          selectedXrayPort.closeWaitCount >= 50
+                            ? 'text-danger'
+                            : 'text-ink-primary'
+                        }`}
+                      >
+                        {selectedXrayPort.closeWaitCount}
+                      </div>
+                    </div>
+                    <div className="mg-subtile py-1.5">
+                      <div className="text-2xs text-ink-tertiary">TIME_WAIT</div>
+                      <div className="text-sm font-semibold text-ink-primary">
+                        {selectedXrayPort.timeWaitCount}
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <div className="mg-subtile px-2.5 py-2">
-                  <div className="text-2xs text-ink-tertiary">自定义 Hosts</div>
-                  <div className="text-base font-semibold text-ink-primary">
-                    {networkEnv?.hostsEntries.length ?? 0}
+
+                <div className="mg-inset-card p-3 space-y-1.5 text-2xs">
+                  <div className="grid grid-cols-[72px_1fr] gap-1.5">
+                    <span className="text-ink-tertiary">绑定地址</span>
+                    <span className="font-mono-code text-ink-primary">
+                      {selectedXrayPort.bindAddress}
+                    </span>
+                    <span className="text-ink-tertiary">父进程</span>
+                    <span className="font-mono-code text-ink-primary tabular-nums">
+                      {selectedXrayPort.parentName
+                        ? `${selectedXrayPort.parentName} (#${selectedXrayPort.ppid})`
+                        : `#${selectedXrayPort.ppid}`}
+                    </span>
+                    <span className="text-ink-tertiary">运行时长</span>
+                    <span className="font-num text-ink-primary">{selectedXrayPort.elapsed}</span>
+                    {selectedXrayPort.dockerContainer && (
+                      <>
+                        <span className="text-ink-tertiary">Docker</span>
+                        <span className="font-mono-code text-ink-primary break-all">
+                          {selectedXrayPort.dockerContainer}
+                        </span>
+                      </>
+                    )}
+                    {selectedXrayPort.javaHint && (
+                      <>
+                        <span className="text-ink-tertiary">Java 入口</span>
+                        <span className="font-mono-code text-ink-primary break-all">
+                          {selectedXrayPort.javaHint}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
+
+                {selectedXrayPort.workingDir && (
+                  <div className="mg-inset-card p-3 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-2xs font-semibold text-ink-primary">工作目录</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onRevealPath(selectedXrayPort.workingDir ?? '')}
+                      >
+                        <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
+                        定位
+                      </Button>
+                    </div>
+                    <div className="mg-subtile p-2 font-mono-code text-2xs text-ink-secondary break-all select-all">
+                      {selectedXrayPort.workingDir}
+                    </div>
+                  </div>
+                )}
+
+                {selectedXrayPort.command && (
+                  <div className="mg-inset-card p-3 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-2xs font-semibold text-ink-primary">启动命令</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          if (await copyPlainText(selectedXrayPort.command)) {
+                            onNotify('ok', '已复制启动命令')
+                          }
+                        }}
+                      >
+                        复制
+                      </Button>
+                    </div>
+                    <div className="mg-subtile max-h-24 overflow-y-auto p-2 font-mono-code text-2xs text-ink-secondary break-all select-all">
+                      {selectedXrayPort.command}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5 pt-1">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="w-full"
+                    onClick={() => {
+                      const target = `http://localhost:${selectedXrayPort.port}`
+                      setDiagInput(target)
+                      void runDiagnosis(target)
+                    }}
+                  >
+                    诊断此端口 ({selectedXrayPort.port})
+                  </Button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void onOpenLocalPort(selectedXrayPort.port)}
+                    >
+                      浏览器打开
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        const cmd = buildTerminatePidCommand(selectedXrayPort.pid)
+                        if (await copyPlainText(cmd)) {
+                          onNotify('ok', `已复制终止命令：${cmd}`)
+                        }
+                      }}
+                    >
+                      复制终止命令
+                    </Button>
+                  </div>
+                  {!selectedXrayPort.isProtected && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      className="w-full"
+                      onClick={() =>
+                        setStopTarget({
+                          pid: selectedXrayPort.pid,
+                          name: selectedXrayPort.processName
+                        })
+                      }
+                    >
+                      温和终止 PID {selectedXrayPort.pid}
+                    </Button>
+                  )}
+                </div>
               </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="w-full"
-                onClick={() => onOpenSystemPane('network')}
-              >
-                打开系统网络设置
-              </Button>
             </div>
-            <div className="mg-inset-card p-3 text-2xs leading-relaxed text-ink-secondary">
-              点击任意 DNS、接口 IP 或 Hosts 条目即可直接复制到剪贴板，方便调试本机与局域网服务。
+          ) : (
+            <div className="mg-scroll-pane h-full p-3 space-y-2.5">
+              <div className="mg-inset-card p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Route className="h-4 w-4 text-accent" strokeWidth={1.75} />
+                    <h2 className="text-sm font-semibold text-ink-primary">X 光摘要</h2>
+                  </div>
+                  {netXray && (
+                    <Badge
+                      tone={
+                        netXray.topology.modeBadge === '代理失联'
+                          ? 'danger'
+                          : netXray.topology.modeBadge === '直连'
+                            ? 'safe'
+                            : 'info'
+                      }
+                    >
+                      {netXray.topology.modeBadge}
+                    </Badge>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 font-num text-xs">
+                  <div className="mg-subtile px-2.5 py-2">
+                    <div className="text-2xs text-ink-tertiary">开发端口</div>
+                    <div className="text-base font-semibold text-ink-primary">
+                      {(netXray?.ports ?? []).filter((p) => p.isDevPort).length}
+                    </div>
+                  </div>
+                  <div className="mg-subtile px-2.5 py-2">
+                    <div className="text-2xs text-ink-tertiary">冲突 / 孤儿</div>
+                    <div className="text-base font-semibold text-ink-primary">
+                      {(netXray?.ports ?? []).filter((p) => p.isConflict || p.isOrphan || p.isZombie).length}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => onOpenSystemPane('network')}
+                  >
+                    系统网络设置
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={onOpenSettings}>
+                    控制接口设置
+                  </Button>
+                </div>
+              </div>
+
+              <div className="mg-inset-card p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
+                    <h3 className="text-xs font-semibold text-ink-primary">网络变化时间线</h3>
+                  </div>
+                  <span className="text-2xs text-ink-tertiary font-num">
+                    {netXray?.timeline.length ?? 0} 条
+                  </span>
+                </div>
+                {(netXray?.timeline.length ?? 0) === 0 ? (
+                  <p className="text-2xs leading-relaxed text-ink-tertiary">
+                    哨兵每 60 秒自动记录代理开关、TUN 接管、VPN 接入、默认路由切换与代理内核退出，方便对照接口从何时开始超时。
+                  </p>
+                ) : (
+                  <div className="divide-y divide-line-hairline">
+                    {(netXray?.timeline ?? []).slice(0, 10).map((ev) => (
+                      <div key={ev.id} className="py-1.5 space-y-0.5 text-2xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium text-ink-primary">{ev.title}</span>
+                          <span className="shrink-0 font-num text-ink-tertiary">
+                            {formatTimelineClock(ev.createdAt)}
+                          </span>
+                        </div>
+                        <div className="text-ink-tertiary leading-snug">{ev.detail}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )
         ) : filter === 'firewall' ? (
           <div className="p-3 space-y-2.5">
             <div className="mg-inset-card p-3 space-y-2.5">

@@ -259,9 +259,11 @@ export interface AppPreferences {
   healthAlertsEnabled: boolean
   lowDiskAlertGb: number
   desktopNotificationsEnabled: boolean
-  menubarStyle: 'compact' | 'cpu_mem' | 'network' | 'power' | 'icon_only'
+  menubarStyle: 'compact' | 'cpu_mem' | 'network' | 'net_mode' | 'power' | 'icon_only'
   quarantineRemindDays: number
   globalHotkey: 'off' | 'opt_shift_g' | 'cmd_shift_m' | 'opt_space'
+  clashControllerUrl?: string
+  clashControllerSecret?: string
 }
 
 export interface DailyTrafficDay {
@@ -599,4 +601,188 @@ export interface HotUpdateCheckResult {
   releaseUrl: string | null
   bundleSize: number | null
   manifest: HotUpdateManifest | null
+}
+
+// --- Network X-Ray (Proxy Routing & Port Ownership Diagnosis) ---
+
+export interface SystemProxyConfig {
+  httpEnabled: boolean
+  httpHost: string
+  httpPort: number
+  httpsEnabled: boolean
+  httpsHost: string
+  httpsPort: number
+  socksEnabled: boolean
+  socksHost: string
+  socksPort: number
+  pacEnabled: boolean
+  pacUrl: string | null
+  bypassList: string[]
+  proxyPortAlive: boolean
+  winhttpProxy: string | null
+}
+
+export interface ProxyKernelInfo {
+  name: string
+  pid: number
+  exePath: string
+  listenPorts: number[]
+  controllerPort: number | null
+}
+
+export interface TunnelInterfaceInfo {
+  name: string
+  kind: string
+  label: string
+  ipv4: string | null
+  ipv6: string | null
+  isDefaultRoute: boolean
+  matchedProcess: string | null
+}
+
+export interface RouteEntry {
+  destination: string
+  gateway: string
+  interface: string
+  isDefault: boolean
+  isSplitOverride: boolean
+}
+
+export interface DockerPortMapping {
+  containerName: string
+  image: string
+  hostIp: string
+  hostPort: number
+  containerPort: string
+  protocol: string
+}
+
+export interface JavaProxyProcess {
+  pid: number
+  displayName: string
+  serverPort: number | null
+  httpProxy: string | null
+  socksProxy: string | null
+  useSystemProxies: boolean
+  noProxy: string | null
+}
+
+export interface ClashConnectionHit {
+  host: string
+  destinationIp: string
+  destinationPort: number
+  rule: string
+  rulePayload: string
+  chains: string[]
+  process: string | null
+}
+
+export interface ClashControllerSummary {
+  available: boolean
+  endpoint: string | null
+  mode: string | null
+  tunEnabled: boolean | null
+  activeConnections: number
+  needsSecret: boolean
+  recentRules: ClashConnectionHit[]
+  error: string | null
+}
+
+export interface ProxyTopology {
+  modeBadge: string
+  modeSummary: string
+  systemProxy: SystemProxyConfig
+  kernels: ProxyKernelInfo[]
+  tunnels: TunnelInterfaceInfo[]
+  defaultRoute: RouteEntry | null
+  splitRoutes: RouteEntry[]
+  dnsServers: string[]
+  dnsFakeIpActive: boolean
+  dnsLocalTakeover: boolean
+  dockerRunning: boolean
+  dockerMappings: DockerPortMapping[]
+  javaProcesses: JavaProxyProcess[]
+  clash: ClashControllerSummary
+}
+
+export interface PortOwnerInsight {
+  port: number
+  protocol: string
+  bindAddress: string
+  pid: number
+  ppid: number
+  parentName: string | null
+  processName: string
+  exePath: string
+  command: string
+  workingDir: string | null
+  elapsed: string
+  serviceLabel: string | null
+  isDevPort: boolean
+  isProtected: boolean
+  isOrphan: boolean
+  isZombie: boolean
+  isConflict: boolean
+  conflictReason: string | null
+  dockerContainer: string | null
+  javaHint: string | null
+  closeWaitCount: number
+  timeWaitCount: number
+  establishedCount: number
+  exposure: string
+  risk: RiskLevel
+  riskReason: string
+}
+
+export interface NetXraySnapshot {
+  topology: ProxyTopology
+  networkEnv: NetworkEnvSnapshot
+  ports: PortOwnerInsight[]
+  timeline: SentinelEvent[]
+  capturedAt: string
+}
+
+export interface DiagnoseStep {
+  id: string
+  title: string
+  status: 'ok' | 'warn' | 'danger' | 'info'
+  durationMs: number
+  summary: string
+  detail: string | null
+}
+
+export interface ClientProxyBehavior {
+  client: string
+  pathLabel: string
+  tone: 'safe' | 'info' | 'warn' | 'danger'
+  note: string
+}
+
+export interface DiagnoseVerdict {
+  ruleCode: string
+  severity: RiskLevel
+  title: string
+  reason: string
+  suggestion: string
+  copyableSnippet: string | null
+  actionKind: string | null
+  actionTarget: string | null
+}
+
+export interface NetDiagnoseReport {
+  rawInput: string
+  host: string
+  port: number
+  scheme: string
+  resolvedIps: string[]
+  steps: DiagnoseStep[]
+  verdicts: DiagnoseVerdict[]
+  primaryVerdict: DiagnoseVerdict
+  clientMatrix: ClientProxyBehavior[]
+  clashMatches: ClashConnectionHit[]
+  matchedPorts: PortOwnerInsight[]
+  tcpProbeMs: number | null
+  tcpProbeOk: boolean | null
+  tcpProbeError: string | null
+  diagnosedAt: string
 }

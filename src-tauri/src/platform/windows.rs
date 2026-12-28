@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use sha2::{Digest, Sha256};
@@ -16,9 +18,11 @@ use crate::domain::dictionary::{
 };
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, FirewallRuleSuggestion, HardwareProfile,
-    HostsFileEntry, InstalledAppSummary, InstallerPackageItem, ListeningPort, MountedVolumeInfo,
-    NetworkEnvSnapshot, ProcessEntry, RiskLevel, SleepAssertion, StartupItem, StartupScope,
+    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, DockerPortMapping,
+    FirewallRuleSuggestion, HardwareProfile, HostsFileEntry, InstalledAppSummary,
+    InstallerPackageItem, ListeningPort, MountedVolumeInfo, NetworkEnvSnapshot,
+    NetworkInterfaceInfo, PortTcpStateSummary, ProcessEntry, RiskLevel, RouteEntry,
+    RouteLookupResult, SleepAssertion, StartupItem, StartupScope, SystemProxyConfig,
 };
 use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
 use crate::platform::{
@@ -761,9 +765,22 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn get_local_network_summary(&self) -> LocalNetworkSummary {
+        let proxy = self.probe_system_proxy_config();
+        let env = self.get_network_environment();
+        let local_ip = env
+            .interfaces
+            .iter()
+            .find_map(|i| {
+                if i.status == "active" {
+                    i.ipv4.clone()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| "127.0.0.1".to_string());
         LocalNetworkSummary {
-            local_ip: "127.0.0.1".to_string(),
-            proxy_summary: None,
+            local_ip,
+            proxy_summary: proxy.summary_text(),
         }
     }
 
@@ -786,29 +803,204 @@ impl PlatformProbe for WindowsPlatform {
                 });
             }
         }
-        let dns_raw = Command::new("ipconfig")
+        let ipconfig_raw = Command::new("ipconfig")
             .arg("/all")
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
-        let mut dns_servers = Vec::new();
-        for line in dns_raw.lines() {
-            if line.contains("DNS Servers") {
-                if let Some((_, rhs)) = line.split_once(':') {
-                    let ip = rhs.trim();
-                    if !ip.is_empty() {
-                        dns_servers.push(ip.to_string());
+        let (dns_servers, interfaces) = parse_win_ipconfig(&ipconfig_raw);
+        let proxy_summary = self.probe_system_proxy_config().summary_text();
+        NetworkEnvSnapshot {
+            dns_servers,
+            interfaces,
+            hosts_entries,
+            hosts_path,
+            proxy_summary,
+        }
+    }
+
+    fn probe_system_proxy_config(&self) -> SystemProxyConfig {
+        let mut cfg = SystemProxyConfig::default();
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey_with_flags(
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            KEY_READ,
+        ) {
+            let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+            let server: String = key.get_value("ProxyServer").unwrap_or_default();
+            let override_raw: String = key.get_value("ProxyOverride").unwrap_or_default();
+            let pac: String = key.get_value("AutoConfigURL").unwrap_or_default();
+
+            if !pac.trim().is_empty() {
+                cfg.pac_enabled = true;
+                cfg.pac_url = Some(pac.trim().to_string());
+            }
+            for item in override_raw.split(';') {
+                let t = item.trim();
+                if !t.is_empty() {
+                    cfg.bypass_list.push(t.to_string());
+                }
+            }
+            if enabled == 1 && !server.trim().is_empty() {
+                parse_win_proxy_server(&server, &mut cfg);
+            }
+        }
+
+        if let Ok(out) = Command::new("netsh")
+            .args(["winhttp", "show", "proxy"])
+            .output()
+        {
+            let raw = String::from_utf8_lossy(&out.stdout);
+            for line in raw.lines() {
+                if line.contains("Proxy Server") || line.contains("代理服务器") {
+                    if let Some((_, rhs)) = line.split_once(':') {
+                        let val = rhs.trim();
+                        if !val.is_empty() {
+                            cfg.winhttp_proxy = Some(val.to_string());
+                        }
                     }
                 }
             }
         }
-        NetworkEnvSnapshot {
-            dns_servers,
-            interfaces: Vec::new(),
-            hosts_entries,
-            hosts_path,
-            proxy_summary: None,
+        cfg
+    }
+
+    fn list_routes(&self) -> Vec<RouteEntry> {
+        let raw = Command::new("route")
+            .args(["print", "-4"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        parse_win_routes(&raw)
+    }
+
+    fn lookup_route(&self, target_ip: &str) -> Option<RouteLookupResult> {
+        let ip: IpAddr = target_ip.trim().parse().ok()?;
+        let ip_str = ip.to_string();
+        let ps = format!(
+            "Find-NetRoute -RemoteIPAddress '{ip_str}' -ErrorAction SilentlyContinue | Select-Object -First 1 InterfaceAlias,NextHop,DestinationPrefix | ConvertTo-Json -Compress"
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
         }
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        let interface = val
+            .get("InterfaceAlias")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let gateway = val
+            .get("NextHop")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "0.0.0.0" && s != "::");
+        let destination = val
+            .get("DestinationPrefix")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .unwrap_or(ip_str);
+        if interface.is_none() && gateway.is_none() {
+            None
+        } else {
+            Some(RouteLookupResult {
+                destination,
+                gateway,
+                interface,
+                source_ip: None,
+            })
+        }
+    }
+
+    fn list_tcp_state_counts(&self) -> HashMap<u16, PortTcpStateSummary> {
+        let raw = Command::new("netstat")
+            .args(["-ano", "-p", "TCP"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let mut map: HashMap<u16, PortTcpStateSummary> = HashMap::new();
+        for line in raw.lines() {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() < 4 || !cols[0].eq_ignore_ascii_case("TCP") {
+                continue;
+            }
+            let state = cols[3];
+            if !matches!(state, "ESTABLISHED" | "CLOSE_WAIT" | "TIME_WAIT") {
+                continue;
+            }
+            let Some((_, port_str)) = cols[1].rsplit_once(':') else {
+                continue;
+            };
+            let Ok(port) = port_str.parse::<u16>() else {
+                continue;
+            };
+            let entry = map.entry(port).or_insert_with(|| PortTcpStateSummary {
+                port,
+                established: 0,
+                close_wait: 0,
+                time_wait: 0,
+            });
+            match state {
+                "ESTABLISHED" => entry.established += 1,
+                "CLOSE_WAIT" => entry.close_wait += 1,
+                "TIME_WAIT" => entry.time_wait += 1,
+                _ => {}
+            }
+        }
+        map
+    }
+
+    fn list_docker_port_mappings(&self) -> (bool, Vec<DockerPortMapping>) {
+        let docker_alive = match self.lock_sys() {
+            Ok(mut sys) => {
+                sys.refresh_processes(ProcessesToUpdate::All, false);
+                sys.processes().values().any(|p| {
+                    p.name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .contains("docker")
+                })
+            }
+            Err(_) => false,
+        };
+        if !docker_alive {
+            return (false, Vec::new());
+        }
+        let Ok(mut child) = Command::new("docker")
+            .args(["ps", "--format", "{{.Names}}\t{{.Image}}\t{{.Ports}}"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return (true, Vec::new());
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let finished = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(35));
+                }
+                Err(_) => break None,
+            }
+        };
+        if finished.is_none_or(|st| !st.success()) {
+            return (true, Vec::new());
+        }
+        let Ok(output) = child.wait_with_output() else {
+            return (true, Vec::new());
+        };
+        let raw = String::from_utf8_lossy(&output.stdout);
+        (true, parse_win_docker_ports(&raw))
     }
 
     fn open_local_port(&self, port: u16) -> GuardResult<()> {
@@ -1065,4 +1257,234 @@ fn collect_win_installers(
             matched_app_path,
         });
     }
+}
+
+fn parse_win_proxy_server(raw: &str, cfg: &mut SystemProxyConfig) {
+    let trimmed = raw.trim();
+    if trimmed.contains('=') {
+        for pair in trimmed.split(';') {
+            let Some((proto, addr)) = pair.split_once('=') else {
+                continue;
+            };
+            let Some((host, port_s)) = addr.trim().rsplit_once(':') else {
+                continue;
+            };
+            let port = port_s.parse::<u16>().unwrap_or(0);
+            if port == 0 {
+                continue;
+            }
+            match proto.trim().to_ascii_lowercase().as_str() {
+                "http" => {
+                    cfg.http_enabled = true;
+                    cfg.http_host = host.trim().to_string();
+                    cfg.http_port = port;
+                }
+                "https" => {
+                    cfg.https_enabled = true;
+                    cfg.https_host = host.trim().to_string();
+                    cfg.https_port = port;
+                }
+                "socks" => {
+                    cfg.socks_enabled = true;
+                    cfg.socks_host = host.trim().to_string();
+                    cfg.socks_port = port;
+                }
+                _ => {}
+            }
+        }
+    } else if let Some((host, port_s)) = trimmed.rsplit_once(':') {
+        let port = port_s.parse::<u16>().unwrap_or(0);
+        if port > 0 {
+            cfg.http_enabled = true;
+            cfg.http_host = host.trim().to_string();
+            cfg.http_port = port;
+            cfg.https_enabled = true;
+            cfg.https_host = host.trim().to_string();
+            cfg.https_port = port;
+        }
+    }
+}
+
+fn parse_win_ipconfig(raw: &str) -> (Vec<String>, Vec<NetworkInterfaceInfo>) {
+    let mut dns_servers = Vec::new();
+    let mut seen_dns = HashSet::new();
+    let mut interfaces = Vec::new();
+    let mut cur_name: Option<String> = None;
+    let mut cur_v4: Option<String> = None;
+    let mut cur_v6: Option<String> = None;
+    let mut cur_disconnected = false;
+    let mut in_dns = false;
+
+    let flush = |name: &mut Option<String>,
+                 v4: &mut Option<String>,
+                 v6: &mut Option<String>,
+                 disc: &mut bool,
+                 out: &mut Vec<NetworkInterfaceInfo>| {
+        if let Some(n) = name.take() {
+            let ip4 = v4.take();
+            let ip6 = v6.take();
+            if ip4.is_some() || ip6.is_some() {
+                out.push(NetworkInterfaceInfo {
+                    name: n,
+                    ipv4: ip4,
+                    ipv6: ip6,
+                    status: if *disc { "inactive" } else { "active" }.to_string(),
+                });
+            }
+            *disc = false;
+        }
+    };
+
+    for line in raw.lines() {
+        if !line.starts_with(' ') && line.trim_end().ends_with(':') {
+            in_dns = false;
+            flush(
+                &mut cur_name,
+                &mut cur_v4,
+                &mut cur_v6,
+                &mut cur_disconnected,
+                &mut interfaces,
+            );
+            cur_name = Some(line.trim().trim_end_matches(':').to_string());
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            in_dns = false;
+            continue;
+        }
+        if in_dns && !trimmed.contains(':') {
+            let cand = trimmed.split('%').next().unwrap_or(trimmed).trim();
+            if cand.parse::<IpAddr>().is_ok() && seen_dns.insert(cand.to_string()) {
+                dns_servers.push(cand.to_string());
+            }
+            continue;
+        }
+        in_dns = false;
+        if trimmed.contains("Media disconnected") || trimmed.contains("媒体已断开") {
+            cur_disconnected = true;
+        } else if (trimmed.contains("IPv4 Address") || trimmed.contains("IPv4 地址"))
+            && cur_v4.is_none()
+        {
+            if let Some((_, rhs)) = trimmed.split_once(':') {
+                let cleaned = rhs.split('(').next().unwrap_or("").trim();
+                if cleaned.parse::<IpAddr>().is_ok() {
+                    cur_v4 = Some(cleaned.to_string());
+                }
+            }
+        } else if (trimmed.contains("IPv6 Address") || trimmed.contains("IPv6 地址"))
+            && cur_v6.is_none()
+        {
+            if let Some((_, rhs)) = trimmed.split_once(':') {
+                let cleaned = rhs
+                    .split('(')
+                    .next()
+                    .unwrap_or("")
+                    .split('%')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                if cleaned.parse::<IpAddr>().is_ok() {
+                    cur_v6 = Some(cleaned.to_string());
+                }
+            }
+        } else if trimmed.contains("DNS Servers") || trimmed.contains("DNS 服务器") {
+            in_dns = true;
+            if let Some((_, rhs)) = trimmed.split_once(':') {
+                let cleaned = rhs.split('%').next().unwrap_or(rhs).trim();
+                if cleaned.parse::<IpAddr>().is_ok() && seen_dns.insert(cleaned.to_string()) {
+                    dns_servers.push(cleaned.to_string());
+                }
+            }
+        }
+    }
+    flush(
+        &mut cur_name,
+        &mut cur_v4,
+        &mut cur_v6,
+        &mut cur_disconnected,
+        &mut interfaces,
+    );
+    (dns_servers, interfaces)
+}
+
+fn parse_win_routes(raw: &str) -> Vec<RouteEntry> {
+    let mut routes = Vec::new();
+    let mut seen = HashSet::new();
+    for line in raw.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let dest = cols[0];
+        let mask = cols[1];
+        let gw = cols[2];
+        let iface = cols[3];
+        if dest.parse::<IpAddr>().is_err() {
+            continue;
+        }
+        let is_default = dest == "0.0.0.0" && mask == "0.0.0.0";
+        let is_split_override = (dest == "0.0.0.0" && mask == "128.0.0.0")
+            || (dest == "128.0.0.0" && mask == "128.0.0.0")
+            || dest.starts_with("198.18.")
+            || (dest == "10.0.0.0" && mask == "255.0.0.0")
+            || (dest == "172.16.0.0" && mask == "255.240.0.0");
+        if (is_default || is_split_override) && seen.insert((dest.to_string(), iface.to_string())) {
+            let label = if is_default {
+                "default".to_string()
+            } else if mask == "128.0.0.0" {
+                format!("{dest}/1")
+            } else {
+                dest.to_string()
+            };
+            routes.push(RouteEntry {
+                destination: label,
+                gateway: gw.to_string(),
+                interface: iface.to_string(),
+                is_default,
+                is_split_override,
+            });
+        }
+    }
+    routes
+}
+
+fn parse_win_docker_ports(raw: &str) -> Vec<DockerPortMapping> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for line in raw.lines() {
+        let parts: Vec<&str> = line.trim().split('\t').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let container_name = parts[0].trim().to_string();
+        let image = parts[1].trim().to_string();
+        for seg in parts[2].split(',') {
+            let Some((host_side, container_side)) = seg.trim().split_once("->") else {
+                continue;
+            };
+            let Some((h, p_s)) = host_side.trim().rsplit_once(':') else {
+                continue;
+            };
+            let Ok(host_port) = p_s.parse::<u16>() else {
+                continue;
+            };
+            let (container_port, protocol) = container_side
+                .trim()
+                .split_once('/')
+                .map(|(p, proto)| (p.to_string(), proto.to_ascii_uppercase()))
+                .unwrap_or_else(|| (container_side.trim().to_string(), "TCP".to_string()));
+            if seen.insert((container_name.clone(), host_port, protocol.clone())) {
+                out.push(DockerPortMapping {
+                    container_name: container_name.clone(),
+                    image: image.clone(),
+                    host_ip: h.trim().trim_matches(&['[', ']'][..]).to_string(),
+                    host_port,
+                    container_port,
+                    protocol,
+                });
+            }
+        }
+    }
+    out
 }

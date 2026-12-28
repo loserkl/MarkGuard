@@ -8,9 +8,9 @@ use crate::domain::models::{
     AppPreferences, AppResidueGroup, BatteryPowerSnapshot, CheckupReport, DevArtifactItem,
     DirectoryUsageSnapshot, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
     HardwareProfile, InstalledAppSummary, InstallerPackageItem, LaptopToolResult,
-    NetworkEnvSnapshot, NetworkRadarSnapshot, ProcessInspectDetails, ProcessesAndPortsSnapshot,
-    RollbackRecord, SelfDiagnostics, SentinelEvent, StartupItem, StorageInsightSnapshot,
-    SystemOverview, WeeklyNetworkStats,
+    NetDiagnoseReport, NetXraySnapshot, NetworkEnvSnapshot, NetworkRadarSnapshot, PortOwnerInsight,
+    ProcessInspectDetails, ProcessesAndPortsSnapshot, RollbackRecord, SelfDiagnostics,
+    SentinelEvent, StartupItem, StorageInsightSnapshot, SystemOverview, WeeklyNetworkStats,
 };
 use crate::services::{actions, GuardServices};
 use crate::updater::{HotUpdateCheckResult, HotUpdateManager, HotUpdateManifest, HotUpdateStatus};
@@ -665,5 +665,53 @@ pub fn rollback_hot_update(
 pub fn open_release_page(updater: State<'_, Arc<HotUpdateManager>>, url: String) -> CmdResult<()> {
     updater
         .open_release_page(&url)
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn get_net_xray(
+    state: State<'_, Arc<GuardServices>>,
+    force_refresh: Option<bool>,
+) -> CmdResult<NetXraySnapshot> {
+    let svc = Arc::clone(&state);
+    let force = force_refresh.unwrap_or(false);
+    tokio::task::spawn_blocking(move || svc.get_net_xray(force))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("网络 X 光采集任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn diagnose_net_target(
+    state: State<'_, Arc<GuardServices>>,
+    target: String,
+    active_probe: Option<bool>,
+) -> CmdResult<NetDiagnoseReport> {
+    let svc = Arc::clone(&state);
+    let do_probe = active_probe.unwrap_or(true);
+    tokio::task::spawn_blocking(move || svc.diagnose_net_target(&target, do_probe))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("分流诊断任务中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn inspect_port_owner(
+    state: State<'_, Arc<GuardServices>>,
+    port: u16,
+) -> CmdResult<Vec<PortOwnerInsight>> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.inspect_port_owner(port))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("端口归属探查任务中断: {e}"),
+        })?
         .map_err(IpcErrorPayload::from)
 }

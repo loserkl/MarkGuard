@@ -554,6 +554,8 @@ mod tests {
             menubar_style: "network".into(),
             quarantine_remind_days: 30,
             global_hotkey: "opt_shift_g".into(),
+            clash_controller_url: "http://127.0.0.1:9090".into(),
+            clash_controller_secret: String::new(),
         };
         db.save_preferences(&prefs).unwrap();
         let loaded = db.load_preferences().unwrap();

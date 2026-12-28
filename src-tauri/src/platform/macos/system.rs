@@ -1255,8 +1255,10 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::network::{
-        parse_hosts_entries, parse_ifconfig_interfaces, parse_lsof_listeners,
-        parse_macos_firewall_apps, parse_macos_proxy, parse_nettop_output, parse_scutil_dns,
+        parse_docker_ps_ports, parse_hosts_entries, parse_ifconfig_interfaces,
+        parse_lsof_listeners, parse_macos_firewall_apps, parse_macos_proxy, parse_macos_proxy_full,
+        parse_macos_route_get, parse_macos_routes, parse_macos_tcp_states, parse_nettop_output,
+        parse_scutil_dns,
     };
     use super::super::storage::{encode_base64, parse_macos_df, resolve_app_bundle_root};
     use super::super::{
@@ -1412,6 +1414,44 @@ Listed by owning process:
             "HTTPEnable : 1\nHTTPPort : 7897\nHTTPProxy : 127.0.0.1\nSOCKSEnable : 1\nSOCKSPort : 7897\nSOCKSProxy : 127.0.0.1\n",
         );
         assert_eq!(proxy.as_deref(), Some("127.0.0.1:7897 (HTTP/SOCKS)"));
+
+        let full_proxy = parse_macos_proxy_full(
+            "ExceptionsList : <array> {\n  0 : *.local\n  1 : 169.254/16\n}\nHTTPEnable : 1\nHTTPPort : 7897\nHTTPProxy : 127.0.0.1\nProxyAutoConfigEnable : 1\nProxyAutoConfigURLString : http://127.0.0.1:7897/pac\n",
+        );
+        assert!(full_proxy.http_enabled);
+        assert_eq!(full_proxy.http_port, 7897);
+        assert_eq!(full_proxy.bypass_list, vec!["*.local", "169.254/16"]);
+        assert!(full_proxy.pac_enabled);
+
+        let routes = parse_macos_routes(
+            "Routing tables\nInternet:\nDestination        Gateway            Flags        Netif Expire\ndefault            192.0.2.1          UGScg          en0\n0/1                198.18.0.1         UGSc         utun4\n128.0/1            198.18.0.1         UGSc         utun4\n",
+        );
+        assert_eq!(routes.len(), 3);
+        assert!(routes[0].is_default);
+        assert!(routes[1].is_split_override);
+
+        let rg = parse_macos_route_get(
+            "   route to: 192.0.2.10\ndestination: default\n    gateway: 192.0.2.1\n  interface: en0\n",
+            "192.0.2.10",
+        )
+        .unwrap();
+        assert_eq!(rg.interface.as_deref(), Some("en0"));
+        assert_eq!(rg.gateway.as_deref(), Some("192.0.2.1"));
+
+        let states = parse_macos_tcp_states(
+            "tcp4  0  0  127.0.0.1.8080   127.0.0.1.54321  CLOSE_WAIT\ntcp4  0  0  127.0.0.1.8080   127.0.0.1.54322  ESTABLISHED\ntcp4  0  0  127.0.0.1.8080   127.0.0.1.54323  TIME_WAIT\n",
+        );
+        assert_eq!(states.get(&8080).map(|s| s.close_wait), Some(1));
+        assert_eq!(states.get(&8080).map(|s| s.established), Some(1));
+        assert_eq!(states.get(&8080).map(|s| s.time_wait), Some(1));
+
+        let dports = parse_docker_ps_ports(
+            "mysql-dev\tmysql:8.0\t0.0.0.0:3306->3306/tcp, [::]:3306->3306/tcp\nredis-dev\tredis:7\t127.0.0.1:6379->6379/tcp\n",
+        );
+        assert_eq!(dports.len(), 2);
+        assert_eq!(dports[0].container_name, "mysql-dev");
+        assert_eq!(dports[0].host_port, 3306);
+        assert_eq!(dports[1].host_port, 6379);
 
         let policy = parse_pmset_power_policy(
             "Battery Power:\n lowpowermode 1\n powernap 0\n sleep 10\n displaysleep 5\nAC Power:\n displaysleep 15\n",
