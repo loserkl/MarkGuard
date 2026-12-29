@@ -4,7 +4,9 @@ import {
   ChevronRight,
   ClipboardX,
   Coffee,
+  Copy,
   Cpu,
+  FolderOpen,
   Globe,
   HardDrive,
   Lock,
@@ -18,7 +20,7 @@ import {
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatPercent, formatRate, formatTimeShort } from '../lib/format'
-import { copyPlainText } from '../lib/platform'
+import { copyPlainText, REVEAL_IN_FM_LABEL } from '../lib/platform'
 import type {
   AppProcessGroup,
   CheckupReport,
@@ -31,6 +33,7 @@ import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MemoryBreakdownBar, MercuryAreaChart, MicroBar } from '../ui/Charts'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 
 interface OverviewViewProps {
   overview: SystemOverview | null
@@ -53,6 +56,7 @@ interface OverviewViewProps {
   onOpenServices?: () => void
   onOpenOrphanStartups: () => void
   onOpenSystemPane: (pane: string) => void
+  onRevealPath?: (path: string) => void
   onToggleKeepAwake: () => Promise<void>
   onExecuteQuickAction: (actionId: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -89,6 +93,7 @@ export function OverviewView({
   onOpenServices,
   onOpenOrphanStartups,
   onOpenSystemPane,
+  onRevealPath,
   onToggleKeepAwake,
   onExecuteQuickAction,
   onNotify
@@ -649,6 +654,62 @@ export function OverviewView({
                     onMouseEnter={() => setHoveredGroupId(group.groupId)}
                     onMouseLeave={() => setHoveredGroupId(null)}
                     onClick={() => onOpenApp(group.groupId)}
+                    onContextMenu={(e) => {
+                      const mainPid = group.processes[0]?.pid
+                      const revealPath = group.bundlePath || group.processes[0]?.exePath || ''
+                      const items: ContextMenuEntry[] = [
+                        {
+                          id: 'open-app-detail',
+                          label: '在运行页查看详情',
+                          icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: 'accent',
+                          onSelect: () => onOpenApp(group.groupId)
+                        }
+                      ]
+                      if (revealPath && onRevealPath) {
+                        items.push({
+                          id: 'reveal-top-app',
+                          label: REVEAL_IN_FM_LABEL,
+                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () => onRevealPath(revealPath)
+                        })
+                      }
+                      items.push(
+                        { type: 'separator' },
+                        {
+                          id: 'copy-top-name',
+                          label: '复制应用名称',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(group.displayName).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制应用名称' : '复制失败')
+                            )
+                        }
+                      )
+                      if (mainPid) {
+                        items.push({
+                          id: 'copy-top-pid',
+                          label: `复制主 PID ${mainPid}`,
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(String(mainPid)).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${mainPid}` : '复制失败')
+                            )
+                        })
+                      }
+                      if (revealPath) {
+                        items.push({
+                          id: 'copy-top-path',
+                          label: '复制程序路径',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(revealPath).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
+                            )
+                        })
+                      }
+                      openContextMenu(e, items)
+                    }}
                     className="relative flex h-8 cursor-pointer items-center justify-between gap-2 px-1.5 -mx-1.5 rounded-xs transition-colors hover:bg-hover"
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -784,6 +845,30 @@ export function OverviewView({
                 findings.map((f) => (
                   <div
                     key={f.id}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        {
+                          id: 'goto-finding',
+                          label: '前往查看处理',
+                          icon: <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: 'accent',
+                          onSelect: () => {
+                            if (f.targetView === 'processes') { onOpenPorts() }
+                            else if (f.targetView === 'startup') { onOpenOrphanStartups() }
+                            else { onNavigate(f.targetView) }
+                          }
+                        },
+                        {
+                          id: 'copy-finding',
+                          label: '复制检查详情',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(`${f.title}：${f.detail}`).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制检查详情' : '复制失败')
+                            )
+                        }
+                      ])
+                    }
                     className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-hover transition-colors"
                   >
                     <div className="flex items-start gap-2.5 min-w-0">

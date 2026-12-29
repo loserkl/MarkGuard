@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   Archive,
   ArrowLeft,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Code2,
+  Copy,
   CopyCheck,
   File,
   FileBox,
@@ -18,7 +20,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
-import { REVEAL_IN_FM_LABEL } from '../lib/platform'
+import { copyPlainText, REVEAL_IN_FM_LABEL } from '../lib/platform'
 import type {
   DevArtifactItem,
   DirectoryUsageEntry,
@@ -34,6 +36,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { DonutRingChart, MicroBar, TwoToneBar, type DonutSlice } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton } from '../ui/IconButton'
@@ -64,6 +67,7 @@ interface StorageViewProps {
   onScanDuplicates: (scope?: string, minMb?: number) => void
   onQuarantinePaths: (label: string, paths: string[]) => Promise<boolean>
   onRevealPath: (path: string) => void
+  onNotify?: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 const SLICE_DOT_CLASSES = [
@@ -95,8 +99,14 @@ export function StorageView({
   onScanInstallers,
   onScanDuplicates,
   onQuarantinePaths,
-  onRevealPath
+  onRevealPath,
+  onNotify
 }: StorageViewProps) {
+  const copyStorageField = (text: string, label: string) => {
+    void copyPlainText(text).then((ok) => {
+      onNotify?.(ok ? 'ok' : 'danger', ok ? `已复制${label}` : `复制${label}失败`)
+    })
+  }
   const [tab, setTab] = useState<StorageTab>('caches')
   const [largeSubMode, setLargeSubMode] = useState<LargeSubMode>('large')
   const [checkedCats, setCheckedCats] = useState<Record<string, boolean>>({})
@@ -676,7 +686,52 @@ export function StorageView({
                     const hasDetails = cat.entries.length > 1
                     return (
                       <div key={cat.id}>
-                        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-hover transition-colors">
+                        <div
+                          onContextMenu={(e) => {
+                            const items: ContextMenuEntry[] = [
+                              {
+                                id: 'toggle-cat',
+                                label: checked ? '取消勾选此分类' : '勾选此分类',
+                                icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  setCheckedCats((prev) => ({ ...prev, [cat.id]: !checked }))
+                              }
+                            ]
+                            if (hasDetails) {
+                              items.push({
+                                id: 'expand-cat',
+                                label: expanded ? '收起明细' : '展开明细',
+                                icon: <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  setExpandedCats((prev) => ({ ...prev, [cat.id]: !expanded }))
+                              })
+                            }
+                            items.push(
+                              {
+                                id: 'reveal-cat',
+                                label: REVEAL_IN_FM_LABEL,
+                                icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => onRevealPath(cat.path)
+                              },
+                              {
+                                id: 'copy-cat-path',
+                                label: '复制目录路径',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => copyStorageField(cat.path, '目录路径')
+                              },
+                              { type: 'separator' },
+                              {
+                                id: 'clean-cat',
+                                label: `单独移入隔离箱 (${formatBytes(cat.sizeBytes)})`,
+                                icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger',
+                                onSelect: () => openCategoryConfirm(cat)
+                              }
+                            )
+                            openContextMenu(e, items)
+                          }}
+                          className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-hover transition-colors"
+                        >
                           <div className="flex items-start gap-3 min-w-0 flex-1">
                             <input
                               type="checkbox"
@@ -743,7 +798,31 @@ export function StorageView({
                             {cat.entries.slice(0, 15).map((item) => (
                               <div
                                 key={item.path}
-                                className="flex items-center justify-between gap-3 py-2 text-xs"
+                                onContextMenu={(e) =>
+                                  openContextMenu(e, [
+                                    {
+                                      id: 'reveal-cache-item',
+                                      label: REVEAL_IN_FM_LABEL,
+                                      icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () => onRevealPath(item.path)
+                                    },
+                                    {
+                                      id: 'copy-cache-item',
+                                      label: '复制路径',
+                                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () => copyStorageField(item.path, '文件路径')
+                                    },
+                                    { type: 'separator' },
+                                    {
+                                      id: 'clean-cache-item',
+                                      label: `单独移入隔离箱 (${formatBytes(item.sizeBytes)})`,
+                                      icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      tone: 'danger',
+                                      onSelect: () => openSingleItemConfirm(cat.name, item)
+                                    }
+                                  ])
+                                }
+                                className="flex items-center justify-between gap-3 py-2 text-xs hover:bg-hover transition-colors"
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="truncate font-medium text-ink-primary">
@@ -904,6 +983,51 @@ export function StorageView({
                     return (
                       <div
                         key={item.id}
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'toggle-installer',
+                              label: checked ? '取消勾选此安装包' : '勾选此安装包',
+                              icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                setCheckedInstallers((prev) => ({ ...prev, [item.id]: !checked }))
+                            },
+                            {
+                              id: 'reveal-installer',
+                              label: REVEAL_IN_FM_LABEL,
+                              icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onRevealPath(item.path)
+                            },
+                            {
+                              id: 'copy-installer-path',
+                              label: '复制文件路径',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => copyStorageField(item.path, '文件路径')
+                            },
+                            {
+                              id: 'copy-installer-name',
+                              label: '复制文件名',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => copyStorageField(item.name, '文件名')
+                            },
+                            { type: 'separator' },
+                            {
+                              id: 'quarantine-installer',
+                              label: `移入隔离箱 (${formatBytes(item.sizeBytes)})`,
+                              icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'danger',
+                              onSelect: () =>
+                                setConfirmBatch({
+                                  title: `确认清理安装包「${item.name}」`,
+                                  label: `安装包清理 · ${item.name}`,
+                                  description: `将把该安装包（${formatBytes(item.sizeBytes)}）移入本地隔离箱，随时可恢复原位。`,
+                                  detailCode: item.path,
+                                  paths: [item.path],
+                                  after: 'installers'
+                                })
+                            }
+                          ])
+                        }
                         className="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-hover transition-colors"
                       >
                         <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -1093,6 +1217,45 @@ export function StorageView({
                           onClick={() => {
                             if (entry.isDir) { onInspectDir(entry.path) }
                           }}
+                          onContextMenu={(e) => {
+                            const items: ContextMenuEntry[] = []
+                            if (entry.isDir) {
+                              items.push({
+                                id: 'enter-dir',
+                                label: '进入此目录',
+                                icon: <Folder className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'accent',
+                                onSelect: () => onInspectDir(entry.path)
+                              })
+                            }
+                            items.push(
+                              {
+                                id: 'reveal-dir',
+                                label: REVEAL_IN_FM_LABEL,
+                                icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => onRevealPath(entry.path)
+                              },
+                              {
+                                id: 'copy-dir-path',
+                                label: '复制路径',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => copyStorageField(entry.path, '路径')
+                              }
+                            )
+                            if (!entry.isProtected) {
+                              items.push(
+                                { type: 'separator' },
+                                {
+                                  id: 'quarantine-dir',
+                                  label: `移入隔离箱 (${formatBytes(entry.sizeBytes)})`,
+                                  icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'danger',
+                                  onSelect: () => openDirEntryConfirm(entry)
+                                }
+                              )
+                            }
+                            openContextMenu(e, items)
+                          }}
                           className={`flex items-center justify-between gap-3 px-4 py-2 transition-colors ${
                             entry.isDir ? 'cursor-pointer' : ''
                           } ${isHighlighted ? 'bg-selected' : 'hover:bg-hover'}`}
@@ -1260,6 +1423,45 @@ export function StorageView({
                     return (
                       <div
                         key={item.id}
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'toggle-dev',
+                              label: checked ? '取消勾选此目录' : '勾选此目录',
+                              icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                setCheckedDev((prev) => ({ ...prev, [item.id]: !checked }))
+                            },
+                            {
+                              id: 'reveal-dev',
+                              label: REVEAL_IN_FM_LABEL,
+                              icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onRevealPath(item.path)
+                            },
+                            {
+                              id: 'copy-dev-path',
+                              label: '复制目录路径',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => copyStorageField(item.path, '目录路径')
+                            },
+                            { type: 'separator' },
+                            {
+                              id: 'quarantine-dev',
+                              label: `移入隔离箱 (${formatBytes(item.sizeBytes)})`,
+                              icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'danger',
+                              onSelect: () =>
+                                setConfirmBatch({
+                                  title: `确认清理「${item.projectName} / ${item.kind}」`,
+                                  label: `${item.projectName} (${item.kind})`,
+                                  description: `将把该构建/依赖目录（${formatBytes(item.sizeBytes)}）移入隔离箱，不影响源代码。`,
+                                  detailCode: item.path,
+                                  paths: [item.path],
+                                  after: 'dev'
+                                })
+                            }
+                          ])
+                        }
                         className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
                       >
                         <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -1491,6 +1693,43 @@ export function StorageView({
                       return (
                         <div
                           key={file.path}
+                          onContextMenu={(e) =>
+                            openContextMenu(e, [
+                              {
+                                id: 'toggle-large',
+                                label: checked ? '取消勾选此文件' : '勾选此文件',
+                                icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  setCheckedLarge((prev) => ({ ...prev, [file.path]: !checked }))
+                              },
+                              {
+                                id: 'reveal-large',
+                                label: REVEAL_IN_FM_LABEL,
+                                icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => onRevealPath(file.path)
+                              },
+                              {
+                                id: 'copy-large-path',
+                                label: '复制文件路径',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => copyStorageField(file.path, '文件路径')
+                              },
+                              {
+                                id: 'copy-large-name',
+                                label: '复制文件名',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => copyStorageField(file.name, '文件名')
+                              },
+                              { type: 'separator' },
+                              {
+                                id: 'quarantine-large',
+                                label: `移入隔离箱 (${formatBytes(file.sizeBytes)})`,
+                                icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger',
+                                onSelect: () => openLargeFileConfirm(file)
+                              }
+                            ])
+                          }
                           className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
                         >
                           <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -1591,7 +1830,39 @@ export function StorageView({
                           {grp.files.map((member, idx) => (
                             <div
                               key={member.path}
-                              className="flex items-center justify-between gap-3 py-2 text-2xs"
+                              onContextMenu={(e) =>
+                                openContextMenu(e, [
+                                  {
+                                    id: 'reveal-dup',
+                                    label: REVEAL_IN_FM_LABEL,
+                                    icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => onRevealPath(member.path)
+                                  },
+                                  {
+                                    id: 'copy-dup-path',
+                                    label: '复制文件路径',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => copyStorageField(member.path, '文件路径')
+                                  },
+                                  { type: 'separator' },
+                                  {
+                                    id: 'quarantine-dup-one',
+                                    label: `将此副本移入隔离箱 (${formatBytes(grp.fileSizeBytes)})`,
+                                    icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'danger',
+                                    onSelect: () =>
+                                      setConfirmBatch({
+                                        title: `确认清理重复副本「${member.name}」`,
+                                        label: `重复文件去重 · ${member.name}`,
+                                        description: `将把该副本（${formatBytes(grp.fileSizeBytes)}）移入本地隔离箱，随时可恢复原位。`,
+                                        detailCode: member.path,
+                                        paths: [member.path],
+                                        after: 'dup'
+                                      })
+                                  }
+                                ])
+                              }
+                              className="flex items-center justify-between gap-3 py-2 text-2xs hover:bg-hover transition-colors"
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">

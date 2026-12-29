@@ -6,6 +6,7 @@ import {
   FileCode2,
   FileText,
   FolderOpen,
+  Globe,
   History,
   Info,
   Loader2,
@@ -29,6 +30,7 @@ import type {
 } from '../../lib/types'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
+import { openContextMenu } from '../../ui/ContextMenu'
 import { EmptyState } from '../../ui/EmptyState'
 import { IconButton, InspectorPager } from '../../ui/IconButton'
 import { Switch } from '../../ui/Switch'
@@ -444,6 +446,33 @@ export function ServiceDrawer({
                     return (
                       <div
                         key={port}
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            ...(isHttpLikePort(port)
+                              ? [
+                                  {
+                                    id: 'drawer-open-port',
+                                    label: `浏览器打开 :${port}`,
+                                    icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'accent' as const,
+                                    onSelect: () => onOpenLocalPort(port)
+                                  }
+                                ]
+                              : []),
+                            {
+                              id: 'drawer-copy-addr',
+                              label: `复制地址 127.0.0.1:${port}`,
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => void copyValue(`port-${port}`, `127.0.0.1:${port}`, '端口地址')
+                            },
+                            {
+                              id: 'drawer-copy-port',
+                              label: `复制端口 ${port}`,
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => void copyValue(`portnum-${port}`, String(port), '端口号')
+                            }
+                          ])
+                        }
                         className="mg-subtile flex items-center justify-between px-2.5 py-1.5"
                       >
                         <div className="flex items-center gap-2 font-num">
@@ -768,7 +797,20 @@ export function ServiceDrawer({
                 </div>
                 <div className="space-y-1.5">
                   {eqEntries.map(([actionKey, cmd]) => (
-                    <div key={actionKey} className="mg-subtile flex items-center justify-between gap-2 p-2">
+                    <div
+                      key={actionKey}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: 'copy-eq-cmd',
+                            label: `复制${serviceActionLabel(actionKey)}命令`,
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => void copyValue(`eq-${actionKey}`, cmd, '等价命令')
+                          }
+                        ])
+                      }
+                      className="mg-subtile flex items-center justify-between gap-2 p-2"
+                    >
                       <div className="min-w-0 flex-1">
                         <div className="text-2xs text-ink-tertiary">
                           {serviceActionLabel(actionKey)}
@@ -817,7 +859,25 @@ export function ServiceDrawer({
             ) : (
               <div className="space-y-1.5">
                 {history.map((entry) => (
-                  <div key={entry.id} className="mg-inset-card p-2.5 space-y-1">
+                  <div
+                    key={entry.id}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        {
+                          id: 'copy-hist-entry',
+                          label: '复制操作记录',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyValue(
+                              `hist-${entry.id}`,
+                              `[${new Date(entry.ts).toLocaleString()}] ${serviceActionLabel(entry.action)} (${entry.ok ? '成功' : '失败'}): ${entry.message}`,
+                              '操作记录'
+                            )
+                        }
+                      ])
+                    }
+                    className="mg-inset-card p-2.5 space-y-1"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <Badge tone={entry.ok ? 'safe' : 'danger'}>

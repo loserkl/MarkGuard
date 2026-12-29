@@ -54,7 +54,7 @@ export function useListKeyboardNav<T>({
       ) {
         return
       }
-      if (document.querySelector('[role="dialog"]')) { return }
+      if (document.querySelector('[role="dialog"], [role="menu"]')) { return }
 
       const currentId = activeIdRef.current
       const idx = currentId ? list.findIndex((item) => getIdRef.current(item) === currentId) : -1

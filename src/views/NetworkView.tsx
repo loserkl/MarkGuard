@@ -17,11 +17,13 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  RotateCw,
   Route,
   Save,
   Search,
   Server,
   Shield,
+  Square,
   Terminal,
   Trash2,
   XCircle
@@ -33,6 +35,7 @@ import {
   copyPlainText,
   OPEN_IN_FM_LABEL,
   readPersisted,
+  REVEAL_IN_FM_LABEL,
   savePersisted
 } from '../lib/platform'
 import { extractErrorMessage } from '../lib/api'
@@ -53,6 +56,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { InspectorPager } from '../ui/IconButton'
@@ -687,7 +691,36 @@ export function NetworkView({
                       ...(weeklyStats?.topApps.map((a) => a.totalBytes) ?? [1])
                     )
                     return (weeklyStats?.topApps ?? []).map((a) => (
-                      <div key={a.appKey} className="py-2 space-y-1">
+                      <div
+                        key={a.appKey}
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'locate-weekly-app',
+                              label: '在实时外连中筛选此应用',
+                              icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'accent',
+                              onSelect: () => {
+                                setFilter('all')
+                                setQuery(a.displayName)
+                                setSelectedKey(a.appKey)
+                              }
+                            },
+                            {
+                              id: 'copy-weekly-app',
+                              label: '复制 7 日流量统计',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyPlainText(
+                                  `${a.displayName}（7日）：↓ ${formatBytes(a.bytesIn)} · ↑ ${formatBytes(a.bytesOut)} · 合计 ${formatBytes(a.totalBytes)}`
+                                ).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制流量统计' : '复制失败')
+                                )
+                            }
+                          ])
+                        }
+                        className="py-2 space-y-1 hover:bg-hover transition-colors"
+                      >
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="truncate font-medium text-ink-primary">
                             {a.displayName}
@@ -1193,7 +1226,31 @@ export function NetworkView({
                         {diagReport.clashMatches.map((hit, idx) => (
                           <div
                             key={`${hit.host}-${hit.destinationIp}-${idx}`}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
+                            onContextMenu={(e) => {
+                              const dest = `${hit.host || hit.destinationIp}:${hit.destinationPort}`
+                              const ruleText = `${hit.rule}${hit.rulePayload ? `(${hit.rulePayload})` : ''}`
+                              openContextMenu(e, [
+                                {
+                                  id: 'copy-diag-clash-dest',
+                                  label: `复制目标 ${dest}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(dest).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? `已复制目标：${dest}` : '复制失败')
+                                    )
+                                },
+                                {
+                                  id: 'copy-diag-clash-rule',
+                                  label: '复制命中规则',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(ruleText).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? `已复制规则：${ruleText}` : '复制失败')
+                                    )
+                                }
+                              ])
+                            }}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-2xs hover:bg-hover transition-colors"
                           >
                             <div className="min-w-0 font-mono-code">
                               <span className="font-medium text-ink-primary">
@@ -1319,6 +1376,176 @@ export function NetworkView({
                             data-ctx-path={item.exePath || ''}
                             data-composite-row="true"
                             onClick={() => void handleSelectXrayPort(item)}
+                            onContextMenu={(e) => {
+                              void handleSelectXrayPort(item)
+                              const merged = portDetailCache[rowKey] ?? item
+                              const addr = `${
+                                merged.bindAddress === '0.0.0.0' || merged.bindAddress === '*'
+                                  ? '127.0.0.1'
+                                  : merged.bindAddress
+                              }:${merged.port}`
+                              const isUdp = merged.protocol.toUpperCase() === 'UDP'
+                              const items: ContextMenuEntry[] = [
+                                {
+                                  id: 'diag-xray-port',
+                                  label: `一键诊断端口 :${merged.port}`,
+                                  icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'accent',
+                                  onSelect: () => {
+                                    const target = `http://localhost:${merged.port}`
+                                    setDiagInput(target)
+                                    void runDiagnosis(target)
+                                  }
+                                }
+                              ]
+                              if (!isUdp) {
+                                items.push({
+                                  id: 'open-xray-port',
+                                  label: `浏览器打开 :${merged.port}`,
+                                  icon: <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => void onOpenLocalPort(merged.port)
+                                })
+                              }
+                              if (merged.serviceId) {
+                                items.push({ type: 'separator' })
+                                if (onOpenService) {
+                                  items.push({
+                                    id: 'open-xray-svc',
+                                    label: '前往托管服务管理',
+                                    icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => onOpenService(merged.serviceId!)
+                                  })
+                                }
+                                if (onRunServiceAction && !merged.isProtected) {
+                                  items.push(
+                                    {
+                                      id: 'restart-xray-svc',
+                                      label: '重启托管服务',
+                                      icon: <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () => {
+                                        void onRunServiceAction(merged.serviceId!, 'restart').then(
+                                          () => void onRefreshXray(true)
+                                        )
+                                      }
+                                    },
+                                    {
+                                      id: 'stop-xray-svc',
+                                      label: '停止托管服务',
+                                      icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      tone: 'danger',
+                                      onSelect: () => {
+                                        if (merged.serviceKeepAlive) {
+                                          setStopTarget({
+                                            pid: merged.pid,
+                                            name: merged.processName,
+                                            force: false,
+                                            serviceId: merged.serviceId,
+                                            serviceKeepAlive: true
+                                          })
+                                        } else {
+                                          void onRunServiceAction(merged.serviceId!, 'stop').then(
+                                            () => void onRefreshXray(true)
+                                          )
+                                        }
+                                      }
+                                    }
+                                  )
+                                }
+                              }
+                              items.push({ type: 'separator' })
+                              if (merged.exePath) {
+                                items.push({
+                                  id: 'reveal-xray-exe',
+                                  label: REVEAL_IN_FM_LABEL,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(merged.exePath)
+                                })
+                              }
+                              if (merged.workingDir) {
+                                items.push({
+                                  id: 'reveal-xray-cwd',
+                                  label: '定位工作目录',
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(merged.workingDir!)
+                                })
+                              }
+                              items.push(
+                                {
+                                  id: 'copy-xray-addr',
+                                  label: `复制地址 ${addr}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(addr).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? `已复制地址：${addr}` : '复制失败')
+                                    )
+                                },
+                                {
+                                  id: 'copy-xray-pid',
+                                  label: `复制 PID ${merged.pid}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(String(merged.pid)).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${merged.pid}` : '复制失败')
+                                    )
+                                },
+                                {
+                                  id: 'copy-xray-kill',
+                                  label: '复制终止命令',
+                                  icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => {
+                                    const cmd = buildTerminatePidCommand(merged.pid)
+                                    void copyPlainText(cmd).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? `已复制终止命令：${cmd}` : '复制失败')
+                                    )
+                                  }
+                                }
+                              )
+                              if (merged.command) {
+                                items.push({
+                                  id: 'copy-xray-cmd',
+                                  label: '复制启动命令',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(merged.command).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? '已复制启动命令' : '复制失败')
+                                    )
+                                })
+                              }
+                              if (!merged.isProtected) {
+                                items.push(
+                                  { type: 'separator' },
+                                  {
+                                    id: 'quit-xray-pid',
+                                    label: `温和终止 PID ${merged.pid}`,
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'warn',
+                                    onSelect: () =>
+                                      setStopTarget({
+                                        pid: merged.pid,
+                                        name: merged.processName,
+                                        force: false,
+                                        serviceId: merged.serviceId,
+                                        serviceKeepAlive: merged.serviceKeepAlive
+                                      })
+                                  },
+                                  {
+                                    id: 'kill-xray-pid',
+                                    label: `强制终止 PID ${merged.pid}`,
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'danger',
+                                    onSelect: () =>
+                                      setStopTarget({
+                                        pid: merged.pid,
+                                        name: merged.processName,
+                                        force: true,
+                                        serviceId: merged.serviceId,
+                                        serviceKeepAlive: merged.serviceKeepAlive
+                                      })
+                                  }
+                                )
+                              }
+                              openContextMenu(e, items)
+                            }}
                             className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer transition-colors ${
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
@@ -1399,6 +1626,25 @@ export function NetworkView({
                                 )
                               })
                             }}
+                            onContextMenu={(e) =>
+                              openContextMenu(e, [
+                                {
+                                  id: 'copy-dns',
+                                  label: `复制 DNS ${ip}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(ip).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? `已复制 DNS：${ip}` : '复制失败')
+                                    )
+                                },
+                                {
+                                  id: 'flush-dns',
+                                  label: '刷新系统 DNS 缓存',
+                                  icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: onFlushDns
+                                }
+                              ])
+                            }
                             className="mg-subtile cursor-pointer px-2.5 py-1 font-mono-code text-xs font-medium text-ink-primary hover:border-line-strong hover:bg-hover transition-colors mg-focus"
                           >
                             {ip}
@@ -1419,7 +1665,49 @@ export function NetworkView({
                       {(networkEnv?.interfaces ?? []).map((iface) => (
                         <div
                           key={iface.name}
-                          className="flex items-center justify-between gap-3 px-2.5 py-1.5 text-xs"
+                          onContextMenu={(e) =>
+                            openContextMenu(e, [
+                              ...(iface.ipv4
+                                ? [
+                                    {
+                                      id: 'copy-ipv4',
+                                      label: `复制 IPv4 (${iface.ipv4})`,
+                                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyPlainText(iface.ipv4!).then((ok) =>
+                                          onNotify(
+                                            ok ? 'ok' : 'danger',
+                                            ok ? `已复制 IPv4：${iface.ipv4}` : '复制失败'
+                                          )
+                                        )
+                                    }
+                                  ]
+                                : []),
+                              ...(iface.ipv6
+                                ? [
+                                    {
+                                      id: 'copy-ipv6',
+                                      label: '复制 IPv6 地址',
+                                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyPlainText(iface.ipv6!).then((ok) =>
+                                          onNotify(ok ? 'ok' : 'danger', ok ? '已复制 IPv6 地址' : '复制失败')
+                                        )
+                                    }
+                                  ]
+                                : []),
+                              {
+                                id: 'copy-iface',
+                                label: `复制接口名 (${iface.name})`,
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyPlainText(iface.name).then((ok) =>
+                                    onNotify(ok ? 'ok' : 'danger', ok ? `已复制接口名：${iface.name}` : '复制失败')
+                                  )
+                              }
+                            ])
+                          }
+                          className="flex items-center justify-between gap-3 px-2.5 py-1.5 text-xs hover:bg-hover transition-colors"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="font-mono-code font-semibold text-ink-primary">
@@ -1602,6 +1890,62 @@ export function NetworkView({
                                 )
                               })
                             }}
+                            onContextMenu={(e) => {
+                              const line = `${entry.ip} ${entry.hostnames.join(' ')}`
+                              const firstHost = entry.hostnames[0]
+                              openContextMenu(e, [
+                                {
+                                  id: 'copy-hosts-line',
+                                  label: '复制此映射行',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(line).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? `已复制：${line}` : '复制失败')
+                                    )
+                                },
+                                ...(firstHost
+                                  ? [
+                                      {
+                                        id: 'diag-host',
+                                        label: `一键诊断 ${firstHost}`,
+                                        icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () => {
+                                          setDiagInput(firstHost)
+                                          void runDiagnosis(firstHost)
+                                        }
+                                      }
+                                    ]
+                                  : []),
+                                ...(onSaveHostsEntries
+                                  ? [
+                                      {
+                                        id: 'edit-hosts',
+                                        label: '编辑 Hosts 映射',
+                                        icon: <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () => {
+                                          setHostsDraft(
+                                            (networkEnv?.hostsEntries ?? []).map((row) => ({
+                                              ip: row.ip,
+                                              hostsText: row.hostnames.join(' ')
+                                            }))
+                                          )
+                                          setHostsEditOpen(true)
+                                        }
+                                      }
+                                    ]
+                                  : []),
+                                ...(networkEnv?.hostsPath
+                                  ? [
+                                      {
+                                        id: 'reveal-hosts',
+                                        label: REVEAL_IN_FM_LABEL,
+                                        icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () => onRevealPath(networkEnv.hostsPath)
+                                      }
+                                    ]
+                                  : [])
+                              ])
+                            }}
                             className="flex w-full cursor-pointer items-center justify-between gap-3 px-2.5 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
                           >
                             <span className="font-mono-code font-medium text-ink-primary">
@@ -1628,7 +1972,54 @@ export function NetworkView({
                     (netXray?.topology.javaProcesses ?? []).map((jp) => (
                       <div
                         key={jp.pid}
-                        className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            ...(jp.serverPort
+                              ? [
+                                  {
+                                    id: 'diag-java-port',
+                                    label: `一键诊断服务端口 :${jp.serverPort}`,
+                                    icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'accent' as const,
+                                    onSelect: () => {
+                                      const target = `http://localhost:${jp.serverPort}`
+                                      setDiagInput(target)
+                                      void runDiagnosis(target)
+                                    }
+                                  },
+                                  {
+                                    id: 'open-java-port',
+                                    label: `浏览器打开 :${jp.serverPort}`,
+                                    icon: <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => void onOpenLocalPort(jp.serverPort!)
+                                  }
+                                ]
+                              : []),
+                            {
+                              id: 'copy-java-pid',
+                              label: `复制 PID ${jp.pid}`,
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyPlainText(String(jp.pid)).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${jp.pid}` : '复制失败')
+                                )
+                            },
+                            {
+                              id: 'copy-java-proxy',
+                              label: '复制 JVM 代理配置摘要',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => {
+                                const info = `${jp.displayName} (#${jp.pid}): ${
+                                  jp.httpProxy || jp.socksProxy || (jp.useSystemProxies ? 'useSystemProxies=true' : '直连')
+                                }`
+                                void copyPlainText(info).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制 JVM 代理配置' : '复制失败')
+                                )
+                              }
+                            }
+                          ])
+                        }
+                        className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-hover transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -1689,7 +2080,41 @@ export function NetworkView({
                           {netXray.topology.clash.recentRules.slice(0, 20).map((hit, idx) => (
                             <div
                               key={`${hit.host}-${hit.destinationIp}-${idx}`}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-2xs"
+                              onContextMenu={(e) => {
+                                const dest = `${hit.host || hit.destinationIp}:${hit.destinationPort}`
+                                const ruleText = `${hit.rule}${hit.rulePayload ? `(${hit.rulePayload})` : ''}`
+                                openContextMenu(e, [
+                                  {
+                                    id: 'diag-clash-hit',
+                                    label: `一键诊断 ${hit.host || hit.destinationIp}`,
+                                    icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'accent',
+                                    onSelect: () => {
+                                      setDiagInput(dest)
+                                      void runDiagnosis(dest)
+                                    }
+                                  },
+                                  {
+                                    id: 'copy-clash-dest',
+                                    label: `复制目标 ${dest}`,
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyPlainText(dest).then((ok) =>
+                                        onNotify(ok ? 'ok' : 'danger', ok ? `已复制目标：${dest}` : '复制失败')
+                                      )
+                                  },
+                                  {
+                                    id: 'copy-clash-rule',
+                                    label: '复制命中规则',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyPlainText(ruleText).then((ok) =>
+                                        onNotify(ok ? 'ok' : 'danger', ok ? `已复制规则：${ruleText}` : '复制失败')
+                                      )
+                                  }
+                                ])
+                              }}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-2xs hover:bg-hover transition-colors"
                             >
                               <div className="min-w-0">
                                 <div className="truncate font-mono-code font-medium text-ink-primary">
@@ -1741,6 +2166,33 @@ export function NetworkView({
                 {filteredFirewallApps.map((rule) => (
                   <div
                     key={rule.path}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        {
+                          id: 'unblock-fw',
+                          label: '解除防火墙拦截',
+                          icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: 'ok',
+                          onSelect: () => setUnblockTarget(rule)
+                        },
+                        { type: 'separator' },
+                        {
+                          id: 'reveal-fw',
+                          label: REVEAL_IN_FM_LABEL,
+                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () => onRevealPath(rule.path)
+                        },
+                        {
+                          id: 'copy-fw-path',
+                          label: '复制程序路径',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(rule.path).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
+                            )
+                        }
+                      ])
+                    }
                     className="flex h-10 items-center justify-between gap-3 px-2.5 hover:bg-hover transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -1829,6 +2281,83 @@ export function NetworkView({
                           data-ctx-path={app.exePath || ''}
                           data-composite-row="true"
                           onClick={() => setSelectedKey(app.appKey)}
+                          onContextMenu={(e) => {
+                            setSelectedKey(app.appKey)
+                            const items: ContextMenuEntry[] = []
+                            if (app.exePath) {
+                              items.push(
+                                {
+                                  id: 'reveal-net-app',
+                                  label: REVEAL_IN_FM_LABEL,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(app.exePath)
+                                },
+                                {
+                                  id: 'copy-net-path',
+                                  label: '复制程序路径',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(app.exePath).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
+                                    )
+                                }
+                              )
+                            }
+                            if (app.pids.length > 0) {
+                              items.push({
+                                id: 'copy-net-pid',
+                                label: `复制 PID (${app.pids.slice(0, 3).join(', ')}${app.pids.length > 3 ? '…' : ''})`,
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyPlainText(app.pids.join(', ')).then((ok) =>
+                                    onNotify(ok ? 'ok' : 'danger', ok ? '已复制 PID' : '复制失败')
+                                  )
+                              })
+                            }
+                            const blockedRule = app.exePath
+                              ? blockedFirewallApps.find(
+                                  (r) => r.path.toLowerCase() === app.exePath.toLowerCase()
+                                )
+                              : undefined
+                            if (blockedRule) {
+                              items.push(
+                                { type: 'separator' },
+                                {
+                                  id: 'unblock-fw-live',
+                                  label: '解除防火墙拦截',
+                                  icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'ok',
+                                  onSelect: () => setUnblockTarget(blockedRule)
+                                }
+                              )
+                            } else if (app.exePath && !app.isProtected) {
+                              items.push(
+                                { type: 'separator' },
+                                {
+                                  id: 'block-fw',
+                                  label: '加入防火墙拦截',
+                                  icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'warn',
+                                  onSelect: () =>
+                                    setFirewallTarget({
+                                      appName: app.displayName,
+                                      exePath: app.exePath
+                                    })
+                                }
+                              )
+                            }
+                            if (!app.isProtected && app.pids[0]) {
+                              items.push({
+                                id: 'stop-net-app',
+                                label: `退出进程 (PID ${app.pids[0]})`,
+                                icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger',
+                                onSelect: () =>
+                                  setStopTarget({ pid: app.pids[0], name: app.displayName })
+                              })
+                            }
+                            openContextMenu(e, items)
+                          }}
                           className={`mg-grid-net h-9 cursor-pointer px-2.5 transition-colors ${
                             selected ? 'mg-row-selected' : 'hover:bg-hover'
                           }`}
@@ -2338,7 +2867,25 @@ export function NetworkView({
                 ) : (
                   <div className="divide-y divide-line-hairline">
                     {(netXray?.timeline ?? []).slice(0, 10).map((ev) => (
-                      <div key={ev.id} className="py-1.5 space-y-0.5 text-2xs">
+                      <div
+                        key={ev.id}
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'copy-net-timeline',
+                              label: '复制变更记录',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyPlainText(
+                                  `[${formatTimelineClock(ev.createdAt)}] ${ev.title} — ${ev.detail}`
+                                ).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制网络变更记录' : '复制失败')
+                                )
+                            }
+                          ])
+                        }
+                        className="py-1.5 space-y-0.5 text-2xs hover:bg-hover transition-colors"
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate font-medium text-ink-primary">{ev.title}</span>
                           <span className="shrink-0 font-num text-ink-tertiary">
@@ -2497,6 +3044,33 @@ export function NetworkView({
                                 )
                               })
                             }}
+                            onContextMenu={(e) =>
+                              openContextMenu(e, [
+                                {
+                                  id: 'copy-remote-addr',
+                                  label: `复制远程地址`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(conn.remoteAddr).then((ok) =>
+                                      onNotify(
+                                        ok ? 'ok' : 'danger',
+                                        ok ? `已复制地址：${conn.remoteAddr}` : '复制失败'
+                                      )
+                                    )
+                                },
+                                {
+                                  id: 'diag-remote-addr',
+                                  label: '在 X 光中诊断此目标',
+                                  icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'accent',
+                                  onSelect: () => {
+                                    setFilter('env')
+                                    setDiagInput(conn.remoteAddr)
+                                    void runDiagnosis(conn.remoteAddr)
+                                  }
+                                }
+                              ])
+                            }
                             className="flex w-full items-center justify-between gap-2 py-1.5 text-left text-2xs hover:text-accent-ink transition-colors mg-focus"
                           >
                             <span className="truncate font-mono-code text-ink-secondary">

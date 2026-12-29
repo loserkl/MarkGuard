@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react'
 import {
   Clock,
   Copy,
@@ -9,6 +8,8 @@ import {
   Lock,
   MoreHorizontal,
   Play,
+  Power,
+  PowerOff,
   RotateCw,
   Square,
   Star,
@@ -18,6 +19,11 @@ import {
 import { copyPlainText, REVEAL_IN_FM_LABEL } from '../../lib/platform'
 import type { ManagedService, ServiceAction } from '../../lib/types'
 import { Badge } from '../../ui/Badge'
+import {
+  openContextMenu,
+  openContextMenuAt,
+  type ContextMenuEntry
+} from '../../ui/ContextMenu'
 import { IconButton } from '../../ui/IconButton'
 import { Switch } from '../../ui/Switch'
 import { Tooltip } from '../../ui/Tooltip'
@@ -88,45 +94,199 @@ export function ServiceRow({
   onCancelTimer,
   onNotify
 }: ServiceRowProps) {
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useRef<HTMLDivElement | null>(null)
   const isBusy = !!busyAction || service.runState === 'starting' || service.runState === 'stopping'
   const isRunning = service.runState === 'running'
   const autostartOn = isAutostartOn(service.autostart)
   const httpPort = service.listeningPorts.find(isHttpLikePort)
+  const hasActiveTimer = !!timerDeadline && Date.parse(timerDeadline) > Date.now()
 
-  useEffect(() => {
-    if (!menuOpen) { return }
-    const onClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false)
-      }
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setMenuOpen(false) }
-    }
-    document.addEventListener('mousedown', onClickOutside)
-    window.addEventListener('keydown', onEsc)
-    return () => {
-      document.removeEventListener('mousedown', onClickOutside)
-      window.removeEventListener('keydown', onEsc)
-    }
-  }, [menuOpen])
-
-  const copyField = async (text: string, label: string) => {
-    const ok = await copyPlainText(text)
-    if (ok) {
-      onNotify('ok', `已复制${label}`)
-    } else {
-      onNotify('danger', `复制${label}失败，请检查剪贴板权限`)
-    }
-    setMenuOpen(false)
+  const copyField = (text: string, label: string) => {
+    void copyPlainText(text).then((ok) => {
+      onNotify(
+        ok ? 'ok' : 'danger',
+        ok ? `已复制${label}` : `复制${label}失败，请检查剪贴板权限`
+      )
+    })
   }
 
   const preferredCli =
     service.equivalentCommands[isRunning ? 'restart' : 'start'] ??
     service.equivalentCommands.stop ??
     service.equivalentCommands.enable
+
+  const buildMenuEntries = (): ContextMenuEntry[] => {
+    const items: ContextMenuEntry[] = []
+
+    // 1. Lifecycle actions
+    if (!isRunning && service.capabilities.start) {
+      items.push({
+        id: 'start',
+        label: '启动服务',
+        icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        tone: 'ok',
+        shortcut: 'S',
+        disabled: isBusy,
+        onSelect: onStart
+      })
+    }
+    if (isRunning && service.capabilities.stop) {
+      items.push({
+        id: 'stop',
+        label: '停止服务',
+        icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        tone: 'danger',
+        shortcut: 'X',
+        disabled: isBusy,
+        onSelect: onStop
+      })
+    }
+    if (isRunning && service.capabilities.restart) {
+      items.push({
+        id: 'restart',
+        label: '重启服务',
+        icon: <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        shortcut: 'R',
+        disabled: isBusy,
+        onSelect: onRestart
+      })
+    }
+
+    // 2. Autostart + pin + timer
+    if (service.capabilities.toggleAutostart && !service.isProtected) {
+      items.push({
+        id: 'toggle-autostart',
+        label: autostartOn ? '关闭开机自启（保留配置）' : '开启开机自启',
+        icon: autostartOn ? (
+          <PowerOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ) : (
+          <Power className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ),
+        disabled: isBusy,
+        onSelect: () => onToggleAutostart(!autostartOn)
+      })
+    }
+
+    items.push({
+      id: 'toggle-pin',
+      label: pinned ? '取消托盘置顶' : '置顶到托盘常用服务',
+      icon: (
+        <Star
+          className="h-3.5 w-3.5"
+          strokeWidth={1.75}
+          fill={pinned ? 'currentColor' : 'none'}
+        />
+      ),
+      tone: pinned ? 'warn' : 'default',
+      onSelect: onTogglePin
+    })
+
+    if (service.capabilities.stop && !service.requiresElevation && onScheduleStop) {
+      items.push({ type: 'separator' })
+      if (hasActiveTimer && onCancelTimer) {
+        items.push({
+          id: 'cancel-timer',
+          label: '取消定时停止',
+          icon: <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          tone: 'warn',
+          onSelect: onCancelTimer
+        })
+      } else {
+        items.push(
+          {
+            id: 'timer-30',
+            label: '运行 30 分钟后自动停止',
+            icon: <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />,
+            disabled: isBusy,
+            onSelect: () => onScheduleStop(30)
+          },
+          {
+            id: 'timer-120',
+            label: '运行 2 小时后自动停止',
+            icon: <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />,
+            disabled: isBusy,
+            onSelect: () => onScheduleStop(120)
+          }
+        )
+      }
+    }
+
+    // 3. Inspection & navigation
+    items.push({ type: 'separator' })
+    if (service.capabilities.viewLogs) {
+      items.push({
+        id: 'logs',
+        label: '查看实时日志',
+        icon: <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onOpenLogs
+      })
+    }
+    if (httpPort !== undefined) {
+      items.push({
+        id: 'open-port',
+        label: `浏览器打开 :${httpPort}`,
+        icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () => onOpenPort(httpPort)
+      })
+    }
+    if (service.configPath && service.kind !== 'docker') {
+      items.push({
+        id: 'reveal',
+        label: REVEAL_IN_FM_LABEL,
+        icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onRevealConfig
+      })
+    }
+
+    // 4. Copy helpers
+    items.push({ type: 'separator' })
+    items.push({
+      id: 'copy-label',
+      label: '复制服务标识',
+      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+      onSelect: () => copyField(service.label, '服务标识')
+    })
+    if (service.pid !== null) {
+      items.push({
+        id: 'copy-pid',
+        label: `复制 PID ${service.pid}`,
+        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () => copyField(String(service.pid), `PID ${service.pid}`)
+      })
+    }
+    if (service.configPath) {
+      items.push({
+        id: 'copy-path',
+        label: '复制配置路径',
+        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () => copyField(service.configPath, '配置路径')
+      })
+    }
+    if (preferredCli) {
+      items.push({
+        id: 'copy-cli',
+        label: '复制等价命令',
+        icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () => copyField(preferredCli, '等价终端命令')
+      })
+    }
+
+    // 5. Destructive (quarantined) action
+    if (service.capabilities.removeConfig && !service.isProtected) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'remove-config',
+          label: '移除自启配置（移入隔离箱）',
+          icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          tone: 'danger',
+          disabled: isBusy,
+          onSelect: onRemoveConfig
+        }
+      )
+    }
+
+    return items
+  }
 
   const switchTooltip = service.isProtected
     ? '系统保护项，禁止修改自启状态'
@@ -144,6 +304,10 @@ export function ServiceRow({
       data-ctx-label="服务标识"
       data-ctx-path={service.configPath}
       onClick={onSelect}
+      onContextMenu={(e) => {
+        onSelect()
+        openContextMenu(e, buildMenuEntries())
+      }}
       className={`group relative flex min-h-11 cursor-pointer items-center gap-2 px-2.5 py-1.5 transition-colors ${
         selected ? 'mg-row-selected' : 'hover:bg-hover'
       }`}
@@ -281,158 +445,22 @@ export function ServiceRow({
           </>
         )}
 
-        {/* Overflow menu */}
-        <div ref={menuRef} className="relative">
-          <IconButton
-            label={`更多操作 ${service.displayName}`}
-            onClick={() => setMenuOpen((v) => !v)}
-          >
-            <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </IconButton>
-          {menuOpen && (
-            <div
-              role="menu"
-              className="mg-popover-menu absolute right-0 top-7 z-popover w-52 py-1 text-xs"
-            >
-              {service.capabilities.viewLogs && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenLogs()
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-                >
-                  <FileText className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                  查看实时日志
-                </button>
-              )}
-              {service.configPath && service.kind !== 'docker' && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onRevealConfig()
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-                >
-                  <FolderOpen className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                  {REVEAL_IN_FM_LABEL}
-                </button>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => void copyField(service.label, '服务标识')}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-              >
-                <Copy className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                复制服务标识
-              </button>
-              {service.configPath && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void copyField(service.configPath, '配置路径')}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-                >
-                  <Copy className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                  复制配置路径
-                </button>
-              )}
-              {preferredCli && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void copyField(preferredCli, '等价终端命令')}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-                >
-                  <Terminal className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                  复制等价命令
-                </button>
-              )}
-              {httpPort !== undefined && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onOpenPort(httpPort)
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-                >
-                  <Globe className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                  浏览器打开 :{httpPort}
-                </button>
-              )}
-              {service.capabilities.stop && onScheduleStop && (
-                <>
-                  <div className="my-1 border-t border-line-hairline" />
-                  {timerDeadline && onCancelTimer ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false)
-                        onCancelTimer()
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-warn hover:bg-hover"
-                    >
-                      <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      取消定时停止
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMenuOpen(false)
-                          onScheduleStop(30)
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-                      >
-                        <Clock className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                        运行 30 分钟后自动停止
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMenuOpen(false)
-                          onScheduleStop(120)
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-hover"
-                      >
-                        <Clock className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                        运行 2 小时后自动停止
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
-              {service.capabilities.removeConfig && !service.isProtected && (
-                <>
-                  <div className="my-1 border-t border-line-hairline" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onRemoveConfig()
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-danger hover:bg-danger-soft"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    移除自启配置（移入隔离箱）
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+        {/* Overflow menu (reuses unified viewport-clamped context menu) */}
+        <IconButton
+          label={`更多操作 ${service.displayName}`}
+          data-menu-anchor={`svc-row-${service.id}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            onSelect()
+            const rect = e.currentTarget.getBoundingClientRect()
+            openContextMenuAt(rect.right, rect.bottom + 4, buildMenuEntries(), {
+              alignRight: true,
+              anchorId: `svc-row-${service.id}`
+            })
+          }}
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </IconButton>
       </div>
     </div>
   )

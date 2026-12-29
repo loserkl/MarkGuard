@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpDown,
+  Copy,
+  FolderOpen,
   FolderPlus,
   Layers,
   LogIn,
@@ -14,7 +16,7 @@ import {
   X
 } from 'lucide-react'
 import { extractErrorMessage, guardApi } from '../../lib/api'
-import { IS_MAC } from '../../lib/platform'
+import { copyPlainText, IS_MAC, REVEAL_IN_FM_LABEL } from '../../lib/platform'
 import { useListKeyboardNav } from '../../hooks/useKeyboardNav'
 import type {
   LoginItemEntry,
@@ -26,6 +28,7 @@ import type {
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { ConfirmDialog } from '../../ui/ConfirmDialog'
+import { openContextMenu } from '../../ui/ContextMenu'
 import { DropdownSelect } from '../../ui/DropdownSelect'
 import { EmptyState } from '../../ui/EmptyState'
 import { IconButton } from '../../ui/IconButton'
@@ -246,7 +249,7 @@ export function ServicesTab({
       ) {
         return
       }
-      if (document.querySelector('[role="dialog"]')) { return }
+      if (document.querySelector('[role="dialog"], [role="menu"]')) { return }
       if (!activeService) { return }
 
       const lower = e.key.toLowerCase()
@@ -483,7 +486,49 @@ export function ServicesTab({
                   {loginItems.map((li) => (
                     <div
                       key={li.name}
-                      className="flex items-center justify-between gap-2 px-2 py-1"
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          ...(li.path
+                            ? [
+                                {
+                                  id: 'reveal',
+                                  label: REVEAL_IN_FM_LABEL,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(li.path!)
+                                },
+                                {
+                                  id: 'copy-path',
+                                  label: '复制路径',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => {
+                                    void copyPlainText(li.path!).then((ok) =>
+                                      onNotify(ok ? 'ok' : 'danger', ok ? '已复制登录项路径' : '复制失败')
+                                    )
+                                  }
+                                }
+                              ]
+                            : []),
+                          {
+                            id: 'copy-name',
+                            label: '复制名称',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => {
+                              void copyPlainText(li.name).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制登录项名称' : '复制失败')
+                              )
+                            }
+                          },
+                          { type: 'separator' },
+                          {
+                            id: 'remove',
+                            label: '从登录项中移除',
+                            icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'danger',
+                            onSelect: () => void handleRemoveLoginItem(li.name)
+                          }
+                        ])
+                      }
+                      className="flex items-center justify-between gap-2 px-2 py-1 hover:bg-hover transition-colors"
                     >
                       <div className="min-w-0">
                         <span className="font-medium text-ink-primary">{li.name}</span>
@@ -558,6 +603,36 @@ export function ServicesTab({
               {serviceGroups.map((g) => (
                 <div
                   key={g.id}
+                  onContextMenu={(e) =>
+                    openContextMenu(e, [
+                      {
+                        id: 'start-group',
+                        label: `一键启动服务组「${g.name}」`,
+                        icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        tone: 'ok',
+                        onSelect: () => void handleRunGroup(g, 'start')
+                      },
+                      {
+                        id: 'stop-group',
+                        label: `逆序停止服务组「${g.name}」`,
+                        icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        tone: 'danger',
+                        onSelect: () => void handleRunGroup(g, 'stop')
+                      },
+                      ...(onSaveServiceGroups
+                        ? [
+                            { type: 'separator' as const },
+                            {
+                              id: 'delete-group',
+                              label: '删除此服务组',
+                              icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'danger' as const,
+                              onSelect: () => handleDeleteGroup(g.id)
+                            }
+                          ]
+                        : [])
+                    ])
+                  }
                   className="inline-flex items-center gap-1 rounded-sm border border-line bg-window px-2 py-0.5 text-2xs"
                 >
                   <span className="font-medium text-ink-primary">{g.name}</span>

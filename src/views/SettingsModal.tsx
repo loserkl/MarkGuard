@@ -3,6 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import {
   Bell,
   CheckCircle2,
+  Copy,
   Database,
   Download,
   Eye,
@@ -18,7 +19,7 @@ import {
   X
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
-import { formatGlobalHotkeyLabel, OPEN_IN_FM_LABEL } from '../lib/platform'
+import { copyPlainText, formatGlobalHotkeyLabel, OPEN_IN_FM_LABEL } from '../lib/platform'
 import type {
   AppPreferences,
   HotUpdateCheckResult,
@@ -29,6 +30,7 @@ import type {
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { openContextMenu } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { IconButton } from '../ui/IconButton'
 import { Switch } from '../ui/Switch'
@@ -640,7 +642,31 @@ export function SettingsModal({
                           {prefs.trustedLabels.map((label) => (
                             <div
                               key={label}
-                              className="flex items-center justify-between gap-2 py-1.5 text-2xs"
+                              onContextMenu={(e) =>
+                                openContextMenu(e, [
+                                  {
+                                    id: 'copy-trusted-label',
+                                    label: '复制白名单标识',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyPlainText(label).then((ok) =>
+                                        onNotify(
+                                          ok ? 'ok' : 'danger',
+                                          ok ? '已复制白名单标识' : '复制失败'
+                                        )
+                                      )
+                                  },
+                                  { type: 'separator' },
+                                  {
+                                    id: 'remove-trusted-label',
+                                    label: '移出信任白名单',
+                                    icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'danger',
+                                    onSelect: () => removeTrustedLabel(label)
+                                  }
+                                ])
+                              }
+                              className="flex items-center justify-between gap-2 py-1.5 text-2xs hover:bg-hover transition-colors"
                             >
                               <span className="truncate font-mono-code text-ink-secondary">
                                 {label}

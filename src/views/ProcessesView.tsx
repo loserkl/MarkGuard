@@ -6,6 +6,7 @@ import {
   Copy,
   Cpu,
   FolderOpen,
+  Globe,
   HardDrive,
   Info,
   Layers,
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   RotateCw,
   Search,
+  Server,
   Snowflake,
   Square,
   Tag
@@ -51,6 +53,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
@@ -424,12 +427,16 @@ export function ProcessesView({
     enabled: tab === 'ports'
   })
 
-  const copyValue = async (key: string, value: string) => {
+  const copyValue = async (key: string, value: string, label?: string) => {
     const ok = await copyPlainText(value)
     if (!ok) {
+      onNotify('danger', label ? `复制${label}失败，请检查剪贴板权限` : '复制失败，请检查剪贴板权限')
       return
     }
     setCopiedKey(key)
+    if (label) {
+      onNotify('ok', `已复制${label}`)
+    }
     window.setTimeout(() => setCopiedKey(null), 1500)
   }
 
@@ -763,6 +770,249 @@ export function ProcessesView({
                                 data-ctx-path={group.bundlePath || group.processes[0]?.exePath || ''}
                                 data-composite-row="true"
                                 onClick={() => setSelectedGroupId(group.groupId)}
+                                onContextMenu={(e) => {
+                                  setSelectedGroupId(group.groupId)
+                                  const mainProc = group.processes[0]
+                                  const revealPath = group.bundlePath || mainProc?.exePath || ''
+                                  const items: ContextMenuEntry[] = []
+
+                                  if (group.serviceId) {
+                                    if (onOpenService) {
+                                      items.push({
+                                        id: 'open-service',
+                                        label: '前往托管服务管理',
+                                        icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'accent',
+                                        onSelect: () => onOpenService(group.serviceId!)
+                                      })
+                                    }
+                                    if (onRunServiceAction && !group.isProtected) {
+                                      items.push(
+                                        {
+                                          id: 'restart-service',
+                                          label: '重启托管服务',
+                                          icon: <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                          onSelect: () =>
+                                            void onRunServiceAction(group.serviceId!, 'restart')
+                                        },
+                                        {
+                                          id: 'stop-service',
+                                          label: '停止托管服务',
+                                          icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                          tone: 'danger',
+                                          onSelect: () => {
+                                            if (group.serviceKeepAlive) {
+                                              setConfirmTarget({
+                                                pid: mainProc?.pid ?? 0,
+                                                pids: group.pids,
+                                                name: group.displayName,
+                                                force: false,
+                                                serviceId: group.serviceId,
+                                                serviceKeepAlive: true
+                                              })
+                                            } else {
+                                              void onRunServiceAction(group.serviceId!, 'stop')
+                                            }
+                                          }
+                                        }
+                                      )
+                                    }
+                                    items.push({ type: 'separator' })
+                                  }
+
+                                  if (!group.isProtected) {
+                                    if (IS_MAC && onSuspendAppGroup) {
+                                      items.push({
+                                        id: 'suspend-group',
+                                        label: group.isSuspended ? '恢复运行' : '冻结暂停进程',
+                                        icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: group.isSuspended ? 'ok' : 'default',
+                                        disabled: busySuspend,
+                                        onSelect: () => {
+                                          void (async () => {
+                                            setBusySuspend(true)
+                                            try {
+                                              await onSuspendAppGroup(
+                                                group.displayName,
+                                                group.pids,
+                                                !group.isSuspended
+                                              )
+                                            } finally {
+                                              setBusySuspend(false)
+                                            }
+                                          })()
+                                        }
+                                      })
+                                    }
+                                    if (group.bundlePath && group.bundlePath.endsWith('.app')) {
+                                      items.push({
+                                        id: 'restart-app',
+                                        label: '重启应用',
+                                        icon: <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () => {
+                                          void (async () => {
+                                            const bundle = group.bundlePath ?? ''
+                                            const res = await onStopAppGroup(
+                                              group.displayName,
+                                              group.pids,
+                                              false,
+                                              true
+                                            )
+                                            if (!res || res.ok) {
+                                              window.setTimeout(() => onOpenAppBundle(bundle), 650)
+                                              onNotify('ok', `正在重启「${group.displayName}」…`)
+                                            } else {
+                                              onNotify('danger', res.error ?? '退出应用失败，无法重启')
+                                            }
+                                          })()
+                                        }
+                                      })
+                                    }
+                                    if (
+                                      IS_MAC &&
+                                      onRegisterAsService &&
+                                      !group.serviceId &&
+                                      mainProc?.exePath
+                                    ) {
+                                      items.push({
+                                        id: 'register-service',
+                                        label: '注册为本机后台服务',
+                                        icon: <PlusCircle className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'accent',
+                                        onSelect: () => {
+                                          const sanitizedName =
+                                            group.displayName
+                                              .toLowerCase()
+                                              .replace(/[^a-z0-9._-]+/g, '-')
+                                              .replace(/^-+|-+$/g, '') || 'custom-service'
+                                          const rawCmd = (mainProc.command ?? '').trim()
+                                          let extraArgs = ''
+                                          if (mainProc.exePath && rawCmd.startsWith(mainProc.exePath)) {
+                                            extraArgs = rawCmd.slice(mainProc.exePath.length).trim()
+                                          } else {
+                                            const parts = rawCmd ? rawCmd.split(/\s+/) : []
+                                            extraArgs = parts.length > 1 ? parts.slice(1).join(' ') : ''
+                                          }
+                                          setRegisterDraft({
+                                            name: sanitizedName.slice(0, 48),
+                                            program: mainProc.exePath,
+                                            argsText: extraArgs,
+                                            workingDir:
+                                              activeGroup?.groupId === group.groupId
+                                                ? (procDetails?.workingDir ?? '')
+                                                : '',
+                                            runAtLoad: true,
+                                            keepAlive: true
+                                          })
+                                        }
+                                      })
+                                    }
+                                    items.push({ type: 'separator' })
+                                  }
+
+                                  if (revealPath) {
+                                    items.push({
+                                      id: 'reveal-proc',
+                                      label: REVEAL_IN_FM_LABEL,
+                                      icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () => onRevealPath(revealPath)
+                                    })
+                                  }
+                                  if (mainProc) {
+                                    items.push({
+                                      id: 'copy-pid',
+                                      label: `复制主 PID ${mainProc.pid}`,
+                                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyValue(
+                                          `ctx-pid-${mainProc.pid}`,
+                                          String(mainProc.pid),
+                                          `PID ${mainProc.pid}`
+                                        )
+                                    })
+                                  }
+                                  if (group.pids.length > 1) {
+                                    items.push({
+                                      id: 'copy-all-pids',
+                                      label: `复制全部 PID (${group.pids.length})`,
+                                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyValue(
+                                          'ctx-all-pids',
+                                          group.pids.join(', '),
+                                          '全部 PID'
+                                        )
+                                    })
+                                  }
+                                  if (revealPath) {
+                                    items.push({
+                                      id: 'copy-path',
+                                      label: '复制程序路径',
+                                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyValue('ctx-proc-path', revealPath, '程序路径')
+                                    })
+                                  }
+                                  items.push({
+                                    id: 'copy-diag',
+                                    label: '复制诊断摘要',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyValue(
+                                        'ctx-proc-diag',
+                                        [
+                                          `应用: ${group.displayName}`,
+                                          `分类: ${group.category}`,
+                                          `进程数: ${group.processCount}`,
+                                          `物理内存: ${formatBytes(group.totalMemoryBytes)}`,
+                                          `CPU: ${formatPercent(group.totalCpuPercent)}`,
+                                          `路径: ${revealPath || '—'}`,
+                                          `参数: ${mainProc?.command || '—'}`
+                                        ].join('\n'),
+                                        '诊断摘要'
+                                      )
+                                  })
+
+                                  if (!group.isProtected && group.pids.length > 0) {
+                                    items.push(
+                                      { type: 'separator' },
+                                      {
+                                        id: 'quit-group',
+                                        label:
+                                          group.processCount > 1
+                                            ? `温和退出全部 (${group.processCount})`
+                                            : '温和退出进程',
+                                        icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'warn',
+                                        onSelect: () =>
+                                          setConfirmTarget({
+                                            pid: mainProc?.pid ?? 0,
+                                            pids: group.pids,
+                                            name: group.displayName,
+                                            force: false,
+                                            serviceId: group.serviceId,
+                                            serviceKeepAlive: group.serviceKeepAlive
+                                          })
+                                      },
+                                      {
+                                        id: 'kill-group',
+                                        label: '强制结束进程',
+                                        icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'danger',
+                                        onSelect: () =>
+                                          setConfirmTarget({
+                                            pid: mainProc?.pid ?? 0,
+                                            pids: group.pids,
+                                            name: group.displayName,
+                                            force: true,
+                                            serviceId: group.serviceId,
+                                            serviceKeepAlive: group.serviceKeepAlive
+                                          })
+                                      }
+                                    )
+                                  }
+                                  openContextMenu(e, items)
+                                }}
                                 className={`mg-grid-proc h-9 cursor-pointer px-2.5 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
@@ -889,6 +1139,170 @@ export function ProcessesView({
                             data-ctx-path={item.exePath || ''}
                             data-composite-row="true"
                             onClick={() => setSelectedPortKey(key)}
+                            onContextMenu={(e) => {
+                              setSelectedPortKey(key)
+                              const matchedGroup = pidToGroupMap.get(item.pid)
+                              const isUdp = item.protocol.toUpperCase() === 'UDP'
+                              const items: ContextMenuEntry[] = []
+                              if (!isUdp) {
+                                items.push({
+                                  id: 'open-browser',
+                                  label: `浏览器打开 :${item.port}`,
+                                  icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'accent',
+                                  onSelect: () => void onOpenLocalPort(item.port)
+                                })
+                              }
+                              if (onDiagnosePort) {
+                                items.push({
+                                  id: 'diagnose-port',
+                                  label: `分流与端口诊断 :${item.port}`,
+                                  icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onDiagnosePort(item.port)
+                                })
+                              }
+                              if (matchedGroup) {
+                                items.push({
+                                  id: 'locate-app',
+                                  label: `定位所属应用 (${matchedGroup.displayName})`,
+                                  icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => {
+                                    setQuery('')
+                                    setBucketFilter('all')
+                                    setTab('apps')
+                                    setSelectedGroupId(matchedGroup.groupId)
+                                  }
+                                })
+                              }
+                              if (item.serviceId) {
+                                items.push({ type: 'separator' })
+                                if (onOpenService) {
+                                  items.push({
+                                    id: 'open-svc',
+                                    label: '前往托管服务管理',
+                                    icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => onOpenService(item.serviceId!)
+                                  })
+                                }
+                                if (onRunServiceAction && !item.isProtected) {
+                                  items.push(
+                                    {
+                                      id: 'restart-svc',
+                                      label: '重启托管服务',
+                                      icon: <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void onRunServiceAction(item.serviceId!, 'restart')
+                                    },
+                                    {
+                                      id: 'stop-svc',
+                                      label: '停止托管服务',
+                                      icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      tone: 'danger',
+                                      onSelect: () => {
+                                        if (item.serviceKeepAlive) {
+                                          setConfirmTarget({
+                                            pid: item.pid,
+                                            name: `${item.processName} (:${item.port})`,
+                                            force: false,
+                                            serviceId: item.serviceId,
+                                            serviceKeepAlive: true
+                                          })
+                                        } else {
+                                          void onRunServiceAction(item.serviceId!, 'stop')
+                                        }
+                                      }
+                                    }
+                                  )
+                                }
+                              }
+                              items.push({ type: 'separator' })
+                              if (item.exePath) {
+                                items.push({
+                                  id: 'reveal-port-exe',
+                                  label: REVEAL_IN_FM_LABEL,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(item.exePath)
+                                })
+                              }
+                              items.push(
+                                {
+                                  id: 'copy-url',
+                                  label: `复制地址 http://127.0.0.1:${item.port}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue(
+                                      'ctx-port-url',
+                                      `http://127.0.0.1:${item.port}`,
+                                      '本地地址'
+                                    )
+                                },
+                                {
+                                  id: 'copy-port',
+                                  label: `复制端口 ${item.port}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue(
+                                      'ctx-port-num',
+                                      String(item.port),
+                                      `端口 ${item.port}`
+                                    )
+                                },
+                                {
+                                  id: 'copy-pid',
+                                  label: `复制 PID ${item.pid}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue(
+                                      'ctx-port-pid',
+                                      String(item.pid),
+                                      `PID ${item.pid}`
+                                    )
+                                }
+                              )
+                              if (item.exePath) {
+                                items.push({
+                                  id: 'copy-exe',
+                                  label: '复制程序路径',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue('ctx-port-exe', item.exePath, '程序路径')
+                                })
+                              }
+                              if (!item.isProtected) {
+                                items.push(
+                                  { type: 'separator' },
+                                  {
+                                    id: 'release-port',
+                                    label: `释放端口 :${item.port}`,
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'warn',
+                                    onSelect: () =>
+                                      setConfirmTarget({
+                                        pid: item.pid,
+                                        name: `${item.processName} (:${item.port})`,
+                                        force: false,
+                                        serviceId: item.serviceId,
+                                        serviceKeepAlive: item.serviceKeepAlive
+                                      })
+                                  },
+                                  {
+                                    id: 'force-release-port',
+                                    label: `强制释放端口 :${item.port}`,
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'danger',
+                                    onSelect: () =>
+                                      setConfirmTarget({
+                                        pid: item.pid,
+                                        name: `${item.processName} (:${item.port})`,
+                                        force: true,
+                                        serviceId: item.serviceId,
+                                        serviceKeepAlive: item.serviceKeepAlive
+                                      })
+                                  }
+                                )
+                              }
+                              openContextMenu(e, items)
+                            }}
                             className={`mg-grid-port h-9 cursor-pointer px-2.5 text-xs transition-colors ${
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
@@ -967,6 +1381,76 @@ export function ProcessesView({
                   return (
                     <div
                       key={`${s.pid}-${s.assertionType}-${s.reason}`}
+                      onContextMenu={(e) => {
+                        const items: ContextMenuEntry[] = []
+                        if (matchedGroup) {
+                          items.push({
+                            id: 'locate-sleep-app',
+                            label: `定位所属应用 (${matchedGroup.displayName})`,
+                            icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => {
+                              setQuery('')
+                              setTab('apps')
+                              setBucketFilter('all')
+                              setSelectedGroupId(matchedGroup.groupId)
+                            }
+                          })
+                        }
+                        items.push(
+                          {
+                            id: 'copy-sleep-pid',
+                            label: `复制 PID ${s.pid}`,
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyValue(`sleep-pid-${s.pid}`, String(s.pid), `PID ${s.pid}`)
+                          },
+                          {
+                            id: 'copy-sleep-reason',
+                            label: '复制休眠锁原因',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyValue(
+                                `sleep-reason-${s.pid}`,
+                                `${s.processName} (PID ${s.pid}) [${s.assertionType}]: ${s.reason}`,
+                                '休眠锁原因'
+                              )
+                          }
+                        )
+                        if (!isProt) {
+                          items.push(
+                            { type: 'separator' },
+                            {
+                              id: 'quit-sleep',
+                              label: '温和退出进程',
+                              icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'warn',
+                              onSelect: () =>
+                                setConfirmTarget({
+                                  pid: s.pid,
+                                  name: s.processName,
+                                  force: false,
+                                  serviceId: matchedGroup?.serviceId,
+                                  serviceKeepAlive: matchedGroup?.serviceKeepAlive
+                                })
+                            },
+                            {
+                              id: 'kill-sleep',
+                              label: '强制结束进程',
+                              icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'danger',
+                              onSelect: () =>
+                                setConfirmTarget({
+                                  pid: s.pid,
+                                  name: s.processName,
+                                  force: true,
+                                  serviceId: matchedGroup?.serviceId,
+                                  serviceKeepAlive: matchedGroup?.serviceKeepAlive
+                                })
+                            }
+                          )
+                        }
+                        openContextMenu(e, items)
+                      }}
                       className="flex items-center justify-between gap-3 px-2.5 py-2 hover:bg-hover transition-colors"
                     >
                       <div className="min-w-0">
@@ -1268,6 +1752,55 @@ export function ProcessesView({
                               {groupPorts.slice(0, 6).map((p) => (
                                 <div
                                   key={`${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`}
+                                  onContextMenu={(e) =>
+                                    openContextMenu(e, [
+                                      ...(p.protocol.toUpperCase() !== 'UDP'
+                                        ? [
+                                            {
+                                              id: 'open-drawer-port',
+                                              label: `浏览器打开 :${p.port}`,
+                                              icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                              onSelect: () => void onOpenLocalPort(p.port)
+                                            }
+                                          ]
+                                        : []),
+                                      {
+                                        id: 'jump-port-tab',
+                                        label: '在端口页查看详情',
+                                        icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () => {
+                                          setQuery('')
+                                          setPortFilter('all')
+                                          setPortProto('all')
+                                          setTab('ports')
+                                          setSelectedPortKey(
+                                            `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`
+                                          )
+                                        }
+                                      },
+                                      ...(onDiagnosePort
+                                        ? [
+                                            {
+                                              id: 'diag-drawer-port',
+                                              label: `分流诊断 :${p.port}`,
+                                              icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                              onSelect: () => onDiagnosePort(p.port)
+                                            }
+                                          ]
+                                        : []),
+                                      {
+                                        id: 'copy-drawer-port',
+                                        label: `复制地址 http://127.0.0.1:${p.port}`,
+                                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () =>
+                                          void copyValue(
+                                            `drawer-port-${p.port}`,
+                                            `http://127.0.0.1:${p.port}`,
+                                            '本地地址'
+                                          )
+                                      }
+                                    ])
+                                  }
                                   className="flex items-center justify-between gap-2 py-1.5 text-2xs"
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0">
@@ -1481,7 +2014,78 @@ export function ProcessesView({
                             ? (proc.memoryBytes / activeGroup.totalMemoryBytes) * 100
                             : 0
                         return (
-                          <div key={proc.pid} className="space-y-1 py-2 text-2xs">
+                          <div
+                            key={proc.pid}
+                            onContextMenu={(e) => {
+                              const items: ContextMenuEntry[] = [
+                                {
+                                  id: 'copy-child-pid',
+                                  label: `复制 PID ${proc.pid}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue(
+                                      `pid-${proc.pid}`,
+                                      String(proc.pid),
+                                      `PID ${proc.pid}`
+                                    )
+                                }
+                              ]
+                              if (proc.command) {
+                                items.push({
+                                  id: 'copy-child-cmd',
+                                  label: '复制启动命令',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue(`cmd-${proc.pid}`, proc.command, '启动命令')
+                                })
+                              }
+                              if (proc.exePath) {
+                                items.push({
+                                  id: 'reveal-child',
+                                  label: REVEAL_IN_FM_LABEL,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(proc.exePath)
+                                })
+                              }
+                              if (!proc.isProtected) {
+                                items.push(
+                                  { type: 'separator' },
+                                  {
+                                    id: 'quit-child',
+                                    label: `温和退出 PID ${proc.pid}`,
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'warn',
+                                    onSelect: () =>
+                                      setConfirmTarget({
+                                        pid: proc.pid,
+                                        name: `${proc.name} (PID ${proc.pid})`,
+                                        force: false,
+                                        serviceId: proc.serviceId ?? activeGroup.serviceId,
+                                        serviceKeepAlive:
+                                          proc.serviceKeepAlive ?? activeGroup.serviceKeepAlive
+                                      })
+                                  },
+                                  {
+                                    id: 'kill-child',
+                                    label: `强制结束 PID ${proc.pid}`,
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'danger',
+                                    onSelect: () =>
+                                      setConfirmTarget({
+                                        pid: proc.pid,
+                                        name: `${proc.name} (PID ${proc.pid})`,
+                                        force: true,
+                                        serviceId: proc.serviceId ?? activeGroup.serviceId,
+                                        serviceKeepAlive:
+                                          proc.serviceKeepAlive ?? activeGroup.serviceKeepAlive
+                                      })
+                                  }
+                                )
+                              }
+                              openContextMenu(e, items)
+                            }}
+                            className="space-y-1 py-2 text-2xs"
+                          >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0">
                                 <button

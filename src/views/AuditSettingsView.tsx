@@ -4,6 +4,7 @@ import {
   Bell,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronRight,
   Clock,
   Copy,
@@ -20,7 +21,12 @@ import {
   Trash2
 } from 'lucide-react'
 import { formatBytes, formatTimeShort } from '../lib/format'
-import { copyPlainText, FILE_MANAGER_LABEL, REVEAL_SHORT_LABEL } from '../lib/platform'
+import {
+  copyPlainText,
+  FILE_MANAGER_LABEL,
+  REVEAL_IN_FM_LABEL,
+  REVEAL_SHORT_LABEL
+} from '../lib/platform'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import { serviceActionLabel } from './startup/serviceUtils'
 import type {
@@ -33,6 +39,7 @@ import type {
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
@@ -166,6 +173,8 @@ export function AuditSettingsView({
         window.setTimeout(() => {
           setCopiedKey((cur) => (cur === key ? null : cur))
         }, 1400)
+      } else {
+        onNotify('danger', '复制失败，请检查剪贴板权限')
       }
     })
   }
@@ -721,6 +730,81 @@ export function AuditSettingsView({
                             data-row-id={rec.id}
                             data-composite-row="true"
                             onClick={() => setActiveRecordId(rec.id)}
+                            onContextMenu={(e) => {
+                              setActiveRecordId(rec.id)
+                              const items: ContextMenuEntry[] = []
+                              if (rec.status === 'quarantined') {
+                                items.push(
+                                  {
+                                    id: 'restore-rec',
+                                    label: '恢复原位',
+                                    icon: <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'ok',
+                                    disabled: busyId === rec.id,
+                                    onSelect: () => void handleRestore(rec.id)
+                                  },
+                                  {
+                                    id: 'toggle-rec-check',
+                                    label: selectedIds[rec.id] ? '取消批量勾选' : '勾选加入批量操作',
+                                    icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      setSelectedIds((prev) => ({
+                                        ...prev,
+                                        [rec.id]: !prev[rec.id]
+                                      }))
+                                  },
+                                  { type: 'separator' }
+                                )
+                              }
+                              if (rec.originalPath) {
+                                items.push({
+                                  id: 'reveal-orig',
+                                  label: `${REVEAL_IN_FM_LABEL}（原路径）`,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(rec.originalPath)
+                                })
+                              }
+                              if (rec.quarantinePath && rec.status === 'quarantined') {
+                                items.push({
+                                  id: 'reveal-quarantine',
+                                  label: `${REVEAL_IN_FM_LABEL}（隔离快照）`,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(rec.quarantinePath)
+                                })
+                              }
+                              if (rec.originalPath) {
+                                items.push({
+                                  id: 'copy-orig',
+                                  label: '复制原始路径',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    copyValue(`ctx-orig-${rec.id}`, rec.originalPath, '已复制原始路径')
+                                })
+                              }
+                              if (rec.sha256) {
+                                items.push({
+                                  id: 'copy-sha',
+                                  label: '复制 SHA-256 校验值',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    copyValue(`ctx-sha-${rec.id}`, rec.sha256 ?? '', '已复制 SHA-256 校验值')
+                                })
+                              }
+                              if (rec.status === 'quarantined') {
+                                items.push(
+                                  { type: 'separator' },
+                                  {
+                                    id: 'purge-rec',
+                                    label: '永久删除（不可恢复）',
+                                    icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'danger',
+                                    disabled: busyId === rec.id,
+                                    onSelect: () => setPurgeTarget(rec)
+                                  }
+                                )
+                              }
+                              openContextMenu(e, items)
+                            }}
                             className={`grid grid-cols-[minmax(0,1fr)_96px_88px_132px] items-center gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
                               isSelected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
@@ -842,6 +926,94 @@ export function AuditSettingsView({
                             data-row-id={ev.id}
                             data-composite-row="true"
                             onClick={() => setActiveEventId(ev.id)}
+                            onContextMenu={(e) => {
+                              setActiveEventId(ev.id)
+                              const canJumpStartup =
+                                (ev.eventType === 'new_startup_item' ||
+                                  ev.eventType === 'modified_startup_item' ||
+                                  ev.eventType === 'service_unexpected_stop' ||
+                                  ev.eventType === 'service_crash_loop' ||
+                                  ev.eventType === 'service_timer_stopped') &&
+                                !!ev.targetId
+                              const jumpView: NavView | null =
+                                ev.eventType === 'health_low_disk'
+                                  ? 'storage'
+                                  : ev.eventType === 'health_memory_pressure'
+                                    ? 'processes'
+                                    : ev.eventType === 'health_low_battery' ||
+                                        ev.eventType === 'health_clamshell_low_battery'
+                                      ? 'battery'
+                                      : ev.eventType === 'high_upload_alert' ||
+                                          ev.eventType.startsWith('net_')
+                                        ? 'network'
+                                        : null
+                              const items: ContextMenuEntry[] = []
+                              if (!ev.dismissed) {
+                                items.push({
+                                  id: 'dismiss-ev',
+                                  label: '标记已读',
+                                  icon: <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'ok',
+                                  onSelect: () => void onDismissEvent(ev.id)
+                                })
+                              }
+                              if (canJumpStartup) {
+                                items.push({
+                                  id: 'jump-ev-svc',
+                                  label: '定位关联服务',
+                                  icon: <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'accent',
+                                  onSelect: () => onOpenStartupItem(ev.targetId ?? '')
+                                })
+                              } else if (ev.eventType === 'quarantine_aging') {
+                                items.push({
+                                  id: 'jump-ev-q',
+                                  label: '查看隔离箱暂存项',
+                                  icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'accent',
+                                  onSelect: () => {
+                                    setTab('rollback')
+                                    setStatusFilter('quarantined')
+                                  }
+                                })
+                              } else if (jumpView) {
+                                items.push({
+                                  id: 'jump-ev-view',
+                                  label: '前往对应模块处理',
+                                  icon: <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'accent',
+                                  onSelect: () => onNavigate(jumpView)
+                                })
+                              }
+                              items.push(
+                                { type: 'separator' },
+                                {
+                                  id: 'copy-ev',
+                                  label: '复制变更详情',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    copyValue(
+                                      `ctx-ev-${ev.id}`,
+                                      `${ev.title}\n${formatTimeShort(ev.createdAt)}\n${ev.detail}`,
+                                      '已复制变更详情'
+                                    )
+                                }
+                              )
+                              if (ev.targetId) {
+                                items.push({
+                                  id: 'copy-ev-target',
+                                  label: '复制关联标识',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    copyValue(
+                                      `ctx-ev-tid-${ev.id}`,
+                                      ev.targetId ?? '',
+                                      '已复制关联标识'
+                                    )
+                                })
+                              }
+                              openContextMenu(e, items)
+                            }}
                             className={`grid grid-cols-[minmax(0,1fr)_88px_92px] items-center gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
                               isSelected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
@@ -907,6 +1079,34 @@ export function AuditSettingsView({
                       {recentActivity.map((item) => (
                         <div
                           key={item.id}
+                          onContextMenu={(e) => {
+                            const items: ContextMenuEntry[] = []
+                            if (item.canUndo && item.rollbackId) {
+                              items.push(
+                                {
+                                  id: 'undo-act',
+                                  label: '撤销并恢复原状',
+                                  icon: <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'ok',
+                                  disabled: busyId === item.rollbackId,
+                                  onSelect: () => void handleRestore(item.rollbackId!)
+                                },
+                                { type: 'separator' }
+                              )
+                            }
+                            items.push({
+                              id: 'copy-act',
+                              label: '复制操作记录',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                copyValue(
+                                  `ctx-act-${item.id}`,
+                                  `[${formatTimeShort(item.ts)}] ${item.title} — ${item.detail}`,
+                                  '已复制操作记录'
+                                )
+                            })
+                            openContextMenu(e, items)
+                          }}
                           className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs hover:bg-hover transition-colors"
                         >
                           <div className="min-w-0">

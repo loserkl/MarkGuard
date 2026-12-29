@@ -39,7 +39,7 @@ import type {
   TelemetrySample,
   WeeklyNetworkStats
 } from './lib/types'
-import { GlobalContextMenu } from './ui/ContextMenu'
+import { closeContextMenu, GlobalContextMenu } from './ui/ContextMenu'
 import { ToastStack, type ToastAction, type ToastMessage } from './ui/Toast'
 import { TooltipProvider } from './ui/Tooltip'
 import { OverviewView } from './views/OverviewView'
@@ -219,6 +219,7 @@ export function App() {
   })
 
   const navigateTo = useCallback((next: NavView) => {
+    closeContextMenu()
     startTransition(() => {
       setView(next)
     })
@@ -365,6 +366,7 @@ export function App() {
   }, [])
 
   const openSettingsModal = useCallback(() => {
+    closeContextMenu()
     setSettingsOpen(true)
     void loadSettingsMeta()
   }, [loadSettingsMeta])
@@ -373,6 +375,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        closeContextMenu()
         setPaletteOpen((open) => {
           if (!open) { setPaletteQuery('') }
           return !open
@@ -1825,6 +1828,7 @@ export function App() {
                 onOpenServices={() => jumpToStartup(undefined, 'all', 'startup')}
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
                 onOpenSystemPane={handleOpenSystemPane}
+                onRevealPath={handleRevealPath}
                 onToggleKeepAwake={handleToggleOverviewKeepAwake}
                 onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
                 onNotify={notify}
@@ -1902,6 +1906,7 @@ export function App() {
                 onScanDuplicates={(scope, minMb) => void loadDuplicates(scope, minMb)}
                 onQuarantinePaths={handleQuarantineResidues}
                 onRevealPath={handleRevealPath}
+                onNotify={notify}
               />
             )}
             {view === 'toolbox' && (
@@ -1913,6 +1918,7 @@ export function App() {
                   void loadHardware()
                   void loadProcesses(true)
                 }}
+                onRevealPath={handleRevealPath}
                 onRunTool={handleRunLaptopTool}
                 onSetKeepAwake={handleSetKeepAwake}
                 onOpenPorts={jumpToPorts}

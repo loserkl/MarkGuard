@@ -6,10 +6,12 @@ import {
   BatteryMedium,
   ChevronRight,
   Coffee,
+  Copy,
   Cpu,
   Flame,
   Moon,
   ShieldCheck,
+  Square,
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatMinutesShort, formatPercent } from '../lib/format'
@@ -20,6 +22,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MercuryAreaChart, MicroBar, TwoToneBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { EmptyState } from '../ui/EmptyState'
 import { Switch } from '../ui/Switch'
 
@@ -70,7 +73,11 @@ export function BatteryView({
   const [awakeMode, setAwakeMode] = useState<'display' | 'system'>('display')
   const [chartTab, setChartTab] = useState<'power' | 'health'>('power')
   const [customMins, setCustomMins] = useState('90')
-  const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
+  const [stopTarget, setStopTarget] = useState<{
+    pid: number
+    name: string
+    kind: 'cpu' | 'sleep'
+  } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
 
   const handleLowPowerToggle = async (enabled: boolean) => {
@@ -729,6 +736,52 @@ export function BatteryView({
                     key={app.groupId}
                     data-composite-row="true"
                     onClick={() => onOpenApp(app.groupId)}
+                    onContextMenu={(e) => {
+                      const mainPid = app.processes[0]?.pid
+                      const items: ContextMenuEntry[] = [
+                        {
+                          id: 'locate-cpu-app',
+                          label: '在运行页定位应用',
+                          icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: 'accent',
+                          onSelect: () => onOpenApp(app.groupId)
+                        },
+                        {
+                          id: 'copy-cpu-name',
+                          label: '复制应用名称',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(app.displayName).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制应用名称' : '复制失败')
+                            )
+                        }
+                      ]
+                      if (mainPid) {
+                        items.push({
+                          id: 'copy-cpu-pid',
+                          label: `复制主 PID ${mainPid}`,
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(String(mainPid)).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${mainPid}` : '复制失败')
+                            )
+                        })
+                      }
+                      if (!app.isProtected && mainPid) {
+                        items.push(
+                          { type: 'separator' },
+                          {
+                            id: 'stop-cpu-app',
+                            label: `温和退出进程 (PID ${mainPid})`,
+                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'danger',
+                            onSelect: () =>
+                              setStopTarget({ pid: mainPid, name: app.displayName, kind: 'cpu' })
+                          }
+                        )
+                      }
+                      openContextMenu(e, items)
+                    }}
                     className="flex cursor-pointer items-center justify-between gap-2.5 px-3 py-2 hover:bg-hover transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -815,6 +868,54 @@ export function BatteryView({
                 return (
                   <div
                     key={`${s.pid}-${s.assertionType}-${s.reason}`}
+                    onContextMenu={(e) => {
+                      const items: ContextMenuEntry[] = []
+                      if (groupId) {
+                        items.push({
+                          id: 'locate-sleep',
+                          label: '在运行页定位进程',
+                          icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: 'accent',
+                          onSelect: () => onOpenApp(groupId)
+                        })
+                      }
+                      items.push(
+                        {
+                          id: 'copy-sleep-pid',
+                          label: `复制 PID ${s.pid}`,
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(String(s.pid)).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${s.pid}` : '复制失败')
+                            )
+                        },
+                        {
+                          id: 'copy-sleep-reason',
+                          label: '复制休眠锁详情',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(
+                              `${s.processName} (PID ${s.pid}) [${s.assertionType}]: ${s.reason}`
+                            ).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制休眠锁详情' : '复制失败')
+                            )
+                        }
+                      )
+                      if (!prot) {
+                        items.push(
+                          { type: 'separator' },
+                          {
+                            id: 'stop-sleep',
+                            label: '温和退出释放休眠锁',
+                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'danger',
+                            onSelect: () =>
+                              setStopTarget({ pid: s.pid, name: s.processName, kind: 'sleep' })
+                          }
+                        )
+                      }
+                      openContextMenu(e, items)
+                    }}
                     className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-hover transition-colors"
                   >
                     <div className="min-w-0">
@@ -840,7 +941,9 @@ export function BatteryView({
                         <Button
                           size="sm"
                           variant="danger"
-                          onClick={() => setStopTarget({ pid: s.pid, name: s.processName })}
+                          onClick={() =>
+                            setStopTarget({ pid: s.pid, name: s.processName, kind: 'sleep' })
+                          }
                         >
                           退出
                         </Button>
@@ -857,8 +960,16 @@ export function BatteryView({
 
       <ConfirmDialog
         open={!!stopTarget}
-        title="确认退出阻止休眠的进程"
-        description={`将向「${stopTarget?.name ?? ''}」(PID ${stopTarget?.pid ?? 0}) 发送常规退出信号以释放休眠锁。`}
+        title={
+          stopTarget?.kind === 'cpu'
+            ? '确认退出高负载进程'
+            : '确认退出阻止休眠的进程'
+        }
+        description={
+          stopTarget?.kind === 'cpu'
+            ? `将向「${stopTarget?.name ?? ''}」主进程 (PID ${stopTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM），请确认没有未保存的内容。`
+            : `将向「${stopTarget?.name ?? ''}」(PID ${stopTarget?.pid ?? 0}) 发送常规退出信号以释放休眠锁。`
+        }
         confirmLabel="退出进程"
         danger
         busy={busyStop}

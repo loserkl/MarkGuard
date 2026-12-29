@@ -8,6 +8,7 @@ import {
   Copy,
   Eye,
   FileCode2,
+  FolderOpen,
   Globe,
   HardDrive,
   Laptop,
@@ -26,11 +27,12 @@ import {
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs } from '../lib/format'
-import { copyPlainText } from '../lib/platform'
+import { copyPlainText, REVEAL_IN_FM_LABEL } from '../lib/platform'
 import type { HardwareProfile, ListeningPort } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { TwoToneBar } from '../ui/Charts'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { IconButton } from '../ui/IconButton'
 import { Switch } from '../ui/Switch'
@@ -47,6 +49,7 @@ interface ToolboxViewProps {
     mode: 'display' | 'system'
   ) => Promise<void>
   onOpenPorts?: (portKey?: string) => void
+  onRevealPath?: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
@@ -69,6 +72,7 @@ export function ToolboxView({
   onRunTool,
   onSetKeepAwake,
   onOpenPorts,
+  onRevealPath,
   onNotify
 }: ToolboxViewProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -302,7 +306,57 @@ export function ToolboxView({
                 </div>
                 <div className="space-y-1.5">
                   {profile.volumes.map((v) => (
-                    <div key={v.mountPoint} className="space-y-1 font-num">
+                    <div
+                      key={v.mountPoint}
+                      onContextMenu={(e) => {
+                        const items: ContextMenuEntry[] = []
+                        if (onRevealPath) {
+                          items.push({
+                            id: 'reveal-vol',
+                            label: REVEAL_IN_FM_LABEL,
+                            icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => onRevealPath(v.mountPoint)
+                          })
+                        }
+                        items.push(
+                          {
+                            id: 'copy-vol-path',
+                            label: `复制挂载路径 (${v.mountPoint})`,
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(v.mountPoint).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制挂载路径' : '复制失败')
+                              )
+                          },
+                          {
+                            id: 'copy-vol-info',
+                            label: '复制容量摘要',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(
+                                `${v.name} (${v.mountPoint})：可用 ${formatBytes(v.availableBytes)} / 共 ${formatBytes(v.totalBytes)}`
+                              ).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制容量摘要' : '复制失败')
+                              )
+                          }
+                        )
+                        if (!v.isInternal) {
+                          items.push(
+                            { type: 'separator' },
+                            {
+                              id: 'eject-vol',
+                              label: `安全推出「${v.name}」`,
+                              icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'warn',
+                              disabled: busyAction === 'eject_volume',
+                              onSelect: () => void execTool('eject_volume', undefined, v.mountPoint)
+                            }
+                          )
+                        }
+                        openContextMenu(e, items)
+                      }}
+                      className="space-y-1 font-num"
+                    >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-medium text-ink-primary truncate">{v.name}</span>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -337,7 +391,26 @@ export function ToolboxView({
                     {profile.peripherals.map((dev) => (
                       <div
                         key={dev.name}
-                        className="flex items-center justify-between gap-2 rounded-sm border border-line-hairline bg-chrome px-2.5 py-1.5 text-xs font-num"
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'copy-bt',
+                              label: '复制设备名称与电量',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyPlainText(`${dev.name}：${dev.batteryPercent}%`).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制外设电量信息' : '复制失败')
+                                )
+                            },
+                            {
+                              id: 'open-bt-pane',
+                              label: '打开系统蓝牙设置',
+                              icon: <Bluetooth className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => void execTool('open_system_pane', undefined, 'bluetooth')
+                            }
+                          ])
+                        }
+                        className="flex items-center justify-between gap-2 rounded-sm border border-line-hairline bg-chrome px-2.5 py-1.5 text-xs font-num hover:bg-hover transition-colors"
                       >
                         <span className="truncate font-medium text-ink-primary">{dev.name}</span>
                         <Badge
@@ -891,6 +964,60 @@ export function ToolboxView({
                         }
                       })
                     }
+                  }}
+                  onContextMenu={(e) => {
+                    const items: ContextMenuEntry[] = []
+                    if (hit && onOpenPorts) {
+                      items.push({
+                        id: 'locate-dev-port',
+                        label: `在端口页定位 :${slot.port} (${hit.processName})`,
+                        icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        tone: 'accent',
+                        onSelect: () => onOpenPorts(rowKey)
+                      })
+                    } else if (onOpenPorts) {
+                      items.push({
+                        id: 'open-all-ports',
+                        label: '查看全部监听端口',
+                        icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () => onOpenPorts()
+                      })
+                    }
+                    items.push(
+                      {
+                        id: 'copy-dev-addr',
+                        label: `复制地址 127.0.0.1:${slot.port}`,
+                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () =>
+                          void copyPlainText(`127.0.0.1:${slot.port}`).then((ok) =>
+                            onNotify(
+                              ok ? 'ok' : 'danger',
+                              ok ? `已复制 127.0.0.1:${slot.port}` : '复制失败'
+                            )
+                          )
+                      },
+                      {
+                        id: 'copy-dev-port',
+                        label: `复制端口号 ${slot.port}`,
+                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () =>
+                          void copyPlainText(String(slot.port)).then((ok) =>
+                            onNotify(ok ? 'ok' : 'danger', ok ? `已复制端口 ${slot.port}` : '复制失败')
+                          )
+                      }
+                    )
+                    if (hit) {
+                      items.push({
+                        id: 'copy-dev-pid',
+                        label: `复制占用进程 PID ${hit.pid}`,
+                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () =>
+                          void copyPlainText(String(hit.pid)).then((ok) =>
+                            onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${hit.pid}` : '复制失败')
+                          )
+                      })
+                    }
+                    openContextMenu(e, items)
                   }}
                   className="flex items-center justify-between gap-2 rounded-sm border border-line-hairline bg-window px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
                 >
