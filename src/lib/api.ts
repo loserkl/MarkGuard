@@ -70,6 +70,8 @@ export const guardApi = {
     invoke<BatteryPowerSnapshot>('set_low_power_mode', { enabled }),
   listFirewallApps: () => invoke<FirewallBlockedApp[]>('list_firewall_apps'),
   unblockAppFirewall: (exePath: string) => invoke<string>('unblock_app_firewall', { exePath }),
+  removeAppFirewallRule: (exePath: string) =>
+    invoke<string>('remove_app_firewall_rule', { exePath }),
   disableStartupItem: (itemId: string) => invoke<RollbackRecord>('disable_startup_item', { itemId }),
   quarantineResidues: (appName: string, paths: string[]) =>
     invoke<RollbackRecord[]>('quarantine_residues', { appName, paths }),

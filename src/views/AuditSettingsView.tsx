@@ -80,6 +80,8 @@ function actionTypeLabel(actionType: string): string {
       return '移除自启配置'
     case 'service_autostart':
       return '服务自启切换'
+    case 'firewall_block':
+      return '禁止网络访问'
     case 'edit_hosts':
       return '修改 Hosts'
     case 'create_service':

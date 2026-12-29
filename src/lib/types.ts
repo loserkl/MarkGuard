@@ -319,6 +319,9 @@ export interface FirewallBlockedApp {
   name: string
   path: string
   isBlocked: boolean
+  bundleId?: string | null
+  direction?: string
+  managedByMarkguard?: boolean
 }
 
 export interface FirewallRuleSuggestion {

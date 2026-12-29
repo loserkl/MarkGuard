@@ -11,6 +11,8 @@ import {
   Power,
   PowerOff,
   RotateCw,
+  Shield,
+  ShieldOff,
   Square,
   Star,
   Terminal,
@@ -56,6 +58,9 @@ interface ServiceRowProps {
   onRemoveConfig: () => void
   onScheduleStop?: (minutes: number) => void
   onCancelTimer?: () => void
+  networkBlocked?: boolean
+  canControlNetwork?: boolean
+  onToggleNetwork?: (block: boolean) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
@@ -92,6 +97,9 @@ export function ServiceRow({
   onRemoveConfig,
   onScheduleStop,
   onCancelTimer,
+  networkBlocked = false,
+  canControlNetwork = false,
+  onToggleNetwork,
   onNotify
 }: ServiceRowProps) {
   const isBusy = !!busyAction || service.runState === 'starting' || service.runState === 'stopping'
@@ -163,6 +171,21 @@ export function ServiceRow({
         ),
         disabled: isBusy,
         onSelect: () => onToggleAutostart(!autostartOn)
+      })
+    }
+
+    if (canControlNetwork && onToggleNetwork) {
+      items.push({
+        id: 'toggle-network',
+        label: networkBlocked ? '启用服务网络（解除禁网）' : '禁止服务网络访问',
+        icon: networkBlocked ? (
+          <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ) : (
+          <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ),
+        tone: networkBlocked ? 'ok' : 'warn',
+        disabled: isBusy,
+        onSelect: () => onToggleNetwork(!networkBlocked)
       })
     }
 
@@ -359,6 +382,7 @@ export function ServiceRow({
           {service.keepAlive && <Badge tone="neutral">常驻</Badge>}
           {service.isOrphan && <Badge tone="danger">文件缺失</Badge>}
           {service.runState === 'failed' && <Badge tone="danger">异常退出</Badge>}
+          {networkBlocked && <Badge tone="danger">已禁网</Badge>}
           {service.isSigned === false && !service.isOrphan && <Badge tone="warn">未签名</Badge>}
           {timerDeadline && Date.parse(timerDeadline) > Date.now() && (
             <Tooltip content={`定时自动停止：${new Date(timerDeadline).toLocaleTimeString()}`}>

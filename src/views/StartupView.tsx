@@ -9,6 +9,8 @@ import {
   Package,
   Play,
   Search,
+  Shield,
+  ShieldOff,
   Square,
   Trash2,
   Zap
@@ -17,7 +19,11 @@ import { formatBytes, residueKindLabel } from '../lib/format'
 import {
   buildGroupIndexMaps,
   copyPlainText,
+  findFirewallRuleForTarget,
+  FIREWALL_SCOPE_DESC,
+  isFirewallControllablePath,
   readPersisted,
+  resolveControllableFirewallPath,
   REVEAL_IN_FM_LABEL,
   REVEAL_SHORT_LABEL,
   savePersisted
@@ -26,6 +32,7 @@ import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   AppProcessGroup,
   AppResidueGroup,
+  FirewallBlockedApp,
   InstalledAppSummary,
   ManagedService,
   ServiceAction,
@@ -105,6 +112,9 @@ interface StartupViewProps {
     skipRefresh?: boolean
   ) => Promise<{ ok: boolean; stopped: number; skipped: number; error?: string } | void>
   onOpenAppBundle: (appPath: string, silent?: boolean) => Promise<boolean> | void
+  firewallApps?: FirewallBlockedApp[]
+  onBlockFirewall?: (appName: string, exePath: string) => Promise<boolean>
+  onUnblockFirewall?: (appName: string, exePath: string) => Promise<boolean>
   onOpenSystemPane: (pane: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -148,6 +158,9 @@ export function StartupView({
   onToggleTrustedLabel,
   onStopAppGroup,
   onOpenAppBundle,
+  firewallApps = [],
+  onBlockFirewall,
+  onUnblockFirewall,
   onOpenSystemPane,
   onRevealPath,
   onNotify
@@ -206,6 +219,11 @@ export function StartupView({
     appName: string
     pids: number[]
     refreshApps?: boolean
+  } | null>(null)
+  const [confirmNetTarget, setConfirmNetTarget] = useState<{
+    appName: string
+    exePath: string
+    block: boolean
   } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -933,6 +951,15 @@ export function StartupView({
               <div className="divide-y divide-line-hairline">
                 {filteredApps.map((app) => {
                   const selected = activeInstalledApp?.id === app.id
+                  const fwRule = findFirewallRuleForTarget(firewallApps, {
+                    exePath: app.appPath,
+                    bundlePath: app.appPath,
+                    bundleId: app.bundleId
+                  })
+                  const canControlNet =
+                    !!onBlockFirewall &&
+                    !!onUnblockFirewall &&
+                    isFirewallControllablePath(app.appPath)
                   return (
                     <div
                       key={app.id}
@@ -972,6 +999,31 @@ export function StartupView({
                                       appName: app.name,
                                       pids: matchedProc.pids,
                                       refreshApps: true
+                                    })
+                                }
+                              ]
+                            : []),
+                          ...(canControlNet
+                            ? [
+                                {
+                                  id: 'toggle-app-net',
+                                  label: fwRule?.isBlocked
+                                    ? '启用应用网络（解除禁网）'
+                                    : '禁止应用网络访问',
+                                  icon: fwRule?.isBlocked ? (
+                                    <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  ) : (
+                                    <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  ),
+                                  tone: fwRule?.isBlocked ? ('ok' as const) : ('warn' as const),
+                                  onSelect: () =>
+                                    setConfirmNetTarget({
+                                      appName: app.name,
+                                      exePath: resolveControllableFirewallPath(
+                                        fwRule?.path,
+                                        app.appPath
+                                      ),
+                                      block: !fwRule?.isBlocked
                                     })
                                 }
                               ]
@@ -1059,6 +1111,7 @@ export function StartupView({
                             </span>
                           )}
                           {app.isRunning && <Badge tone="safe">运行中</Badge>}
+                          {fwRule?.isBlocked && <Badge tone="danger">已禁网</Badge>}
                         </div>
                       </div>
 
@@ -1109,6 +1162,9 @@ export function StartupView({
             onSaveServiceGroups={onSaveServiceGroups}
             onScheduleStop={onScheduleStop}
             onCancelTimer={onCancelTimer}
+            firewallApps={firewallApps}
+            onBlockFirewall={onBlockFirewall}
+            onUnblockFirewall={onUnblockFirewall}
             onRemoveConfig={onDisableStartup}
             onOpenSystemPane={onOpenSystemPane}
             onRevealPath={onRevealPath}
@@ -1758,7 +1814,7 @@ export function StartupView({
                       />
                     </div>
 
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
                       <Button
                         size="sm"
                         variant="secondary"
@@ -1773,6 +1829,50 @@ export function StartupView({
                       >
                         仅清缓存（保留软件）
                       </Button>
+                      {onBlockFirewall &&
+                        onUnblockFirewall &&
+                        isFirewallControllablePath(activeInstalledApp.appPath) &&
+                        (() => {
+                          const fw = findFirewallRuleForTarget(firewallApps, {
+                            exePath: activeInstalledApp.appPath,
+                            bundlePath: activeInstalledApp.appPath,
+                            bundleId: activeInstalledApp.bundleId
+                          })
+                          return fw?.isBlocked ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() =>
+                                setConfirmNetTarget({
+                                  appName: activeInstalledApp.name,
+                                  exePath: resolveControllableFirewallPath(
+                                    fw.path,
+                                    activeInstalledApp.appPath
+                                  ),
+                                  block: false
+                                })
+                              }
+                            >
+                              <Shield className="h-3 w-3 text-ok" strokeWidth={1.75} />
+                              启用网络
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setConfirmNetTarget({
+                                  appName: activeInstalledApp.name,
+                                  exePath: activeInstalledApp.appPath,
+                                  block: true
+                                })
+                              }
+                            >
+                              <ShieldOff className="h-3 w-3 text-warn" strokeWidth={1.75} />
+                              禁止网络
+                            </Button>
+                          )
+                        })()}
                     </div>
                   </div>
 
@@ -2215,6 +2315,35 @@ export function StartupView({
           }
         }}
         onCancel={() => setConfirmStopApp(null)}
+      />
+
+      <ConfirmDialog
+        open={!!confirmNetTarget}
+        title={
+          confirmNetTarget?.block
+            ? `确认禁止应用网络访问 · ${confirmNetTarget.appName}`
+            : `确认启用应用网络访问 · ${confirmNetTarget?.appName ?? ''}`
+        }
+        description={FIREWALL_SCOPE_DESC}
+        detailCode={confirmNetTarget?.exePath}
+        confirmLabel={confirmNetTarget?.block ? '确认禁止网络' : '确认启用网络'}
+        danger={!!confirmNetTarget?.block}
+        busy={busy}
+        onConfirm={async () => {
+          if (!confirmNetTarget) { return }
+          setBusy(true)
+          try {
+            const ok = confirmNetTarget.block
+              ? await onBlockFirewall?.(confirmNetTarget.appName, confirmNetTarget.exePath)
+              : await onUnblockFirewall?.(confirmNetTarget.appName, confirmNetTarget.exePath)
+            if (ok) {
+              setConfirmNetTarget(null)
+            }
+          } finally {
+            setBusy(false)
+          }
+        }}
+        onCancel={() => setConfirmNetTarget(null)}
       />
 
       <ConfirmDialog

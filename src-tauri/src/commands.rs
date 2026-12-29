@@ -231,6 +231,21 @@ pub async fn unblock_app_firewall(
 }
 
 #[tauri::command]
+pub async fn remove_app_firewall_rule(
+    state: State<'_, Arc<GuardServices>>,
+    exe_path: String,
+) -> CmdResult<String> {
+    let svc = Arc::clone(&state);
+    tokio::task::spawn_blocking(move || svc.remove_app_firewall_rule(&exe_path))
+        .await
+        .map_err(|e| IpcErrorPayload {
+            code: "JOIN_ERROR",
+            message: format!("移除防火墙规则中断: {e}"),
+        })?
+        .map_err(IpcErrorPayload::from)
+}
+
+#[tauri::command]
 pub async fn disable_startup_item(
     state: State<'_, Arc<GuardServices>>,
     item_id: String,

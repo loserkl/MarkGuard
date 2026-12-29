@@ -1510,21 +1510,32 @@ Listed by owning process:
         assert_eq!(parse_wifi_power_enabled("unknown"), None);
 
         let fw_out = "\
-Total number of apps = 3
+Total number of apps = 5
 1 : /Applications/ExampleApp.app
              (Block incoming connections)
 2 : /usr/libexec/remoted
              (Allow incoming connections)
-3 : /usr/bin/python3
+3 : /opt/homebrew/opt/redis/bin/redis-server
              (Block incoming connections)
+4 : com.apple.controlcenter
+             (Allow incoming connections)
+5 : com.tencent.xinWeChat
+             (Allow incoming connections)
 ";
         let apps = parse_macos_firewall_apps(fw_out);
-        assert_eq!(apps.len(), 3);
+        assert_eq!(apps.len(), 4);
         assert!(apps[0].is_blocked);
         assert!(apps[1].is_blocked);
         assert!(!apps[2].is_blocked);
         assert_eq!(apps[0].name, "ExampleApp");
         assert_eq!(apps[0].path, "/Applications/ExampleApp.app");
+        assert_eq!(apps[1].name, "redis-server");
+        assert!(apps
+            .iter()
+            .any(|a| a.bundle_id.as_deref() == Some("com.tencent.xinWeChat")));
+        assert!(apps
+            .iter()
+            .any(|a| a.bundle_id.as_deref() == Some("com.apple.controlcenter")));
     }
 
     #[test]

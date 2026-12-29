@@ -476,6 +476,12 @@ pub struct FirewallBlockedApp {
     pub name: String,
     pub path: String,
     pub is_blocked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_id: Option<String>,
+    #[serde(default)]
+    pub direction: String,
+    #[serde(default)]
+    pub managed_by_markguard: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

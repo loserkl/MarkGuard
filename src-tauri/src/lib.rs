@@ -277,6 +277,7 @@ pub fn run() {
             commands::set_low_power_mode,
             commands::list_firewall_apps,
             commands::unblock_app_firewall,
+            commands::remove_app_firewall_rule,
             commands::disable_startup_item,
             commands::quarantine_residues,
             commands::rollback_action,

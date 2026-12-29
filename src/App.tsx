@@ -818,6 +818,7 @@ export function App() {
     const deferredInit = window.setTimeout(() => {
       void loadStartup()
       void loadServices(false, true)
+      void loadFirewallApps()
       void handleRunCheckup()
     }, 350)
     const quickSecondSample = window.setTimeout(() => {
@@ -849,7 +850,7 @@ export function App() {
         window.clearTimeout(preloadTimer)
       }
     }
-  }, [loadOverview, loadProcesses, loadStartup, loadServices, handleRunCheckup])
+  }, [loadOverview, loadProcesses, loadStartup, loadServices, loadFirewallApps, handleRunCheckup])
 
   // Load per-view data once on first entry; never re-trigger on live poll state updates
   // (avoids repeating weekly/firewall probes every tick and prevents error toast storms).
@@ -1353,8 +1354,14 @@ export function App() {
   const handleBlockFirewall = async (appName: string, exePath: string): Promise<boolean> => {
     try {
       const msg = await guardApi.blockAppFirewall(exePath)
-      notify('ok', msg || `已将「${appName}」加入防火墙拦截`)
-      await loadFirewallApps()
+      notify('ok', msg || `已禁止「${appName}」的网络访问`, {
+        label: '撤销（启用网络）',
+        onClick: () => {
+          void handleUnblockFirewall(appName, exePath)
+        }
+      })
+      await Promise.all([loadFirewallApps(), loadAudit()])
+      void handleRunCheckup()
       return true
     } catch (err) {
       notify('danger', extractErrorMessage(err))
@@ -1365,8 +1372,22 @@ export function App() {
   const handleUnblockFirewall = async (appName: string, exePath: string): Promise<boolean> => {
     try {
       const msg = await guardApi.unblockAppFirewall(exePath)
-      notify('ok', msg || `已解除「${appName}」的防火墙拦截`)
-      await loadFirewallApps()
+      notify('ok', msg || `已启用「${appName}」的网络访问`)
+      await Promise.all([loadFirewallApps(), loadAudit()])
+      void handleRunCheckup()
+      return true
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+      return false
+    }
+  }
+
+  const handleRemoveFirewallRule = async (appName: string, exePath: string): Promise<boolean> => {
+    try {
+      const msg = await guardApi.removeAppFirewallRule(exePath)
+      notify('ok', msg || `已移除「${appName}」的防火墙规则`)
+      await Promise.all([loadFirewallApps(), loadAudit()])
+      void handleRunCheckup()
       return true
     } catch (err) {
       notify('danger', extractErrorMessage(err))
@@ -1403,6 +1424,9 @@ export function App() {
     const tasks: Promise<unknown>[] = [loadAudit(), loadOverview()]
     if (actionTypes.has('edit_hosts')) {
       tasks.push(loadNetworkEnv(), loadNetXray(true))
+    }
+    if (actionTypes.has('firewall_block')) {
+      tasks.push(loadFirewallApps())
     }
     if (
       actionTypes.has('service_autostart') ||
@@ -1556,6 +1580,7 @@ export function App() {
     } else if (view === 'processes') {
       void loadProcesses(false)
       void loadNetXray(true)
+      void loadFirewallApps()
     } else if (view === 'battery') {
       void loadBattery(false)
       void loadProcesses(true)
@@ -1569,6 +1594,7 @@ export function App() {
       void loadStartup()
       void loadServices(true)
       void loadServiceTimers()
+      void loadFirewallApps()
     } else if (view === 'network') {
       void loadNetwork(false)
       void loadNetworkEnv()
@@ -1861,6 +1887,9 @@ export function App() {
                 onDiagnosePort={(port) => jumpToNetXray(`http://localhost:${port}`)}
                 onOpenService={(serviceId) => jumpToStartup(serviceId, 'all', 'startup')}
                 onRunServiceAction={handleRunServiceActionById}
+                firewallApps={firewallApps}
+                onBlockFirewall={handleBlockFirewall}
+                onUnblockFirewall={handleUnblockFirewall}
                 onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
@@ -1968,6 +1997,9 @@ export function App() {
                 onToggleTrustedLabel={handleToggleTrustedLabel}
                 onStopAppGroup={handleStopAppGroup}
                 onOpenAppBundle={(p, silent) => handleOpenAppBundle(p, silent)}
+                firewallApps={firewallApps}
+                onBlockFirewall={handleBlockFirewall}
+                onUnblockFirewall={handleUnblockFirewall}
                 onOpenSystemPane={handleOpenSystemPane}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
@@ -1982,6 +2014,16 @@ export function App() {
                 weeklyStats={weeklyNetStats}
                 loadingEnv={loadingNetworkEnv}
                 firewallApps={firewallApps}
+                installedApps={installedApps}
+                services={services}
+                onEnsurePickerData={() => {
+                  if (installedApps.length === 0 && !loadingApps) {
+                    void loadInstalledApps()
+                  }
+                  if (services.length === 0 && !loadingServices) {
+                    void loadServices(false)
+                  }
+                }}
                 firewallEnabled={checkup?.firewallEnabled ?? null}
                 telemetry={telemetry}
                 loading={loadingNetwork}
@@ -2015,6 +2057,7 @@ export function App() {
                 onRunServiceAction={handleRunServiceActionById}
                 onBlockFirewall={handleBlockFirewall}
                 onUnblockFirewall={handleUnblockFirewall}
+                onRemoveFirewallRule={handleRemoveFirewallRule}
                 onOpenSystemPane={handleOpenSystemPane}
                 onNotify={notify}
               />

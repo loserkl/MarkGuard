@@ -20,15 +20,16 @@ use crate::domain::dictionary::{
 };
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, DockerPortMapping,
+    AppResidueGroup, BatteryPowerSnapshot, DiskVolumeInfo, DockerPortMapping, FirewallBlockedApp,
     FirewallRuleSuggestion, HardwareProfile, HostsFileEntry, InstalledAppSummary,
     InstallerPackageItem, ListeningPort, MountedVolumeInfo, NetworkEnvSnapshot,
     NetworkInterfaceInfo, PortTcpStateSummary, ProcessEntry, RiskLevel, RouteEntry,
     RouteLookupResult, SleepAssertion, StartupItem, StartupScope, SystemProxyConfig,
 };
 use crate::domain::safety::{
-    assess_port_risk, decode_windows_startup_approved, extract_windows_binary_path,
-    is_protected_process, is_protected_startup_label,
+    assess_port_risk, build_windows_firewall_rule_names, decode_windows_startup_approved,
+    extract_windows_binary_path, is_protected_process, is_protected_startup_label,
+    parse_windows_firewall_rules_json, validate_firewall_target_path,
 };
 use crate::domain::service::{ManagedService, ServiceAction, ServiceKind, ServiceLogChunk};
 use crate::platform::{
@@ -370,8 +371,24 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn os_security_posture(&self) -> OsSecurityPosture {
+        let firewall_enabled = run_cmd_timeout(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$p = Get-NetFirewallProfile -ErrorAction SilentlyContinue; if ($p) { if ($p | Where-Object { $_.Enabled -eq 'True' -or $_.Enabled -eq $true }) { 'ON' } else { 'OFF' } }",
+            ],
+            Duration::from_secs(5),
+        )
+        .ok()
+        .and_then(|o| match o.stdout.trim() {
+            "ON" => Some(true),
+            "OFF" => Some(false),
+            _ => None,
+        });
         OsSecurityPosture {
-            firewall_enabled: None,
+            firewall_enabled,
             disk_encryption_enabled: None,
         }
     }
@@ -1312,6 +1329,225 @@ impl PlatformProbe for WindowsPlatform {
         }
         Ok(())
     }
+
+    fn list_firewall_apps(&self) -> Vec<FirewallBlockedApp> {
+        let ps = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
+            $ErrorActionPreference='SilentlyContinue'; \
+            $rules = Get-NetFirewallRule -Name 'MarkGuard-Block-*'; \
+            if (-not $rules) { $rules = Get-NetFirewallRule -DisplayName 'MarkGuard Block *' } \
+            if (-not $rules) { '[]'; exit 0 } \
+            $out = foreach ($r in $rules) { \
+              $af = $r | Get-NetFirewallApplicationFilter; \
+              if ($af -and $af.Program -and $af.Program -ne 'Any') { \
+                [PSCustomObject]@{ DisplayName=$r.DisplayName; Enabled=($r.Enabled -eq 'True' -or $r.Enabled -eq $true); Action=$r.Action.ToString(); Direction=$r.Direction.ToString(); Program=$af.Program } \
+              } \
+            }; \
+            if ($out) { $out | ConvertTo-Json -Compress } else { '[]' }";
+        run_cmd_timeout(
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", ps],
+            Duration::from_secs(10),
+        )
+        .ok()
+        .map(|o| parse_windows_firewall_rules_json(&o.stdout))
+        .unwrap_or_default()
+    }
+
+    fn block_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
+        let target = resolve_windows_firewall_target(exe_path, true)?;
+        let (out_name, in_name, out_disp, in_disp) = build_windows_firewall_rule_names(&target);
+        let prog_ps = ps_escape_single(&target);
+        let out_name_ps = ps_escape_single(&out_name);
+        let in_name_ps = ps_escape_single(&in_name);
+        let out_disp_ps = ps_escape_single(&out_disp);
+        let in_disp_ps = ps_escape_single(&in_disp);
+        let inner = format!(
+            "$ErrorActionPreference='Stop'; \
+            Remove-NetFirewallRule -Name '{out_name_ps}' -ErrorAction SilentlyContinue; \
+            Remove-NetFirewallRule -Name '{in_name_ps}' -ErrorAction SilentlyContinue; \
+            New-NetFirewallRule -Name '{out_name_ps}' -DisplayName '{out_disp_ps}' -Direction Outbound -Action Block -Program '{prog_ps}' -Enabled True | Out-Null; \
+            New-NetFirewallRule -Name '{in_name_ps}' -DisplayName '{in_disp_ps}' -Direction Inbound -Action Block -Program '{prog_ps}' -Enabled True | Out-Null"
+        );
+        run_windows_elevated_ps(
+            &inner,
+            "已取消 UAC 管理员授权，未修改防火墙规则",
+            "添加 Windows 防火墙拦截失败",
+        )?;
+        let display_name = Path::new(&target)
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该程序");
+        Ok(format!(
+            "已禁止「{display_name}」的出站与入站网络连接（Windows 防火墙）"
+        ))
+    }
+
+    fn unblock_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
+        let target = resolve_windows_firewall_target(exe_path, false)?;
+        let (out_name, in_name, _, _) = build_windows_firewall_rule_names(&target);
+        let out_name_ps = ps_escape_single(&out_name);
+        let in_name_ps = ps_escape_single(&in_name);
+        let inner = format!(
+            "$ErrorActionPreference='SilentlyContinue'; \
+            Set-NetFirewallRule -Name '{out_name_ps}' -Enabled False; \
+            Set-NetFirewallRule -Name '{in_name_ps}' -Enabled False; \
+            exit 0"
+        );
+        run_windows_elevated_ps(
+            &inner,
+            "已取消 UAC 管理员授权，未修改防火墙规则",
+            "启用 Windows 网络访问失败",
+        )?;
+        let display_name = Path::new(&target)
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该程序");
+        Ok(format!("已恢复「{display_name}」的网络连接（已放行）"))
+    }
+
+    fn remove_app_firewall_rule(&self, exe_path: &str) -> GuardResult<String> {
+        let target = resolve_windows_firewall_target(exe_path, false)?;
+        let (out_name, in_name, _, _) = build_windows_firewall_rule_names(&target);
+        let out_name_ps = ps_escape_single(&out_name);
+        let in_name_ps = ps_escape_single(&in_name);
+        let inner = format!(
+            "$ErrorActionPreference='SilentlyContinue'; \
+            Remove-NetFirewallRule -Name '{out_name_ps}'; \
+            Remove-NetFirewallRule -Name '{in_name_ps}'; \
+            exit 0"
+        );
+        run_windows_elevated_ps(
+            &inner,
+            "已取消 UAC 管理员授权，未移除防火墙规则",
+            "移除 Windows 防火墙规则失败",
+        )?;
+        let display_name = Path::new(&target)
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该程序");
+        Ok(format!("已从 Windows 防火墙移除「{display_name}」的规则"))
+    }
+}
+
+fn ps_escape_single(raw: &str) -> String {
+    raw.replace('\'', "''")
+}
+
+fn has_unsafe_ps_chars(raw: &str) -> bool {
+    raw.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                '"' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{201C}' | '\u{201D}'
+            )
+    })
+}
+
+fn encode_utf16le_base64(script: &str) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+        let triple = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn resolve_windows_firewall_target(exe_path: &str, must_exist: bool) -> GuardResult<String> {
+    let trimmed = exe_path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Err(GuardError::InvalidInput(
+            "未获取到该应用或服务的有效程序路径".to_string(),
+        ));
+    }
+    if has_unsafe_ps_chars(trimmed) {
+        return Err(GuardError::InvalidInput("目标路径包含非法字符".to_string()));
+    }
+    let home = dirs::home_dir();
+    let initial = PathBuf::from(trimmed);
+    validate_firewall_target_path(&initial, home.as_deref())?;
+    let resolved = if initial.exists() {
+        let canon = fs::canonicalize(&initial).unwrap_or(initial);
+        if must_exist && !canon.is_file() {
+            return Err(GuardError::InvalidInput(
+                "防火墙目标必须为可执行文件，不能是目录".to_string(),
+            ));
+        }
+        validate_firewall_target_path(&canon, home.as_deref())?;
+        let raw = canon.to_string_lossy();
+        let clean = raw
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .or_else(|| raw.strip_prefix(r"\\?\").map(ToString::to_string))
+            .unwrap_or_else(|| raw.into_owned());
+        if has_unsafe_ps_chars(&clean) {
+            return Err(GuardError::InvalidInput(
+                "目标实际路径包含非法字符".to_string(),
+            ));
+        }
+        clean
+    } else if must_exist {
+        return Err(GuardError::NotFound(format!("目标程序不存在: {trimmed}")));
+    } else {
+        trimmed.to_string()
+    };
+    Ok(resolved)
+}
+
+fn run_windows_elevated_ps(inner: &str, cancel_msg: &str, fail_prefix: &str) -> GuardResult<()> {
+    // Encode inner script as UTF-16LE Base64 so Start-Process / CommandLineToArgvW
+    // never re-tokenizes spaces, quotes, or non-ASCII paths.
+    let encoded = encode_utf16le_base64(inner);
+    let ps = format!(
+        "try {{ $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand','{encoded}') -Verb RunAs -PassThru -Wait -ErrorAction Stop; if ($null -eq $p) {{ exit 1 }}; exit $p.ExitCode }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1223 }}"
+    );
+    let out = run_cmd_timeout(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &ps,
+        ],
+        Duration::from_secs(60),
+    )?;
+    if out.timed_out {
+        return Err(GuardError::ElevationRequired(
+            "UAC 管理员授权超时，操作未完成".to_string(),
+        ));
+    }
+    if !out.success() {
+        let lower = out.stderr.to_ascii_lowercase();
+        if out.code == Some(1223)
+            || lower.contains("canceled")
+            || lower.contains("取消")
+            || lower.contains("1223")
+        {
+            return Err(GuardError::ElevationRequired(cancel_msg.to_string()));
+        }
+        return Err(GuardError::ProbeFailed(format!(
+            "{fail_prefix}: {}",
+            out.stderr.trim()
+        )));
+    }
+    Ok(())
 }
 
 fn parse_registry_source_path(source: &str) -> Option<(&str, &str, &str)> {

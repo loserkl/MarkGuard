@@ -816,6 +816,10 @@ impl PlatformProbe for MacOsPlatform {
         self.block_app_in_firewall_impl(exe_path)
     }
 
+    fn remove_app_firewall_rule(&self, exe_path: &str) -> GuardResult<String> {
+        self.remove_app_firewall_rule_impl(exe_path)
+    }
+
     fn get_launch_at_login(&self) -> bool {
         self.get_launch_at_login_impl()
     }

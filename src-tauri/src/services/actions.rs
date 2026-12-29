@@ -474,6 +474,10 @@ pub fn rollback_action(svc: &GuardServices, record_id: &str) -> GuardResult<Roll
 
     if record.action_type == "service_autostart" {
         crate::services::service_ctl::rollback_service_autostart(svc, &record)?;
+    } else if record.action_type == "firewall_block" {
+        svc.platform
+            .unblock_app_in_firewall(&record.original_path)?;
+        svc.mark_firewall_rollback_restored(&record.original_path);
     } else if record.action_type == "edit_hosts" {
         if record.quarantine_path.is_empty() || !Path::new(&record.quarantine_path).exists() {
             return Err(GuardError::NotFound(

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use sysinfo::ProcessesToUpdate;
 
-use super::storage::resolve_app_bundle_root;
+use super::storage::read_app_plist_meta;
 use super::MacOsPlatform;
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
@@ -14,7 +14,7 @@ use crate::domain::models::{
     NetworkEnvSnapshot, NetworkInterfaceInfo, PortTcpStateSummary, RouteEntry, RouteLookupResult,
     SystemProxyConfig,
 };
-use crate::domain::safety::is_protected_path;
+use crate::domain::safety::{is_system_firewall_entry, validate_firewall_target_path};
 use crate::platform::{
     run_cmd_timeout, LocalNetworkSummary, PlatformProbe, RawNetworkProcess, RawNetworkSnapshot,
     RawSocketEntry,
@@ -130,80 +130,220 @@ impl MacOsPlatform {
     }
 
     pub(super) fn list_firewall_apps_impl(&self) -> Vec<FirewallBlockedApp> {
-        Self::run_cmd(
+        let mut apps = Self::run_cmd(
             "/usr/libexec/ApplicationFirewall/socketfilterfw",
             &["--listapps"],
         )
         .ok()
         .map(|out| parse_macos_firewall_apps(&out))
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+        if apps.is_empty() {
+            return apps;
+        }
+
+        // Build a fast Bundle-ID -> (display_name, app_path) index from standard macOS app dirs
+        let mut bundle_index: HashMap<String, (String, String)> = HashMap::new();
+        let mut scan_roots = vec![
+            PathBuf::from("/Applications"),
+            PathBuf::from("/Applications/Utilities"),
+        ];
+        if let Some(home) = dirs::home_dir() {
+            scan_roots.push(home.join("Applications"));
+        }
+        for root in scan_roots {
+            let Ok(entries) = fs::read_dir(&root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("app") {
+                    continue;
+                }
+                let (display_name, bundle_id, _) = read_app_plist_meta(&path);
+                if let Some(bid) = bundle_id {
+                    let fallback_name = path
+                        .file_stem()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("未知应用")
+                        .to_string();
+                    bundle_index.insert(
+                        bid.to_ascii_lowercase(),
+                        (
+                            display_name.unwrap_or(fallback_name),
+                            path.to_string_lossy().into_owned(),
+                        ),
+                    );
+                }
+            }
+        }
+
+        for app in &mut apps {
+            if let Some(ref bid) = app.bundle_id {
+                let lower_bid = bid.to_ascii_lowercase();
+                // Also handle TeamID-prefixed identifiers like `5ZSL2CJU2T.com.dingtalk.mac`
+                let stripped = bid
+                    .split_once('.')
+                    .filter(|(prefix, _)| {
+                        prefix.len() == 10 && prefix.chars().all(|c| c.is_ascii_alphanumeric())
+                    })
+                    .map(|(_, rest)| rest.to_ascii_lowercase());
+                let matched = bundle_index
+                    .get(&lower_bid)
+                    .or_else(|| stripped.as_ref().and_then(|s| bundle_index.get(s)));
+                if let Some((display_name, app_path)) = matched {
+                    app.name = display_name.clone();
+                    app.path = app_path.clone();
+                }
+            } else if app.path.to_ascii_lowercase().ends_with(".app") {
+                let (display_name, bundle_id, _) = read_app_plist_meta(Path::new(&app.path));
+                if let Some(bid) = bundle_id {
+                    app.bundle_id = Some(bid);
+                }
+                if let Some(name) = display_name {
+                    app.name = name;
+                }
+            }
+        }
+
+        // Filter out unblocked Apple internal system components after resolving user-installed `/Applications` bundles
+        // (so user-installed Apple apps like Xcode/Pages remain visible once resolved or blocked).
+        apps.retain(|app| {
+            if app.is_blocked {
+                return !is_system_firewall_entry(&app.path)
+                    || app.path.starts_with("/Applications/");
+            }
+            !is_system_firewall_entry(&app.path)
+        });
+
+        // Deduplicate by normalized path (merging `is_blocked` with logical OR) to prevent duplicate rows
+        let mut deduped: HashMap<String, FirewallBlockedApp> = HashMap::new();
+        for app in apps {
+            let key = app.path.trim_end_matches('/').to_ascii_lowercase();
+            deduped
+                .entry(key)
+                .and_modify(|existing| {
+                    if app.is_blocked {
+                        existing.is_blocked = true;
+                    }
+                    if existing.bundle_id.is_none() {
+                        existing.bundle_id = app.bundle_id.clone();
+                    }
+                })
+                .or_insert(app);
+        }
+
+        let mut final_apps: Vec<FirewallBlockedApp> = deduped.into_values().collect();
+        final_apps.sort_by(|a, b| {
+            b.is_blocked.cmp(&a.is_blocked).then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
+        });
+        final_apps
+    }
+
+    /// Resolves a macOS executable or `.app` bundle path for `socketfilterfw`:
+    /// - Preserves an explicit `.app` bundle path verbatim (including nested Helper `.app` bundles!)
+    /// - Folds a non-`.app` binary inside a `.app` bundle to its innermost `.app` root
+    /// - Always validates canonicalized symlink targets when present on disk (blocks `/Applications/Safari.app -> /System/...`)
+    fn resolve_macos_firewall_target(exe_path: &str, must_exist: bool) -> GuardResult<PathBuf> {
+        let trimmed = exe_path.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Err(GuardError::InvalidInput(
+                "未获取到该应用或服务的有效程序路径".to_string(),
+            ));
+        }
+        if !trimmed.starts_with('/') {
+            return Err(GuardError::InvalidInput(
+                "该防火墙条目未关联到本机程序路径，请在系统设置中管理".to_string(),
+            ));
+        }
+        let home = dirs::home_dir();
+        let initial = if trimmed.to_ascii_lowercase().ends_with(".app") {
+            PathBuf::from(trimmed)
+        } else if let Some(idx) = trimmed.to_ascii_lowercase().rfind(".app/") {
+            PathBuf::from(&trimmed[..idx + 4])
+        } else {
+            PathBuf::from(trimmed)
+        };
+        validate_firewall_target_path(&initial, home.as_deref())?;
+
+        // Always inspect canonical symlink target when on disk so symlinks pointing into `/System/`
+        // (e.g. `/Applications/Safari.app`) are blocked, and Homebrew binary symlinks resolve cleanly.
+        let target = if initial.exists() {
+            let canon = fs::canonicalize(&initial).unwrap_or_else(|_| initial.clone());
+            validate_firewall_target_path(&canon, home.as_deref())?;
+            if initial
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".app")
+            {
+                initial
+            } else {
+                canon
+            }
+        } else if must_exist {
+            return Err(GuardError::NotFound(format!(
+                "目标程序不存在: {}",
+                initial.display()
+            )));
+        } else {
+            initial
+        };
+
+        Ok(target)
     }
 
     pub(super) fn unblock_app_in_firewall_impl(&self, exe_path: &str) -> GuardResult<String> {
-        let trimmed = exe_path.trim();
-        if trimmed.is_empty()
-            || trimmed.contains('\0')
-            || trimmed.contains('\n')
-            || trimmed.contains('\r')
-        {
-            return Err(GuardError::InvalidInput(
-                "未获取到有效的防火墙规则路径".to_string(),
-            ));
-        }
-        let home = dirs::home_dir();
-        if is_protected_path(Path::new(trimmed), home.as_deref()) {
-            return Err(GuardError::ProtectedResource(
-                "系统核心路径受保护，禁止修改其防火墙规则".to_string(),
-            ));
-        }
-        let q = crate::quarantine::shell_quote(trimmed);
+        let target = Self::resolve_macos_firewall_target(exe_path, true).map_err(|e| match e {
+            GuardError::NotFound(_) => GuardError::NotFound(
+                "目标程序已不存在于磁盘，请在「系统设置 → 网络 → 防火墙」中手动清理该残留条目"
+                    .to_string(),
+            ),
+            other => other,
+        })?;
+        let q = crate::quarantine::shell_quote(&target.to_string_lossy());
         let cmd = format!(
-            "/usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp {q} && /usr/libexec/ApplicationFirewall/socketfilterfw --remove {q}"
+            "/usr/libexec/ApplicationFirewall/socketfilterfw --add {q} && /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp {q}"
         );
         crate::quarantine::run_macos_elevated_shell(
             &cmd,
-            "已取消系统管理员授权，未移除防火墙规则",
-            "解除防火墙拦截失败",
+            "已取消系统管理员授权，未修改防火墙规则",
+            "启用网络访问失败",
         )?;
-        let display_name = Path::new(trimmed)
+        let display_name = target
             .file_stem()
             .and_then(|n| n.to_str())
             .unwrap_or("该应用");
-        Ok(format!("已解除「{display_name}」的防火墙拦截"))
+        Ok(format!("已允许「{display_name}」接收网络连接（已放行）"))
+    }
+
+    pub(super) fn remove_app_firewall_rule_impl(&self, exe_path: &str) -> GuardResult<String> {
+        let target = Self::resolve_macos_firewall_target(exe_path, true).map_err(|e| match e {
+            GuardError::NotFound(_) => GuardError::NotFound(
+                "目标文件已不存在于磁盘，请在「系统设置 → 网络 → 防火墙」中手动移除该残留条目"
+                    .to_string(),
+            ),
+            other => other,
+        })?;
+        let q = crate::quarantine::shell_quote(&target.to_string_lossy());
+        let cmd = format!("/usr/libexec/ApplicationFirewall/socketfilterfw --remove {q}");
+        crate::quarantine::run_macos_elevated_shell(
+            &cmd,
+            "已取消系统管理员授权，未移除防火墙规则",
+            "移除防火墙规则失败",
+        )?;
+        let display_name = target
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("该应用");
+        Ok(format!("已从系统防火墙移除「{display_name}」的规则"))
     }
 
     pub(super) fn block_app_in_firewall_impl(&self, exe_path: &str) -> GuardResult<String> {
-        let trimmed = exe_path.trim();
-        if trimmed.is_empty() {
-            return Err(GuardError::InvalidInput(
-                "未获取到该应用的有效程序路径".to_string(),
-            ));
-        }
-        let target = resolve_app_bundle_root(trimmed).unwrap_or_else(|| PathBuf::from(trimmed));
-        if !target.exists() {
-            return Err(GuardError::NotFound(format!(
-                "目标程序不存在: {}",
-                target.display()
-            )));
-        }
-        let home = dirs::home_dir();
-        if is_protected_path(&target, home.as_deref()) {
-            return Err(GuardError::ProtectedResource(
-                "系统核心组件受保护，禁止加入防火墙拦截".to_string(),
-            ));
-        }
-        if target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| {
-                n.eq_ignore_ascii_case("MarkGuard.app") || n.eq_ignore_ascii_case("MavltGuard.app")
-            })
-            .unwrap_or(false)
-        {
-            return Err(GuardError::ProtectedResource(
-                "不能拦截 MarkGuard 自身".to_string(),
-            ));
-        }
+        let target = Self::resolve_macos_firewall_target(exe_path, true)?;
         let t = crate::quarantine::shell_quote(&target.to_string_lossy());
         let cmd = format!(
             "/usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate on && /usr/libexec/ApplicationFirewall/socketfilterfw --add {t} && /usr/libexec/ApplicationFirewall/socketfilterfw --blockapp {t}"
@@ -211,13 +351,13 @@ impl MacOsPlatform {
         crate::quarantine::run_macos_elevated_shell(
             &cmd,
             "已取消系统管理员授权，未修改防火墙规则",
-            "添加防火墙拦截失败",
+            "禁止网络访问失败",
         )?;
         let display_name = target
             .file_stem()
             .and_then(|n| n.to_str())
             .unwrap_or("该应用");
-        Ok(format!("已将「{display_name}」加入系统防火墙入站拦截列表"))
+        Ok(format!("已禁止「{display_name}」的入站网络连接"))
     }
 
     pub(super) fn get_network_environment_impl(&self) -> NetworkEnvSnapshot {
@@ -676,33 +816,54 @@ pub fn split_host_port(raw: &str) -> Option<(String, u16)> {
 
 pub(super) fn parse_macos_firewall_apps(output: &str) -> Vec<FirewallBlockedApp> {
     let mut apps = Vec::new();
-    let mut pending_path: Option<String> = None;
+    let mut pending_id: Option<String> = None;
 
     for raw_line in output.lines() {
         let line = raw_line.trim();
-        if let Some((_, rhs)) = line.split_once(" : ") {
-            let path = rhs.trim();
-            if path.starts_with('/') {
-                pending_path = Some(path.to_string());
-                continue;
+        if let Some((lhs, rhs)) = line.split_once(" : ") {
+            let lhs_t = lhs.trim();
+            if !lhs_t.is_empty() && lhs_t.chars().all(|c| c.is_ascii_digit()) {
+                let entry = rhs.trim();
+                if !entry.is_empty() {
+                    pending_id = Some(entry.to_string());
+                    continue;
+                }
             }
         }
-        if let Some(path) = pending_path.as_ref() {
+        if let Some(entry) = pending_id.as_ref() {
             let lower = line.to_ascii_lowercase();
             if lower.contains("block incoming") || lower.contains("allow incoming") {
-                let is_blocked = lower.contains("block incoming");
-                let name = Path::new(path)
-                    .file_stem()
-                    .and_then(|n| n.to_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("未知应用")
-                    .to_string();
-                apps.push(FirewallBlockedApp {
-                    name,
-                    path: path.clone(),
-                    is_blocked,
-                });
-                pending_path = None;
+                let is_path = entry.starts_with('/');
+                // Filter out obvious OS binary paths here; Bundle IDs (including user-installed Apple apps
+                // like Xcode/Pages) are filtered after bundle resolution in `list_firewall_apps_impl`.
+                let skip_raw_os_path = is_path && is_system_firewall_entry(entry);
+                if !skip_raw_os_path {
+                    let is_blocked = lower.contains("block incoming");
+                    let name = if is_path {
+                        Path::new(entry)
+                            .file_stem()
+                            .and_then(|n| n.to_str())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("未知应用")
+                            .to_string()
+                    } else {
+                        entry
+                            .rsplit('.')
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(entry)
+                            .to_string()
+                    };
+                    apps.push(FirewallBlockedApp {
+                        name,
+                        path: entry.clone(),
+                        is_blocked,
+                        bundle_id: if is_path { None } else { Some(entry.clone()) },
+                        direction: "inbound".to_string(),
+                        managed_by_markguard: false,
+                    });
+                }
+                pending_id = None;
             }
         }
     }

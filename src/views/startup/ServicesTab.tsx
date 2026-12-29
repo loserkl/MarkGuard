@@ -16,9 +16,18 @@ import {
   X
 } from 'lucide-react'
 import { extractErrorMessage, guardApi } from '../../lib/api'
-import { copyPlainText, IS_MAC, REVEAL_IN_FM_LABEL } from '../../lib/platform'
+import {
+  copyPlainText,
+  findFirewallRuleForTarget,
+  FIREWALL_SCOPE_DESC,
+  IS_MAC,
+  isFirewallControllablePath,
+  resolveControllableFirewallPath,
+  REVEAL_IN_FM_LABEL
+} from '../../lib/platform'
 import { useListKeyboardNav } from '../../hooks/useKeyboardNav'
 import type {
+  FirewallBlockedApp,
   LoginItemEntry,
   ManagedService,
   ServiceAction,
@@ -76,6 +85,9 @@ interface ServicesTabProps {
   onOpenLocalPort: (port: number) => void
   onScheduleStop?: (service: ManagedService, minutes: number) => void
   onCancelTimer?: (serviceId: string) => void
+  firewallApps?: FirewallBlockedApp[]
+  onBlockFirewall?: (appName: string, exePath: string) => Promise<boolean>
+  onUnblockFirewall?: (appName: string, exePath: string) => Promise<boolean>
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
@@ -104,6 +116,9 @@ export function ServicesTab({
   onOpenLocalPort,
   onScheduleStop,
   onCancelTimer,
+  firewallApps = [],
+  onBlockFirewall,
+  onUnblockFirewall,
   onNotify
 }: ServicesTabProps) {
   const [query, setQuery] = useState('')
@@ -126,6 +141,12 @@ export function ServicesTab({
     ids: string[]
   } | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
+  const [confirmNetTarget, setConfirmNetTarget] = useState<{
+    serviceName: string
+    exePath: string
+    block: boolean
+  } | null>(null)
+  const [netBusy, setNetBusy] = useState(false)
 
   // Service Group creator state (M4 N2)
   const [groupCreatorOpen, setGroupCreatorOpen] = useState(false)
@@ -786,40 +807,67 @@ export function ServicesTab({
                   />
                   {!isCol && (
                     <div className="divide-y divide-line-hairline border-b border-line-hairline">
-                      {sec.items.map((svc) => (
-                        <ServiceRow
-                          key={svc.id}
-                          service={svc}
-                          selected={activeService?.id === svc.id}
-                          checked={!!checkedIds[svc.id]}
-                          pinned={pinnedSet.has(svc.id)}
-                          busyAction={busyIds[svc.id]}
-                          timerDeadline={timerMap.get(svc.id) ?? null}
-                          onSelect={() => setSelectedId(svc.id)}
-                          onToggleChecked={() =>
-                            setCheckedIds((prev) => ({ ...prev, [svc.id]: !prev[svc.id] }))
-                          }
-                          onTogglePin={() => onTogglePin(svc.id)}
-                          onStart={() => void onRunAction(svc, 'start')}
-                          onStop={() => handleRequestStop(svc)}
-                          onRestart={() => void onRunAction(svc, 'restart')}
-                          onToggleAutostart={(next) => handleRequestAutostartToggle(svc, next)}
-                          onOpenLogs={() => {
-                            setSelectedId(svc.id)
-                            setDrawerTab('logs')
-                          }}
-                          onRevealConfig={() => onRevealPath(svc.configPath)}
-                          onOpenPort={(port) => onOpenLocalPort(port)}
-                          onRemoveConfig={() => setConfirmRemove(svc)}
-                          onScheduleStop={
-                            onScheduleStop ? (mins) => onScheduleStop(svc, mins) : undefined
-                          }
-                          onCancelTimer={
-                            onCancelTimer ? () => onCancelTimer(svc.id) : undefined
-                          }
-                          onNotify={onNotify}
-                        />
-                      ))}
+                      {sec.items.map((svc) => {
+                        const fwRule =
+                          svc.kind !== 'docker' && svc.program
+                            ? findFirewallRuleForTarget(firewallApps, { exePath: svc.program })
+                            : null
+                        const canControlNet =
+                          svc.kind !== 'docker' &&
+                          !!onBlockFirewall &&
+                          !!onUnblockFirewall &&
+                          isFirewallControllablePath(svc.program, svc.isProtected)
+                        const netTargetPath = resolveControllableFirewallPath(
+                          fwRule?.path,
+                          svc.program
+                        )
+                        return (
+                          <ServiceRow
+                            key={svc.id}
+                            service={svc}
+                            selected={activeService?.id === svc.id}
+                            checked={!!checkedIds[svc.id]}
+                            pinned={pinnedSet.has(svc.id)}
+                            busyAction={busyIds[svc.id]}
+                            timerDeadline={timerMap.get(svc.id) ?? null}
+                            networkBlocked={!!fwRule?.isBlocked}
+                            canControlNetwork={canControlNet}
+                            onToggleNetwork={
+                              canControlNet && netTargetPath
+                                ? (block) =>
+                                    setConfirmNetTarget({
+                                      serviceName: svc.displayName,
+                                      exePath: netTargetPath,
+                                      block
+                                    })
+                                : undefined
+                            }
+                            onSelect={() => setSelectedId(svc.id)}
+                            onToggleChecked={() =>
+                              setCheckedIds((prev) => ({ ...prev, [svc.id]: !prev[svc.id] }))
+                            }
+                            onTogglePin={() => onTogglePin(svc.id)}
+                            onStart={() => void onRunAction(svc, 'start')}
+                            onStop={() => handleRequestStop(svc)}
+                            onRestart={() => void onRunAction(svc, 'restart')}
+                            onToggleAutostart={(next) => handleRequestAutostartToggle(svc, next)}
+                            onOpenLogs={() => {
+                              setSelectedId(svc.id)
+                              setDrawerTab('logs')
+                            }}
+                            onRevealConfig={() => onRevealPath(svc.configPath)}
+                            onOpenPort={(port) => onOpenLocalPort(port)}
+                            onRemoveConfig={() => setConfirmRemove(svc)}
+                            onScheduleStop={
+                              onScheduleStop ? (mins) => onScheduleStop(svc, mins) : undefined
+                            }
+                            onCancelTimer={
+                              onCancelTimer ? () => onCancelTimer(svc.id) : undefined
+                            }
+                            onNotify={onNotify}
+                          />
+                        )
+                      })}
                     </div>
                   )}
                 </div>
@@ -871,6 +919,37 @@ export function ServicesTab({
           onRestart={() => activeService && void onRunAction(activeService, 'restart')}
           onToggleAutostart={(next) =>
             activeService && handleRequestAutostartToggle(activeService, next)
+          }
+          networkBlocked={
+            activeService && activeService.kind !== 'docker' && activeService.program
+              ? !!findFirewallRuleForTarget(firewallApps, { exePath: activeService.program })
+                  ?.isBlocked
+              : false
+          }
+          canControlNetwork={
+            !!activeService &&
+            activeService.kind !== 'docker' &&
+            !!onBlockFirewall &&
+            !!onUnblockFirewall &&
+            isFirewallControllablePath(activeService.program, activeService.isProtected)
+          }
+          onToggleNetwork={
+            activeService &&
+            activeService.kind !== 'docker' &&
+            activeService.program &&
+            onBlockFirewall &&
+            onUnblockFirewall
+              ? (block) => {
+                  const rule = findFirewallRuleForTarget(firewallApps, {
+                    exePath: activeService.program
+                  })
+                  setConfirmNetTarget({
+                    serviceName: activeService.displayName,
+                    exePath: resolveControllableFirewallPath(rule?.path, activeService.program),
+                    block
+                  })
+                }
+              : undefined
           }
           onRemoveConfig={() => activeService && setConfirmRemove(activeService)}
           onRevealPath={onRevealPath}
@@ -973,6 +1052,36 @@ export function ServicesTab({
           await handleRunBatch(ids, action)
         }}
         onCancel={() => setConfirmBatch(null)}
+      />
+
+      {/* Confirm Service Network Block / Enable */}
+      <ConfirmDialog
+        open={!!confirmNetTarget}
+        title={
+          confirmNetTarget?.block
+            ? `确认禁止服务网络访问 · ${confirmNetTarget.serviceName}`
+            : `确认启用服务网络访问 · ${confirmNetTarget?.serviceName ?? ''}`
+        }
+        description={FIREWALL_SCOPE_DESC}
+        detailCode={confirmNetTarget?.exePath}
+        confirmLabel={confirmNetTarget?.block ? '确认禁止网络' : '确认启用网络'}
+        danger={!!confirmNetTarget?.block}
+        busy={netBusy}
+        onConfirm={async () => {
+          if (!confirmNetTarget) { return }
+          setNetBusy(true)
+          try {
+            const ok = confirmNetTarget.block
+              ? await onBlockFirewall?.(confirmNetTarget.serviceName, confirmNetTarget.exePath)
+              : await onUnblockFirewall?.(confirmNetTarget.serviceName, confirmNetTarget.exePath)
+            if (ok) {
+              setConfirmNetTarget(null)
+            }
+          } finally {
+            setNetBusy(false)
+          }
+        }}
+        onCancel={() => setConfirmNetTarget(null)}
       />
     </div>
   )

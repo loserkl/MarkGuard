@@ -23,9 +23,11 @@ import {
   Search,
   Server,
   Shield,
+  ShieldOff,
   Square,
   Terminal,
   Trash2,
+  X,
   XCircle
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
@@ -33,8 +35,13 @@ import { formatBytes, formatRate } from '../lib/format'
 import {
   buildTerminatePidCommand,
   copyPlainText,
+  findFirewallRuleForTarget,
+  FIREWALL_SCOPE_DESC,
+  IS_MAC,
+  isFirewallControllablePath,
   OPEN_IN_FM_LABEL,
   readPersisted,
+  resolveControllableFirewallPath,
   REVEAL_IN_FM_LABEL,
   savePersisted
 } from '../lib/platform'
@@ -42,6 +49,8 @@ import { extractErrorMessage } from '../lib/api'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   FirewallBlockedApp,
+  InstalledAppSummary,
+  ManagedService,
   NetDiagnoseReport,
   NetXraySnapshot,
   NetworkEnvSnapshot,
@@ -59,7 +68,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
-import { InspectorPager } from '../ui/IconButton'
+import { IconButton, InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { Switch } from '../ui/Switch'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
@@ -87,6 +96,9 @@ interface NetworkViewProps {
   weeklyStats: WeeklyNetworkStats | null
   loadingEnv: boolean
   firewallApps: FirewallBlockedApp[]
+  installedApps?: InstalledAppSummary[]
+  services?: ManagedService[]
+  onEnsurePickerData?: () => void
   firewallEnabled: boolean | null
   telemetry: TelemetrySample[]
   loading: boolean
@@ -109,6 +121,7 @@ interface NetworkViewProps {
   onRunServiceAction?: (serviceId: string, action: ServiceAction) => Promise<void>
   onBlockFirewall: (appName: string, exePath: string) => Promise<boolean>
   onUnblockFirewall: (appName: string, exePath: string) => Promise<boolean>
+  onRemoveFirewallRule?: (appName: string, exePath: string) => Promise<boolean>
   onOpenSystemPane: (pane: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
@@ -121,6 +134,9 @@ export function NetworkView({
   weeklyStats,
   loadingEnv,
   firewallApps,
+  installedApps = [],
+  services = [],
+  onEnsurePickerData,
   firewallEnabled,
   telemetry,
   initialFilter,
@@ -139,10 +155,15 @@ export function NetworkView({
   onRunServiceAction,
   onBlockFirewall,
   onUnblockFirewall,
+  onRemoveFirewallRule,
   onOpenSystemPane,
   onNotify
 }: NetworkViewProps) {
   const [filter, setFilter] = useState<NetFilter>('all')
+  const [fwSubFilter, setFwSubFilter] = useState<'all' | 'blocked' | 'allowed'>('all')
+  const [fwPickerOpen, setFwPickerOpen] = useState(false)
+  const [fwPickerQuery, setFwPickerQuery] = useState('')
+  const [fwPickerKind, setFwPickerKind] = useState<'all' | 'app' | 'service'>('all')
   const [sortBy, setSortBy] = useState<NetSort>(() =>
     readPersisted<NetSort>(
       'network.sortBy',
@@ -158,6 +179,7 @@ export function NetworkView({
     null
   )
   const [unblockTarget, setUnblockTarget] = useState<FirewallBlockedApp | null>(null)
+  const [removeRuleTarget, setRemoveRuleTarget] = useState<FirewallBlockedApp | null>(null)
   const [busyFirewall, setBusyFirewall] = useState(false)
   const [stopTarget, setStopTarget] = useState<{
     pid: number
@@ -390,25 +412,81 @@ export function NetworkView({
     [firewallApps]
   )
 
-  const filteredFirewallApps = useMemo(() => {
-    if (!q) { return blockedFirewallApps }
-    return blockedFirewallApps.filter(
-      (a) => a.name.toLowerCase().includes(q) || a.path.toLowerCase().includes(q)
-    )
-  }, [blockedFirewallApps, q])
+  const allowedFirewallApps = useMemo(
+    () => firewallApps.filter((a) => !a.isBlocked),
+    [firewallApps]
+  )
 
-  const isActiveAppBlocked = useMemo(() => {
-    if (!activeApp?.exePath) { return false }
-    const normExe = activeApp.exePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    if (!normExe) { return false }
-    return blockedFirewallApps.some((f) => {
-      const normBlocked = f.path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-      if (!normBlocked) { return false }
-      if (normExe === normBlocked) { return true }
-      // Match binaries inside a blocked `.app` bundle without substring prefix false positives
-      return normBlocked.endsWith('.app') && normExe.startsWith(`${normBlocked}/`)
-    })
-  }, [activeApp, blockedFirewallApps])
+  const filteredFirewallApps = useMemo(() => {
+    const base =
+      fwSubFilter === 'blocked'
+        ? blockedFirewallApps
+        : fwSubFilter === 'allowed'
+          ? allowedFirewallApps
+          : firewallApps
+    if (!q) { return base }
+    return base.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        a.path.toLowerCase().includes(q) ||
+        (a.bundleId?.toLowerCase().includes(q) ?? false)
+    )
+  }, [firewallApps, blockedFirewallApps, allowedFirewallApps, fwSubFilter, q])
+
+  const fwPickerCandidates = useMemo(() => {
+    type Candidate = {
+      id: string
+      kind: 'app' | 'service'
+      name: string
+      subtitle: string
+      exePath: string
+      bundleId?: string | null
+    }
+    const list: Candidate[] = []
+    if (fwPickerKind === 'all' || fwPickerKind === 'app') {
+      for (const app of installedApps) {
+        if (!isFirewallControllablePath(app.appPath)) { continue }
+        list.push({
+          id: `app-${app.id}`,
+          kind: 'app',
+          name: app.name,
+          subtitle: app.bundleId ?? app.appPath,
+          exePath: app.appPath,
+          bundleId: app.bundleId
+        })
+      }
+    }
+    if (fwPickerKind === 'all' || fwPickerKind === 'service') {
+      for (const svc of services) {
+        if (svc.kind === 'docker' || !svc.program || !isFirewallControllablePath(svc.program, svc.isProtected)) {
+          continue
+        }
+        list.push({
+          id: `svc-${svc.id}`,
+          kind: 'service',
+          name: svc.displayName,
+          subtitle: `${svc.label} · ${svc.program}`,
+          exePath: svc.program
+        })
+      }
+    }
+    const pq = fwPickerQuery.trim().toLowerCase()
+    const matched = pq
+      ? list.filter(
+          (c) =>
+            c.name.toLowerCase().includes(pq) ||
+            c.subtitle.toLowerCase().includes(pq) ||
+            c.exePath.toLowerCase().includes(pq)
+        )
+      : list
+    return matched.slice(0, 60)
+  }, [installedApps, services, fwPickerKind, fwPickerQuery])
+
+  const activeAppRule = useMemo(
+    () => (activeApp ? findFirewallRuleForTarget(firewallApps, { exePath: activeApp.exePath }) : null),
+    [activeApp, firewallApps]
+  )
+  const isActiveAppBlocked = !!activeAppRule?.isBlocked
 
   const confirmBlockFirewall = async () => {
     if (!firewallTarget) { return }
@@ -427,6 +505,17 @@ export function NetworkView({
     try {
       const ok = await onUnblockFirewall(unblockTarget.name, unblockTarget.path)
       if (ok) { setUnblockTarget(null) }
+    } finally {
+      setBusyFirewall(false)
+    }
+  }
+
+  const confirmRemoveFirewallRule = async () => {
+    if (!removeRuleTarget || !onRemoveFirewallRule) { return }
+    setBusyFirewall(true)
+    try {
+      const ok = await onRemoveFirewallRule(removeRuleTarget.name, removeRuleTarget.path)
+      if (ok) { setRemoveRuleTarget(null) }
     } finally {
       setBusyFirewall(false)
     }
@@ -479,7 +568,7 @@ export function NetworkView({
                 },
                 {
                   value: 'firewall',
-                  label: '防火墙拦截',
+                  label: '网络管控',
                   count: blockedFirewallApps.length,
                   icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
@@ -532,7 +621,53 @@ export function NetworkView({
                   className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                 />
               </div>
-              {filter !== 'firewall' && (
+              {filter === 'firewall' ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div
+                    role="tablist"
+                    aria-label="筛选网络管控状态"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    {(
+                      [
+                        ['all', '全部规则', firewallApps.length],
+                        ['blocked', '已禁网', blockedFirewallApps.length],
+                        ['allowed', '已放行', allowedFirewallApps.length]
+                      ] as const
+                    ).map(([key, label, count]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={fwSubFilter === key}
+                        onClick={() => setFwSubFilter(key)}
+                        className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-2xs transition-colors mg-focus tabular-nums ${
+                          fwSubFilter === key
+                            ? 'border-ink-primary bg-selected font-medium text-ink-primary'
+                            : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        <span className="font-num text-ink-tertiary">{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={fwPickerOpen ? 'secondary' : 'accent'}
+                    onClick={() => {
+                      const next = !fwPickerOpen
+                      setFwPickerOpen(next)
+                      if (next) {
+                        onEnsurePickerData?.()
+                      }
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    添加应用或服务
+                  </Button>
+                </div>
+              ) : (
                 <DropdownSelect
                   ariaLabel="联网排序方式"
                   value={sortBy}
@@ -1511,6 +1646,33 @@ export function NetworkView({
                                     )
                                 })
                               }
+                              if (merged.exePath && isFirewallControllablePath(merged.exePath, merged.isProtected)) {
+                                const portRule = findFirewallRuleForTarget(firewallApps, {
+                                  exePath: merged.exePath
+                                })
+                                items.push({ type: 'separator' })
+                                if (portRule?.isBlocked) {
+                                  items.push({
+                                    id: 'unblock-xray-fw',
+                                    label: '启用此程序网络（放行）',
+                                    icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'ok',
+                                    onSelect: () => setUnblockTarget(portRule)
+                                  })
+                                } else {
+                                  items.push({
+                                    id: 'block-xray-fw',
+                                    label: '禁止此程序网络访问',
+                                    icon: <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'warn',
+                                    onSelect: () =>
+                                      setFirewallTarget({
+                                        appName: merged.processName,
+                                        exePath: merged.exePath
+                                      })
+                                  })
+                                }
+                              }
                               if (!merged.isProtected) {
                                 items.push(
                                   { type: 'separator' },
@@ -2155,69 +2317,282 @@ export function NetworkView({
           </div>
         ) : filter === 'firewall' ? (
           <div className="mg-scroll-pane flex-1 border-t border-line">
+            {fwPickerOpen && (
+              <div className="border-b border-line bg-chrome p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-ink-primary">
+                      选择任意已安装应用或后台服务管控网络
+                    </span>
+                    <div
+                      role="tablist"
+                      aria-label="筛选添加目标类型"
+                      className="inline-flex items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
+                    >
+                      {(
+                        [
+                          ['all', '全部'],
+                          ['app', '应用'],
+                          ['service', '后台服务']
+                        ] as const
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          role="tab"
+                          aria-selected={fwPickerKind === k}
+                          onClick={() => setFwPickerKind(k)}
+                          className={`rounded-xs px-2 py-0.5 font-medium transition-colors mg-focus ${
+                            fwPickerKind === k
+                              ? 'bg-segActive text-ink-primary shadow-sm'
+                              : 'text-ink-tertiary hover:text-ink-primary'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={fwPickerQuery}
+                      onChange={(e) => setFwPickerQuery(e.target.value)}
+                      placeholder="搜索应用名、Redis、服务路径…"
+                      className="h-7 w-52 rounded-sm border border-line bg-window px-2 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                    />
+                    <IconButton label="收起选择器" onClick={() => setFwPickerOpen(false)}>
+                      <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  </div>
+                </div>
+                <div className="max-h-56 overflow-y-auto divide-y divide-line-hairline rounded-sm border border-line bg-window">
+                  {fwPickerCandidates.length === 0 ? (
+                    <div className="p-3 text-center text-2xs text-ink-tertiary">
+                      {(fwPickerKind !== 'service' && installedApps.length === 0) ||
+                      (fwPickerKind !== 'app' && services.length === 0)
+                        ? '正在加载已安装应用与后台服务列表…'
+                        : '没有匹配的可管控应用或服务'}
+                    </div>
+                  ) : (
+                    fwPickerCandidates.map((cand) => {
+                      const existing = findFirewallRuleForTarget(firewallApps, {
+                        exePath: cand.exePath,
+                        bundleId: cand.bundleId
+                      })
+                      const blocked = !!existing?.isBlocked
+                      return (
+                        <div
+                          key={cand.id}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs hover:bg-hover transition-colors"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AppGlyph
+                              name={cand.name}
+                              category={cand.kind === 'service' ? '开发' : '应用'}
+                              iconPath={cand.exePath}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-medium text-ink-primary">
+                                  {cand.name}
+                                </span>
+                                <Badge tone={cand.kind === 'service' ? 'info' : 'neutral'}>
+                                  {cand.kind === 'service' ? '服务' : '应用'}
+                                </Badge>
+                                {blocked && <Badge tone="danger">已禁网</Badge>}
+                                {existing && !blocked && <Badge tone="safe">已放行</Badge>}
+                              </div>
+                              <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                                {cand.subtitle}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {blocked ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={busyFirewall}
+                                onClick={() =>
+                                  setUnblockTarget({
+                                    name: cand.name,
+                                    path: resolveControllableFirewallPath(
+                                      existing?.path,
+                                      cand.exePath
+                                    ),
+                                    isBlocked: true,
+                                    bundleId: existing?.bundleId ?? cand.bundleId
+                                  })
+                                }
+                              >
+                                启用网络
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                disabled={busyFirewall}
+                                onClick={() =>
+                                  setFirewallTarget({
+                                    appName: cand.name,
+                                    exePath: cand.exePath
+                                  })
+                                }
+                              >
+                                禁止网络
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            )}
             {filteredFirewallApps.length === 0 ? (
               <EmptyState
                 icon={<Shield className="h-5 w-5" strokeWidth={1.75} />}
-                title="暂无已拦截的防火墙规则"
-                description="在任意联网应用的右侧抽屉点击「防火墙拦截」后，会在此集中管理。"
+                title={
+                  q
+                    ? '没有匹配的防火墙规则'
+                    : fwSubFilter === 'blocked'
+                      ? '暂无已禁止网络的应用或服务'
+                      : fwSubFilter === 'allowed'
+                        ? '暂无已放行的防火墙规则'
+                        : '暂无网络防火墙管控规则'
+                }
+                description="点击上方「添加应用或服务」，或在「运行与进程」「服务与自启」「应用卸载」中直接右键任意项选择「禁止网络访问」。"
+                action={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setFwPickerOpen(true)
+                      onEnsurePickerData?.()
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    添加应用或服务
+                  </Button>
+                }
               />
             ) : (
               <div className="divide-y divide-line-hairline">
-                {filteredFirewallApps.map((rule) => (
-                  <div
-                    key={rule.path}
-                    onContextMenu={(e) =>
-                      openContextMenu(e, [
-                        {
-                          id: 'unblock-fw',
-                          label: '解除防火墙拦截',
-                          icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          tone: 'ok',
-                          onSelect: () => setUnblockTarget(rule)
-                        },
-                        { type: 'separator' },
-                        {
-                          id: 'reveal-fw',
-                          label: REVEAL_IN_FM_LABEL,
-                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () => onRevealPath(rule.path)
-                        },
-                        {
+                {filteredFirewallApps.map((rule) => {
+                  const controllable = isFirewallControllablePath(rule.path)
+                  return (
+                    <div
+                      key={`${rule.path}-${rule.bundleId ?? ''}`}
+                      onContextMenu={(e) => {
+                        const items: ContextMenuEntry[] = []
+                        if (controllable) {
+                          items.push(
+                            rule.isBlocked
+                              ? {
+                                  id: 'unblock-fw',
+                                  label: '启用网络（允许放行）',
+                                  icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'ok',
+                                  onSelect: () => setUnblockTarget(rule)
+                                }
+                              : {
+                                  id: 'block-fw-again',
+                                  label: '禁止网络访问',
+                                  icon: <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'danger',
+                                  onSelect: () =>
+                                    setFirewallTarget({ appName: rule.name, exePath: rule.path })
+                                }
+                          )
+                          if (onRemoveFirewallRule) {
+                            items.push({
+                              id: 'remove-fw-rule',
+                              label: '移除防火墙规则',
+                              icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'warn',
+                              onSelect: () => setRemoveRuleTarget(rule)
+                            })
+                          }
+                          items.push({ type: 'separator' })
+                          items.push({
+                            id: 'reveal-fw',
+                            label: REVEAL_IN_FM_LABEL,
+                            icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => onRevealPath(rule.path)
+                          })
+                        }
+                        items.push({
                           id: 'copy-fw-path',
-                          label: '复制程序路径',
+                          label: controllable ? '复制程序路径' : '复制应用标识',
                           icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                           onSelect: () =>
                             void copyPlainText(rule.path).then((ok) =>
-                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制规则路径' : '复制失败')
                             )
-                        }
-                      ])
-                    }
-                    className="flex h-10 items-center justify-between gap-3 px-2.5 hover:bg-hover transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <AppGlyph name={rule.name} category="安全" iconPath={rule.path} size="sm" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-medium text-ink-primary">
-                            {rule.name}
-                          </span>
-                          <Badge tone="danger">已拦截</Badge>
-                        </div>
-                        <div className="truncate font-mono-code text-2xs text-ink-tertiary">
-                          {rule.path}
+                        })
+                        openContextMenu(e, items)
+                      }}
+                      className="flex min-h-11 items-center justify-between gap-3 px-2.5 py-1.5 hover:bg-hover transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AppGlyph
+                          name={rule.name}
+                          category="安全"
+                          iconPath={controllable ? rule.path : undefined}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-ink-primary">
+                              {rule.name}
+                            </span>
+                            <Badge tone={rule.isBlocked ? 'danger' : 'safe'}>
+                              {rule.isBlocked ? '已禁网' : '已放行'}
+                            </Badge>
+                            <Badge tone="neutral">
+                              {rule.direction === 'both' ? '出入站全管控' : '入站管控'}
+                            </Badge>
+                          </div>
+                          <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                            {rule.path}
+                          </div>
                         </div>
                       </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-2xs text-ink-tertiary">
+                            {rule.isBlocked ? '已禁网' : '允许联网'}
+                          </span>
+                          <Switch
+                            label={`切换 ${rule.name} 网络访问状态`}
+                            checked={!rule.isBlocked}
+                            disabled={!controllable || busyFirewall}
+                            onChange={(allowNet) => {
+                              if (allowNet) {
+                                setUnblockTarget(rule)
+                              } else {
+                                setFirewallTarget({ appName: rule.name, exePath: rule.path })
+                              }
+                            }}
+                          />
+                        </div>
+                        {controllable && onRemoveFirewallRule && (
+                          <IconButton
+                            label="移除防火墙规则"
+                            tone="danger"
+                            disabled={busyFirewall}
+                            onClick={() => setRemoveRuleTarget(rule)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        )}
+                      </div>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setUnblockTarget(rule)}
-                    >
-                      解除拦截
-                    </Button>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>
@@ -2274,6 +2649,9 @@ export function NetworkView({
                     {(expandedAppSections[sec.key] ? sec.apps : sec.apps.slice(0, 60)).map((app) => {
                       const selected = activeApp?.appKey === app.appKey
                       const pct = ((app.bytesInTotal + app.bytesOutTotal) / maxTraffic) * 100
+                      const appFwRule = findFirewallRuleForTarget(firewallApps, {
+                        exePath: app.exePath
+                      })
                       return (
                         <div
                           key={app.appKey}
@@ -2314,29 +2692,37 @@ export function NetworkView({
                                   )
                               })
                             }
-                            const blockedRule = app.exePath
-                              ? blockedFirewallApps.find(
-                                  (r) => r.path.toLowerCase() === app.exePath.toLowerCase()
-                                )
-                              : undefined
-                            if (blockedRule) {
+                            if (
+                              appFwRule?.isBlocked &&
+                              isFirewallControllablePath(
+                                resolveControllableFirewallPath(appFwRule.path, app.exePath),
+                                app.isProtected
+                              )
+                            ) {
                               items.push(
                                 { type: 'separator' },
                                 {
                                   id: 'unblock-fw-live',
-                                  label: '解除防火墙拦截',
+                                  label: '启用网络（解除禁网）',
                                   icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                   tone: 'ok',
-                                  onSelect: () => setUnblockTarget(blockedRule)
+                                  onSelect: () =>
+                                    setUnblockTarget({
+                                      ...appFwRule,
+                                      path: resolveControllableFirewallPath(
+                                        appFwRule.path,
+                                        app.exePath
+                                      )
+                                    })
                                 }
                               )
-                            } else if (app.exePath && !app.isProtected) {
+                            } else if (isFirewallControllablePath(app.exePath, app.isProtected)) {
                               items.push(
                                 { type: 'separator' },
                                 {
                                   id: 'block-fw',
-                                  label: '加入防火墙拦截',
-                                  icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  label: '禁止网络访问',
+                                  icon: <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                   tone: 'warn',
                                   onSelect: () =>
                                     setFirewallTarget({
@@ -2368,10 +2754,11 @@ export function NetworkView({
                               category="网络"
                               iconPath={app.exePath}
                             />
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
                               <span className="truncate text-xs font-medium text-ink-primary">
                                 {app.displayName}
                               </span>
+                              {appFwRule?.isBlocked && <Badge tone="danger">已禁网</Badge>}
                               <span className="shrink-0 font-num text-2xs text-ink-tertiary">
                                 {app.connections.length} 连接
                               </span>
@@ -2763,6 +3150,40 @@ export function NetworkView({
                       </Button>
                     )}
                   </div>
+                  {isFirewallControllablePath(selectedXrayPort.exePath, selectedXrayPort.isProtected) &&
+                    (() => {
+                      const portFwRule = findFirewallRuleForTarget(firewallApps, {
+                        exePath: selectedXrayPort.exePath
+                      })
+                      return portFwRule?.isBlocked ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="w-full"
+                          disabled={busyFirewall}
+                          onClick={() => setUnblockTarget(portFwRule)}
+                        >
+                          <Shield className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                          启用此程序网络（已禁网）
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="w-full"
+                          disabled={busyFirewall}
+                          onClick={() =>
+                            setFirewallTarget({
+                              appName: selectedXrayPort.processName,
+                              exePath: selectedXrayPort.exePath
+                            })
+                          }
+                        >
+                          <ShieldOff className="h-3.5 w-3.5 text-warn" strokeWidth={1.75} />
+                          禁止此程序网络访问
+                        </Button>
+                      )
+                    })()}
                   {!selectedXrayPort.isProtected && (
                     <div className="grid grid-cols-2 gap-1.5">
                       <Button
@@ -2948,10 +3369,10 @@ export function NetworkView({
                 打开系统防火墙设置
               </Button>
             </div>
-            <div className="mg-inset-card p-3 text-2xs leading-relaxed text-ink-secondary">
-              点击左侧任意规则的「解除拦截」将弹出 macOS 授权框，移除后该应用恢复正常入站连接。
+              <div className="mg-inset-card p-3 text-2xs leading-relaxed text-ink-secondary">
+                {FIREWALL_SCOPE_DESC}
+              </div>
             </div>
-          </div>
         ) : activeApp ? (
           <>
             <div className="border-b border-line bg-card px-3.5 pt-3.5">
@@ -3142,21 +3563,45 @@ export function NetworkView({
               )}
             </div>
 
-            <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
-              <Button
-                size="md"
-                variant="ghost"
-                disabled={!activeApp.exePath}
-                onClick={() =>
-                  setFirewallTarget({
-                    appName: activeApp.displayName,
-                    exePath: activeApp.exePath
-                  })
-                }
-              >
-                <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
-                防火墙拦截
-              </Button>
+            <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card px-3.5">
+              {isActiveAppBlocked &&
+              activeAppRule &&
+              isFirewallControllablePath(
+                resolveControllableFirewallPath(activeAppRule.path, activeApp.exePath),
+                activeApp.isProtected
+              ) ? (
+                <Button
+                  size="md"
+                  variant="secondary"
+                  disabled={busyFirewall}
+                  onClick={() =>
+                    setUnblockTarget({
+                      ...activeAppRule,
+                      path: resolveControllableFirewallPath(activeAppRule.path, activeApp.exePath)
+                    })
+                  }
+                >
+                  <Shield className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                  启用网络
+                </Button>
+              ) : (
+                isFirewallControllablePath(activeApp.exePath, activeApp.isProtected) && (
+                  <Button
+                    size="md"
+                    variant="ghost"
+                    disabled={busyFirewall}
+                    onClick={() =>
+                      setFirewallTarget({
+                        appName: activeApp.displayName,
+                        exePath: activeApp.exePath
+                      })
+                    }
+                  >
+                    <ShieldOff className="h-3.5 w-3.5 text-warn" strokeWidth={1.75} />
+                    禁止网络
+                  </Button>
+                )
+              )}
               {!activeApp.isProtected && activeApp.pids[0] && (
                 <Button
                   size="md"
@@ -3181,9 +3626,15 @@ export function NetworkView({
 
       <ConfirmDialog
         open={!!firewallTarget}
-        title={`确认加入防火墙拦截 · ${firewallTarget?.appName ?? ''}`}
-        description="将弹出 macOS 触控 ID / 密码授权，自动开启系统防火墙并拦截该应用的入站连接；不会删除或卸载软件。"
-        confirmLabel="授权并拦截"
+        title={`确认禁止网络访问 · ${firewallTarget?.appName ?? ''}`}
+        description={
+          IS_MAC
+            ? '将弹出 macOS 管理员授权，自动开启系统防火墙并禁止该应用/服务的入站网络连接；支持随时一键启用或从隔离箱撤销。'
+            : '将弹出 Windows UAC 管理员授权，在 Windows Defender 防火墙中添加出站与入站阻断规则；支持随时一键启用或移除。'
+        }
+        detailCode={firewallTarget?.exePath}
+        confirmLabel="确认禁止网络"
+        danger
         busy={busyFirewall}
         onConfirm={confirmBlockFirewall}
         onCancel={() => setFirewallTarget(null)}
@@ -3191,13 +3642,29 @@ export function NetworkView({
 
       <ConfirmDialog
         open={!!unblockTarget}
-        title={`确认解除防火墙拦截 · ${unblockTarget?.name ?? ''}`}
-        description="将弹出 macOS 触控 ID / 密码授权，从系统防火墙移除该应用的拦截规则。"
+        title={`确认启用网络访问 · ${unblockTarget?.name ?? ''}`}
+        description={
+          IS_MAC
+            ? '将弹出 macOS 管理员授权，允许该应用/服务正常接收网络连接（保留为已放行规则，随时可再一键禁网）。'
+            : '将弹出 Windows UAC 管理员授权，停用 MarkGuard 阻断规则并恢复该应用/服务的出站与入站网络连接。'
+        }
         detailCode={unblockTarget?.path}
-        confirmLabel="授权解除"
+        confirmLabel="确认启用网络"
         busy={busyFirewall}
         onConfirm={confirmUnblockFirewall}
         onCancel={() => setUnblockTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!removeRuleTarget}
+        title={`确认移除防火墙规则 · ${removeRuleTarget?.name ?? ''}`}
+        description="将从系统防火墙规则列表中彻底移除该条目并恢复系统默认网络策略。"
+        detailCode={removeRuleTarget?.path}
+        confirmLabel="移除规则"
+        danger
+        busy={busyFirewall}
+        onConfirm={confirmRemoveFirewallRule}
+        onCancel={() => setRemoveRuleTarget(null)}
       />
 
       <ConfirmDialog

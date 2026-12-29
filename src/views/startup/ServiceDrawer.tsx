@@ -15,13 +15,20 @@ import {
   RefreshCw,
   RotateCw,
   Search,
+  Shield,
+  ShieldOff,
   Square,
   Star,
   Trash2,
   XCircle
 } from 'lucide-react'
 import { extractErrorMessage, guardApi } from '../../lib/api'
-import { copyPlainText, REVEAL_IN_FM_LABEL, REVEAL_SHORT_LABEL } from '../../lib/platform'
+import {
+  copyPlainText,
+  FIREWALL_SCOPE_DESC,
+  REVEAL_IN_FM_LABEL,
+  REVEAL_SHORT_LABEL
+} from '../../lib/platform'
 import type {
   ManagedService,
   ServiceAction,
@@ -67,6 +74,9 @@ interface ServiceDrawerProps {
   onStop: () => void
   onRestart: () => void
   onToggleAutostart: (nextEnabled: boolean) => void
+  networkBlocked?: boolean
+  canControlNetwork?: boolean
+  onToggleNetwork?: (block: boolean) => void
   onRemoveConfig: () => void
   onRevealPath: (path: string) => void
   onOpenLocalPort: (port: number) => void
@@ -90,6 +100,9 @@ export function ServiceDrawer({
   onStop,
   onRestart,
   onToggleAutostart,
+  networkBlocked = false,
+  canControlNetwork = false,
+  onToggleNetwork,
   onRemoveConfig,
   onRevealPath,
   onOpenLocalPort,
@@ -300,6 +313,7 @@ export function ServiceDrawer({
             <Badge tone={autostartOn ? 'info' : 'neutral'}>
               {autostartLabel(service.autostart)}
             </Badge>
+            {networkBlocked && <Badge tone="danger">已禁网</Badge>}
             {service.requiresElevation && !service.isProtected && (
               <Badge tone="warn">需管理员授权</Badge>
             )}
@@ -514,6 +528,33 @@ export function ServiceDrawer({
                     )
                   })}
                 </div>
+              </div>
+            )}
+
+            {canControlNetwork && onToggleNetwork && (
+              <div className="mg-inset-card p-3 space-y-2 text-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {networkBlocked ? (
+                      <ShieldOff className="h-3.5 w-3.5 text-danger" strokeWidth={1.75} />
+                    ) : (
+                      <Shield className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                    )}
+                    <h3 className="text-xs font-semibold text-ink-primary">网络访问控制</h3>
+                    <Badge tone={networkBlocked ? 'danger' : 'safe'}>
+                      {networkBlocked ? '已禁止网络' : '允许联网'}
+                    </Badge>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={networkBlocked ? 'secondary' : 'danger'}
+                    disabled={isBusy}
+                    onClick={() => onToggleNetwork(!networkBlocked)}
+                  >
+                    {networkBlocked ? '启用网络' : '禁止网络'}
+                  </Button>
+                </div>
+                <p className="text-ink-tertiary leading-relaxed">{FIREWALL_SCOPE_DESC}</p>
               </div>
             )}
 

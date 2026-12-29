@@ -20,6 +20,8 @@ import {
   RotateCw,
   Search,
   Server,
+  Shield,
+  ShieldOff,
   Snowflake,
   Square,
   Tag
@@ -34,8 +36,12 @@ import { formatBytes, formatPercent } from '../lib/format'
 import {
   buildPidToGroupMap,
   copyPlainText,
+  findFirewallRuleForTarget,
+  FIREWALL_SCOPE_DESC,
   IS_MAC,
+  isFirewallControllablePath,
   readPersisted,
+  resolveControllableFirewallPath,
   REVEAL_IN_FM_LABEL,
   REVEAL_SHORT_LABEL,
   savePersisted
@@ -43,6 +49,7 @@ import {
 import { guardApi } from '../lib/api'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
+  FirewallBlockedApp,
   PortOwnerInsight,
   ProcessInspectDetails,
   ProcessesAndPortsSnapshot,
@@ -101,6 +108,9 @@ interface ProcessesViewProps {
   onDiagnosePort?: (port: number) => void
   onOpenService?: (serviceId: string) => void
   onRunServiceAction?: (serviceId: string, action: ServiceAction) => Promise<void>
+  firewallApps?: FirewallBlockedApp[]
+  onBlockFirewall?: (appName: string, exePath: string) => Promise<boolean>
+  onUnblockFirewall?: (appName: string, exePath: string) => Promise<boolean>
   onOpenAppBundle: (appPath: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -125,6 +135,9 @@ export function ProcessesView({
   onDiagnosePort,
   onOpenService,
   onRunServiceAction,
+  firewallApps = [],
+  onBlockFirewall,
+  onUnblockFirewall,
   onOpenAppBundle,
   onRevealPath,
   onNotify
@@ -173,6 +186,12 @@ export function ProcessesView({
   } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
   const [busySuspend, setBusySuspend] = useState(false)
+  const [confirmNetTarget, setConfirmNetTarget] = useState<{
+    name: string
+    exePath: string
+    block: boolean
+  } | null>(null)
+  const [busyNet, setBusyNet] = useState(false)
   const [registerDraft, setRegisterDraft] = useState<{
     name: string
     program: string
@@ -762,6 +781,15 @@ export function ProcessesView({
                           ).map((group) => {
                             const selected = activeGroup?.groupId === group.groupId
                             const relPct = (group.totalMemoryBytes / maxGroupMem) * 100
+                            const groupFwPath = group.bundlePath || group.processes[0]?.exePath || ''
+                            const groupFwRule = findFirewallRuleForTarget(firewallApps, {
+                              bundlePath: group.bundlePath,
+                              exePath: group.processes[0]?.exePath
+                            })
+                            const canControlGroupNet =
+                              !!onBlockFirewall &&
+                              !!onUnblockFirewall &&
+                              isFirewallControllablePath(groupFwPath, group.isProtected)
                             return (
                               <div
                                 key={group.groupId}
@@ -907,6 +935,29 @@ export function ProcessesView({
                                         }
                                       })
                                     }
+                                    if (canControlGroupNet) {
+                                      items.push({
+                                        id: 'toggle-group-net',
+                                        label: groupFwRule?.isBlocked
+                                          ? '启用网络（解除禁网）'
+                                          : '禁止网络访问',
+                                        icon: groupFwRule?.isBlocked ? (
+                                          <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                        ) : (
+                                          <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                        ),
+                                        tone: groupFwRule?.isBlocked ? 'ok' : 'warn',
+                                        onSelect: () =>
+                                          setConfirmNetTarget({
+                                            name: group.displayName,
+                                            exePath: resolveControllableFirewallPath(
+                                              groupFwRule?.path,
+                                              groupFwPath
+                                            ),
+                                            block: !groupFwRule?.isBlocked
+                                          })
+                                      })
+                                    }
                                     items.push({ type: 'separator' })
                                   }
 
@@ -1030,6 +1081,9 @@ export function ProcessesView({
                                     {group.isSuspended && (
                                       <Badge tone="info">已冻结</Badge>
                                     )}
+                                    {groupFwRule?.isBlocked && (
+                                      <Badge tone="danger">已禁网</Badge>
+                                    )}
                                     {group.totalCpuPercent >= 35 && (
                                       <Badge tone="warn">高负载</Badge>
                                     )}
@@ -1126,6 +1180,13 @@ export function ProcessesView({
                       {sec.ports.map((item) => {
                         const key = `${item.protocol}-${item.bindAddress}-${item.port}-${item.pid}`
                         const insight = portInsightMap.get(key)
+                        const portFwRule = findFirewallRuleForTarget(firewallApps, {
+                          exePath: item.exePath
+                        })
+                        const canControlPortNet =
+                          !!onBlockFirewall &&
+                          !!onUnblockFirewall &&
+                          isFirewallControllablePath(item.exePath, item.isProtected)
                         const selected =
                           activePort &&
                           `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}` ===
@@ -1268,6 +1329,32 @@ export function ProcessesView({
                                     void copyValue('ctx-port-exe', item.exePath, '程序路径')
                                 })
                               }
+                              if (canControlPortNet) {
+                                items.push(
+                                  { type: 'separator' },
+                                  {
+                                    id: 'toggle-port-net',
+                                    label: portFwRule?.isBlocked
+                                      ? '启用此程序网络（解除禁网）'
+                                      : '禁止此程序网络访问',
+                                    icon: portFwRule?.isBlocked ? (
+                                      <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                    ) : (
+                                      <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                    ),
+                                    tone: portFwRule?.isBlocked ? 'ok' : 'warn',
+                                    onSelect: () =>
+                                      setConfirmNetTarget({
+                                        name: item.processName,
+                                        exePath: resolveControllableFirewallPath(
+                                          portFwRule?.path,
+                                          item.exePath
+                                        ),
+                                        block: !portFwRule?.isBlocked
+                                      })
+                                  }
+                                )
+                              }
                               if (!item.isProtected) {
                                 items.push(
                                   { type: 'separator' },
@@ -1322,6 +1409,9 @@ export function ProcessesView({
                               </span>
                               {item.serviceLabel && (
                                 <Badge tone="info">{item.serviceLabel}</Badge>
+                              )}
+                              {portFwRule?.isBlocked && (
+                                <Badge tone="danger">已禁网</Badge>
                               )}
                               {insight?.dockerContainer && (
                                 <Badge tone="info">容器</Badge>
@@ -1822,6 +1912,57 @@ export function ProcessesView({
                           </div>
                         )
                       })()}
+
+                      {onBlockFirewall &&
+                        onUnblockFirewall &&
+                        isFirewallControllablePath(
+                          activeGroup.bundlePath || activeGroup.processes[0]?.exePath,
+                          activeGroup.isProtected
+                        ) &&
+                        (() => {
+                          const targetPath =
+                            activeGroup.bundlePath || activeGroup.processes[0]?.exePath || ''
+                          const rule = findFirewallRuleForTarget(firewallApps, {
+                            bundlePath: activeGroup.bundlePath,
+                            exePath: activeGroup.processes[0]?.exePath
+                          })
+                          const blocked = !!rule?.isBlocked
+                          return (
+                            <div className="mg-inset-card p-3 space-y-1.5 text-2xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  {blocked ? (
+                                    <ShieldOff className="h-3.5 w-3.5 text-danger" strokeWidth={1.75} />
+                                  ) : (
+                                    <Shield className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                                  )}
+                                  <span className="text-xs font-semibold text-ink-primary">
+                                    网络访问控制
+                                  </span>
+                                  <Badge tone={blocked ? 'danger' : 'safe'}>
+                                    {blocked ? '已禁网' : '允许联网'}
+                                  </Badge>
+                                </div>
+                                <Button
+                                  size="sm"
+                                  variant={blocked ? 'secondary' : 'danger'}
+                                  onClick={() =>
+                                    setConfirmNetTarget({
+                                      name: activeGroup.displayName,
+                                      exePath: resolveControllableFirewallPath(
+                                        rule?.path,
+                                        targetPath
+                                      ),
+                                      block: !blocked
+                                    })
+                                  }
+                                >
+                                  {blocked ? '启用网络' : '禁止网络'}
+                                </Button>
+                              </div>
+                            </div>
+                          )
+                        })()}
 
                       {activeGroup.serviceId && (
                         <div className="mg-inset-card border-l-2 border-l-accent p-3 space-y-2">
@@ -2362,6 +2503,51 @@ export function ProcessesView({
                   </div>
                 </div>
 
+                {onBlockFirewall &&
+                  onUnblockFirewall &&
+                  isFirewallControllablePath(activePort.exePath, activePort.isProtected) &&
+                  (() => {
+                    const rule = findFirewallRuleForTarget(firewallApps, {
+                      exePath: activePort.exePath
+                    })
+                    const blocked = !!rule?.isBlocked
+                    return (
+                      <div className="mg-inset-card p-3 space-y-1.5 text-2xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            {blocked ? (
+                              <ShieldOff className="h-3.5 w-3.5 text-danger" strokeWidth={1.75} />
+                            ) : (
+                              <Shield className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                            )}
+                            <span className="text-xs font-semibold text-ink-primary">
+                              网络访问控制
+                            </span>
+                            <Badge tone={blocked ? 'danger' : 'safe'}>
+                              {blocked ? '已禁网' : '允许联网'}
+                            </Badge>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant={blocked ? 'secondary' : 'danger'}
+                            onClick={() =>
+                              setConfirmNetTarget({
+                                name: activePort.processName,
+                                exePath: resolveControllableFirewallPath(
+                                  rule?.path,
+                                  activePort.exePath
+                                ),
+                                block: !blocked
+                              })
+                            }
+                          >
+                            {blocked ? '启用网络' : '禁止网络'}
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
                 {activePort.serviceId && (
                   <div className="mg-inset-card border-l-2 border-l-accent p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -2543,6 +2729,35 @@ export function ProcessesView({
           await handleConfirmStop()
         }}
         onCancel={() => setConfirmTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!confirmNetTarget}
+        title={
+          confirmNetTarget?.block
+            ? `确认禁止网络访问 · ${confirmNetTarget.name}`
+            : `确认启用网络访问 · ${confirmNetTarget?.name ?? ''}`
+        }
+        description={FIREWALL_SCOPE_DESC}
+        detailCode={confirmNetTarget?.exePath}
+        confirmLabel={confirmNetTarget?.block ? '确认禁止网络' : '确认启用网络'}
+        danger={!!confirmNetTarget?.block}
+        busy={busyNet}
+        onConfirm={async () => {
+          if (!confirmNetTarget) { return }
+          setBusyNet(true)
+          try {
+            const ok = confirmNetTarget.block
+              ? await onBlockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
+              : await onUnblockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
+            if (ok) {
+              setConfirmNetTarget(null)
+            }
+          } finally {
+            setBusyNet(false)
+          }
+        }}
+        onCancel={() => setConfirmNetTarget(null)}
       />
 
       {/* M4 N11: Register Running Process as User LaunchAgent Wizard */}

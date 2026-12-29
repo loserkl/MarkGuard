@@ -2236,12 +2236,78 @@ impl GuardServices {
         self.platform.list_firewall_apps()
     }
 
+    pub(crate) fn mark_firewall_rollback_restored(&self, exe_path: &str) {
+        let trimmed = exe_path.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let canon_target = std::fs::canonicalize(trimmed)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned());
+        if let Ok(records) = self.db.list_all_quarantined_records() {
+            for rec in records {
+                if rec.action_type != "firewall_block" {
+                    continue;
+                }
+                let canon_rec = std::fs::canonicalize(&rec.original_path)
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned());
+                let matches =
+                    crate::domain::safety::firewall_paths_equivalent(&rec.original_path, trimmed)
+                        || canon_target.as_deref().is_some_and(|ct| {
+                            crate::domain::safety::firewall_paths_equivalent(&rec.original_path, ct)
+                        })
+                        || canon_rec.as_deref().is_some_and(|cr| {
+                            crate::domain::safety::firewall_paths_equivalent(cr, trimmed)
+                                || canon_target.as_deref().is_some_and(|ct| {
+                                    crate::domain::safety::firewall_paths_equivalent(cr, ct)
+                                })
+                        });
+                if matches {
+                    let _ = self
+                        .db
+                        .update_rollback_status(&rec.id, RollbackStatus::Restored);
+                }
+            }
+        }
+    }
+
     pub fn unblock_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
-        self.platform.unblock_app_in_firewall(exe_path)
+        let msg = self.platform.unblock_app_in_firewall(exe_path)?;
+        self.mark_firewall_rollback_restored(exe_path);
+        Ok(msg)
+    }
+
+    pub fn remove_app_firewall_rule(&self, exe_path: &str) -> GuardResult<String> {
+        let msg = self.platform.remove_app_firewall_rule(exe_path)?;
+        self.mark_firewall_rollback_restored(exe_path);
+        Ok(msg)
     }
 
     pub fn block_app_in_firewall(&self, exe_path: &str) -> GuardResult<String> {
-        self.platform.block_app_in_firewall(exe_path)
+        let msg = self.platform.block_app_in_firewall(exe_path)?;
+        let now = Utc::now().to_rfc3339();
+        let display_name = Path::new(exe_path.trim())
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("应用或服务")
+            .to_string();
+        let rec = RollbackRecord {
+            id: format!("rb-fw-{}", Uuid::new_v4()),
+            action_type: "firewall_block".to_string(),
+            target_label: format!("{display_name}（禁止网络）"),
+            original_path: exe_path.trim().to_string(),
+            quarantine_path: String::new(),
+            sha256: None,
+            size_bytes: 0,
+            metadata_json: serde_json::json!({ "exePath": exe_path.trim() }).to_string(),
+            status: RollbackStatus::Quarantined,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let _ = self.db.insert_rollback_record(&rec);
+        Ok(msg)
     }
 
     pub fn get_launch_at_login(&self) -> bool {

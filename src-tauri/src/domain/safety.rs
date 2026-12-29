@@ -4,8 +4,8 @@ use std::path::Path;
 
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
-    ClientProxyBehavior, DiagnoseVerdict, HostsFileEntry, IpScope, PortOwnerInsight, ProxyTopology,
-    RiskLevel, RouteLookupResult,
+    ClientProxyBehavior, DiagnoseVerdict, FirewallBlockedApp, HostsFileEntry, IpScope,
+    PortOwnerInsight, ProxyTopology, RiskLevel, RouteLookupResult,
 };
 
 /// Hardcoded critical OS processes that MarkGuard MUST NEVER terminate.
@@ -177,6 +177,384 @@ pub fn is_protected_path(path: &Path, home_dir: Option<&Path>) -> bool {
     }
     let lower = clean_raw.to_ascii_lowercase();
     PROTECTED_PATH_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+/// Core OS path prefixes whose binaries must NEVER be blocked by application firewall rules.
+/// Intentionally excludes `/usr/local/` (Intel macOS Homebrew / user software prefix).
+const FIREWALL_PROTECTED_PREFIXES: &[&str] = &[
+    "/system/",
+    "/usr/bin/",
+    "/usr/sbin/",
+    "/usr/libexec/",
+    "/usr/lib/",
+    "/usr/share/",
+    "/bin/",
+    "/sbin/",
+    "/var/db/",
+    "/private/var/db/",
+    "/library/apple/",
+    "c:/windows/",
+    "c:/program files/windows",
+];
+
+/// Shared OS host binaries & shells that must NEVER be blocked globally in an app firewall.
+const FIREWALL_PROTECTED_BINARIES: &[&str] = &[
+    "markguard",
+    "markguard.app",
+    "markguard.exe",
+    "mavltguard",
+    "mavltguard.app",
+    "mavltguard.exe",
+    "launchd",
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "svchost.exe",
+    "services.exe",
+    "lsass.exe",
+    "wininit.exe",
+    "explorer.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "conhost.exe",
+    "msmpeng.exe",
+];
+
+/// Normalizes a filesystem path for firewall comparisons:
+/// converts `\\?\UNC\server\share\...` -> `//server/share/...`, strips `\\?\`,
+/// converts `\` -> `/`, collapses repeated slashes (preserving leading `//` for UNC), and lowercases.
+fn normalize_firewall_path_lower(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let (is_unc, body) = if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        (true, rest)
+    } else if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        (false, rest)
+    } else if let Some(rest) = trimmed.strip_prefix(r"\\") {
+        (true, rest)
+    } else if let Some(rest) = trimmed.strip_prefix("//") {
+        // Only treat `//host/...` as UNC when it contains a drive-less remote share;
+        // on POSIX `//System/...` must collapse to `/system/...` so prefix guards cannot be bypassed.
+        (false, rest)
+    } else {
+        (false, trimmed)
+    };
+    let replaced = body.replace('\\', "/").to_ascii_lowercase();
+    let mut collapsed = String::with_capacity(replaced.len() + 2);
+    if is_unc {
+        collapsed.push_str("//");
+    } else if trimmed.starts_with('/') {
+        collapsed.push('/');
+    }
+    let mut prev_slash = collapsed.ends_with('/');
+    for ch in replaced.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                collapsed.push('/');
+                prev_slash = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+    collapsed
+}
+
+fn strip_exe_suffix(name: &str) -> &str {
+    if name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &name[..name.len() - 4]
+    } else {
+        name
+    }
+}
+
+/// Returns true if a firewall rule identifier/path belongs to built-in Apple/Microsoft system components.
+pub fn is_system_firewall_entry(path_or_id: &str) -> bool {
+    let trimmed = path_or_id.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let norm = normalize_firewall_path_lower(trimmed);
+    if norm.starts_with("com.apple.") {
+        return true;
+    }
+    FIREWALL_PROTECTED_PREFIXES
+        .iter()
+        .any(|p| norm.starts_with(p))
+}
+
+/// Validates that an executable or `.app` bundle path is safe to manage in the OS application firewall.
+/// Allows user apps, `/Applications/**`, `/opt/homebrew/**`, `/usr/local/**`, and `C:\Program Files\**`,
+/// while strictly rejecting OS core paths, shared system hosts/shells, traversal, and MarkGuard itself.
+pub fn validate_firewall_target_path(path: &Path, home_dir: Option<&Path>) -> GuardResult<()> {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(GuardError::InvalidInput(
+            "未获取到有效的程序或服务路径".to_string(),
+        ));
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(GuardError::InvalidInput(
+            "目标路径包含非法控制字符".to_string(),
+        ));
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(GuardError::InvalidInput(
+            "目标路径不允许包含上级目录跳转".to_string(),
+        ));
+    }
+    let norm = normalize_firewall_path_lower(trimmed);
+    let norm_trim = norm.trim_end_matches('/');
+
+    // Reject `.` or `..` segments across both Unix `/` and Windows `\` separators
+    if norm_trim.split('/').any(|seg| seg == "." || seg == "..") {
+        return Err(GuardError::InvalidInput(
+            "目标路径不允许包含相对目录分量".to_string(),
+        ));
+    }
+
+    let bytes = norm.as_bytes();
+    let is_windows_drive =
+        bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/';
+    let is_unc =
+        norm.starts_with("//") && norm_trim.split('/').filter(|s| !s.is_empty()).count() >= 3;
+    let is_unix_abs = norm.starts_with('/') && !norm.starts_with("//");
+    if !is_unix_abs && !is_windows_drive && !is_unc {
+        return Err(GuardError::InvalidInput(
+            "防火墙规则目标必须为绝对路径".to_string(),
+        ));
+    }
+    let is_bare_drive_root = norm_trim.len() == 2
+        && norm_trim.as_bytes()[0].is_ascii_alphabetic()
+        && norm_trim.as_bytes()[1] == b':';
+    if norm_trim.is_empty()
+        || norm_trim == "/"
+        || is_bare_drive_root
+        || norm_trim == "/applications"
+        || norm_trim == "/users"
+        || norm_trim == "c:/program files"
+        || norm_trim == "c:/program files (x86)"
+    {
+        return Err(GuardError::ProtectedResource(
+            "不能对系统根目录设置防火墙拦截".to_string(),
+        ));
+    }
+    if let Some(home) = home_dir {
+        let home_norm = normalize_firewall_path_lower(&home.to_string_lossy());
+        if norm_trim == home_norm.trim_end_matches('/') {
+            return Err(GuardError::ProtectedResource(
+                "不能对用户主目录设置防火墙拦截".to_string(),
+            ));
+        }
+    }
+    if FIREWALL_PROTECTED_PREFIXES
+        .iter()
+        .any(|p| norm.starts_with(p))
+    {
+        return Err(GuardError::ProtectedResource(
+            "系统核心组件受保护，禁止修改其网络防火墙规则".to_string(),
+        ));
+    }
+    let file_name = norm_trim.rsplit('/').next().unwrap_or("");
+    if FIREWALL_PROTECTED_BINARIES.contains(&file_name) {
+        if file_name.contains("markguard") || file_name.contains("mavltguard") {
+            return Err(GuardError::ProtectedResource(
+                "不能禁止 MarkGuard 自身的网络连接".to_string(),
+            ));
+        }
+        return Err(GuardError::ProtectedResource(format!(
+            "系统基础宿主进程「{file_name}」受保护，禁止全局拦截其网络"
+        )));
+    }
+    Ok(())
+}
+
+/// Returns true if two firewall target paths refer to the same program or `.app` bundle,
+/// supporting Homebrew Cellar <-> opt/bin/sbin aliases while avoiding false matches between
+/// a parent `.app` bundle and a nested Helper `.app` inside it.
+pub fn firewall_paths_equivalent(path_a: &str, path_b: &str) -> bool {
+    let norm_a = normalize_firewall_path_lower(path_a);
+    let norm_b = normalize_firewall_path_lower(path_b);
+    let a = norm_a.trim_end_matches('/');
+    let b = norm_b.trim_end_matches('/');
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    // A `.app` bundle matches a non-`.app` binary inside it (never a nested `.app` bundle)
+    if a.ends_with(".app") && !b.ends_with(".app") && b.starts_with(&format!("{a}/")) {
+        return true;
+    }
+    if b.ends_with(".app") && !a.ends_with(".app") && a.starts_with(&format!("{b}/")) {
+        return true;
+    }
+    let aliases_a = homebrew_aliases(a);
+    let aliases_b = homebrew_aliases(b);
+    aliases_a
+        .iter()
+        .any(|x| x == b || aliases_b.iter().any(|y| x == y))
+        || aliases_b.iter().any(|y| y == a)
+}
+
+fn homebrew_aliases(norm_trimmed: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for prefix in ["/opt/homebrew", "/usr/local"] {
+        let cellar_prefix = format!("{prefix}/cellar/");
+        if let Some(rest) = norm_trimmed.strip_prefix(&cellar_prefix) {
+            let mut parts = rest.splitn(3, '/');
+            if let (Some(pkg), Some(_ver), Some(rel)) = (parts.next(), parts.next(), parts.next()) {
+                out.push(format!("{prefix}/opt/{pkg}/{rel}"));
+                if let Some(bin_name) = rel.strip_prefix("bin/") {
+                    if !bin_name.contains('/') {
+                        out.push(format!("{prefix}/bin/{bin_name}"));
+                    }
+                } else if let Some(sbin_name) = rel.strip_prefix("sbin/") {
+                    if !sbin_name.contains('/') {
+                        out.push(format!("{prefix}/sbin/{sbin_name}"));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Computes deterministic, wildcard-free Windows Defender Firewall identifiers:
+/// `(out_name, in_name, out_display, in_display)`.
+/// Uses pure ASCII `-Name` keys (`MarkGuard-Block-OUT-<hash>`) with zero `[`/`]` wildcards
+/// so `Set-NetFirewallRule -Name` and `Remove-NetFirewallRule -Name` match reliably.
+pub fn build_windows_firewall_rule_names(program_path: &str) -> (String, String, String, String) {
+    let trimmed = program_path.trim();
+    let clean = if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    let norm = clean.replace('/', "\\").to_ascii_lowercase();
+    // Deterministic 64-bit FNV-1a hash folded to 8 hex chars
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in norm.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let short_hash = format!("{:08x}", (hash >> 32) as u32 ^ (hash as u32));
+    let raw_file = clean.rsplit(['\\', '/']).next().unwrap_or("app");
+    let raw_stem = strip_exe_suffix(raw_file);
+    let safe_name: String = raw_stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(36)
+        .collect();
+    let label = if safe_name.is_empty() {
+        "App".to_string()
+    } else {
+        safe_name
+    };
+    (
+        format!("MarkGuard-Block-OUT-{short_hash}"),
+        format!("MarkGuard-Block-IN-{short_hash}"),
+        format!("MarkGuard Block (OUT) {label} ({short_hash})"),
+        format!("MarkGuard Block (IN) {label} ({short_hash})"),
+    )
+}
+
+/// Parses PowerShell `Get-NetFirewallRule` JSON output into unified `FirewallBlockedApp` entries,
+/// merging `[OUT]` and `[IN]` rules per program path.
+pub fn parse_windows_firewall_rules_json(json_str: &str) -> Vec<FirewallBlockedApp> {
+    let trimmed = json_str.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return Vec::new();
+    };
+    let rows: Vec<&serde_json::Value> = match &val {
+        serde_json::Value::Array(arr) => arr.iter().collect(),
+        serde_json::Value::Object(_) => vec![&val],
+        _ => return Vec::new(),
+    };
+
+    // Map lowercase program path -> (display_name, canonical_program_path, is_blocked)
+    let mut by_prog: HashMap<String, (String, String, bool)> = HashMap::new();
+    for row in rows {
+        let Some(program_raw) = row.get("Program").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let program = program_raw.trim();
+        if program.is_empty() || program.eq_ignore_ascii_case("any") {
+            continue;
+        }
+        let enabled = match row.get("Enabled") {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::Number(n)) => n.as_u64() == Some(1),
+            Some(serde_json::Value::String(s)) => {
+                s.eq_ignore_ascii_case("true") || s == "1" || s.eq_ignore_ascii_case("yes")
+            }
+            _ => false,
+        };
+        let action_block = match row.get("Action") {
+            Some(serde_json::Value::Number(n)) => n.as_u64() == Some(4),
+            Some(serde_json::Value::String(s)) => s.eq_ignore_ascii_case("block"),
+            _ => true,
+        };
+        let blocked_now = enabled && action_block;
+        let key = program.replace('/', "\\").to_ascii_lowercase();
+        let file_stem = program
+            .rsplit(['\\', '/'])
+            .next()
+            .map(strip_exe_suffix)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("未知程序")
+            .to_string();
+
+        by_prog
+            .entry(key)
+            .and_modify(|entry| {
+                if blocked_now {
+                    entry.2 = true;
+                }
+            })
+            .or_insert((file_stem, program.to_string(), blocked_now));
+    }
+
+    let mut apps: Vec<FirewallBlockedApp> = by_prog
+        .into_values()
+        .map(|(name, path, is_blocked)| FirewallBlockedApp {
+            name,
+            path,
+            is_blocked,
+            bundle_id: None,
+            direction: "both".to_string(),
+            managed_by_markguard: true,
+        })
+        .collect();
+    apps.sort_by(|a, b| {
+        b.is_blocked.cmp(&a.is_blocked).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
+    });
+    apps
 }
 
 /// Classifies an IP address into Loopback, LAN, Fake-IP Proxy (RFC 2544 198.18.0.0/15), or Public.
@@ -1976,5 +2354,123 @@ mod tests {
             hostnames: vec!["ok.local".to_string()],
         })
         .is_err());
+    }
+
+    #[test]
+    fn validates_firewall_targets_and_parses_windows_rules() {
+        let home = Path::new("/Users/tester");
+        // Allowed: user apps, Homebrew (Apple Silicon & Intel /usr/local), Windows program files
+        assert!(
+            validate_firewall_target_path(Path::new("/Applications/WeChat.app"), Some(home))
+                .is_ok()
+        );
+        assert!(validate_firewall_target_path(
+            Path::new("/opt/homebrew/opt/redis/bin/redis-server"),
+            Some(home)
+        )
+        .is_ok());
+        assert!(validate_firewall_target_path(
+            Path::new("/usr/local/bin/redis-server"),
+            Some(home)
+        )
+        .is_ok());
+        assert!(validate_firewall_target_path(
+            Path::new(r"C:\Program Files\Redis\redis-server.exe"),
+            None
+        )
+        .is_ok());
+
+        // Rejected: SIP core, double-slash/dot bypasses, shells, MarkGuard self, traversal, drive roots
+        assert!(validate_firewall_target_path(
+            Path::new("/System/Library/CoreServices/Finder.app"),
+            Some(home)
+        )
+        .is_err());
+        assert!(validate_firewall_target_path(
+            Path::new("//System/Library/CoreServices/Finder.app"),
+            Some(home)
+        )
+        .is_err());
+        assert!(validate_firewall_target_path(
+            Path::new("/./System/Library/CoreServices/Finder.app"),
+            Some(home)
+        )
+        .is_err());
+        assert!(validate_firewall_target_path(Path::new("/usr/sbin/cupsd"), Some(home)).is_err());
+        assert!(validate_firewall_target_path(Path::new("/var/db/foo"), Some(home)).is_err());
+        assert!(validate_firewall_target_path(Path::new("/bin/zsh"), Some(home)).is_err());
+        assert!(validate_firewall_target_path(
+            Path::new("/Applications/MarkGuard.app"),
+            Some(home)
+        )
+        .is_err());
+        assert!(
+            validate_firewall_target_path(Path::new(r"C:\Windows\System32\svchost.exe"), None)
+                .is_err()
+        );
+        assert!(validate_firewall_target_path(
+            Path::new(r"C:\Program Files\..\Windows\System32\foo.exe"),
+            None
+        )
+        .is_err());
+        assert!(validate_firewall_target_path(Path::new(r"C:\"), None).is_err());
+        assert!(validate_firewall_target_path(Path::new(r"1:/foo/bar.exe"), None).is_err());
+        assert!(validate_firewall_target_path(
+            Path::new("/Applications/../etc/passwd"),
+            Some(home)
+        )
+        .is_err());
+        assert!(validate_firewall_target_path(
+            Path::new(r"\\?\UNC\fileserver\apps\tool.exe"),
+            None
+        )
+        .is_ok());
+
+        let (out_id_a, in_id_a, out_disp_a, in_disp_a) =
+            build_windows_firewall_rule_names(r"C:\Program Files\Redis\redis-server.Exe");
+        let (out_id_b, _, _, _) = build_windows_firewall_rule_names(r"D:\Other\redis-server.exe");
+        assert!(out_id_a.starts_with("MarkGuard-Block-OUT-"));
+        assert!(in_id_a.starts_with("MarkGuard-Block-IN-"));
+        assert!(!out_disp_a.contains('[') && !in_disp_a.contains('['));
+        assert!(out_disp_a.starts_with("MarkGuard Block (OUT) redis-server ("));
+        assert!(in_disp_a.starts_with("MarkGuard Block (IN) redis-server ("));
+        assert_ne!(out_id_a, out_id_b);
+
+        // UNC hash consistency across raw and \\?\UNC\ prefix
+        let (unc_a, _, _, _) = build_windows_firewall_rule_names(r"\\fileserver\apps\tool.exe");
+        let (unc_b, _, _, _) =
+            build_windows_firewall_rule_names(r"\\?\UNC\fileserver\apps\tool.exe");
+        assert_eq!(unc_a, unc_b);
+
+        // Homebrew Cellar <-> opt/bin equivalence & nested .app non-aliasing
+        assert!(firewall_paths_equivalent(
+            "/opt/homebrew/Cellar/redis/7.4.0/bin/redis-server",
+            "/opt/homebrew/opt/redis/bin/redis-server"
+        ));
+        assert!(firewall_paths_equivalent(
+            "/opt/homebrew/Cellar/redis/7.4.0/bin/redis-server",
+            "/opt/homebrew/bin/redis-server"
+        ));
+        assert!(!firewall_paths_equivalent(
+            "/Applications/QQ.app",
+            "/Applications/QQ.app/Contents/MacOS/QQEXDOC.app/Contents/Frameworks/QQEXDOC Helper.app"
+        ));
+        assert!(firewall_paths_equivalent(
+            "/Applications/QQ.app",
+            "/Applications/QQ.app/Contents/MacOS/QQ"
+        ));
+
+        let sample_json = r#"[
+            {"DisplayName":"MarkGuard Block (OUT) redis-server (12345678)","Enabled":true,"Action":"Block","Direction":"Outbound","Program":"C:\\Program Files\\Redis\\redis-server.Exe"},
+            {"DisplayName":"MarkGuard Block (IN) redis-server (12345678)","Enabled":false,"Action":"Block","Direction":"Inbound","Program":"C:\\Program Files\\Redis\\redis-server.exe"},
+            {"DisplayName":"MarkGuard Block (OUT) WeChat (abcdef01)","Enabled":false,"Action":"Block","Direction":"Outbound","Program":"C:\\Program Files\\Tencent\\WeChat\\WeChat.exe"}
+        ]"#;
+        let parsed = parse_windows_firewall_rules_json(sample_json);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].name, "redis-server");
+        assert!(parsed[0].is_blocked);
+        assert_eq!(parsed[0].direction, "both");
+        assert_eq!(parsed[1].name, "WeChat");
+        assert!(!parsed[1].is_blocked);
     }
 }

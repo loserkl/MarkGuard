@@ -920,6 +920,11 @@ pub trait PlatformProbe: Send + Sync {
             "当前平台暂不支持自动写入防火墙规则".to_string(),
         ))
     }
+    fn remove_app_firewall_rule(&self, _exe_path: &str) -> GuardResult<String> {
+        Err(GuardError::ProbeFailed(
+            "当前平台暂不支持移除防火墙规则".to_string(),
+        ))
+    }
     fn get_launch_at_login(&self) -> bool {
         false
     }
