@@ -327,8 +327,9 @@ pub fn build_net_xray_snapshot(
     include_docker: bool,
     include_clash: bool,
 ) -> GuardResult<NetXraySnapshot> {
-    let procs = svc.cached_processes(3)?;
-    let listening = svc.cached_listening_ports(3);
+    let mut procs = svc.cached_processes(3)?;
+    let mut listening = svc.cached_listening_ports(3);
+    crate::services::service_ctl::annotate_processes_and_ports(svc, &mut procs, &mut listening);
     let network_env = svc.platform.get_network_environment();
     let mut sys_proxy = svc.platform.probe_system_proxy_config();
     sys_proxy.proxy_port_alive = check_proxy_ports_alive(&sys_proxy, &listening);
@@ -478,14 +479,14 @@ pub fn diagnose_net_target(
         detail: Some(xray.network_env.hosts_path.clone()),
     });
 
-    // Step 2: System DNS resolution
+    // Step 2: System DNS resolution (with 3s hard timeout so broken resolvers cannot pin workers)
     let t_dns = Instant::now();
     let mut resolved_ips: Vec<String> = Vec::new();
     let dns_error: Option<String> = if let Ok(ip) = host.parse::<IpAddr>() {
         resolved_ips.push(ip.to_string());
         None
     } else {
-        match (host.as_str(), port).to_socket_addrs() {
+        match resolve_host_with_timeout(&host, port, Duration::from_secs(3)) {
             Ok(addrs) => {
                 let mut seen = HashSet::new();
                 for sa in addrs {
@@ -500,7 +501,7 @@ pub fn diagnose_net_target(
                     None
                 }
             }
-            Err(err) => Some(format!("DNS 解析失败：{err}")),
+            Err(err) => Some(err),
         }
     };
     let dns_ms = t_dns.elapsed().as_millis() as u64;
@@ -1093,6 +1094,8 @@ fn build_port_insights(
             exposure: lp.exposure.clone(),
             risk: lp.risk,
             risk_reason: lp.risk_reason.clone(),
+            service_id: lp.service_id.clone(),
+            service_keep_alive: lp.service_keep_alive,
         });
     }
 
@@ -1337,8 +1340,36 @@ fn query_clash_endpoint(
     })
 }
 
-/// Pure loopback HTTP/1.1 GET over direct `TcpStream` (bypasses system proxy completely, 1.2s timeout, 1 MiB cap).
+fn resolve_host_with_timeout(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> Result<Vec<SocketAddr>, String> {
+    let h = host.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("mg-dns".to_string())
+        .spawn(move || {
+            let res = (h.as_str(), port)
+                .to_socket_addrs()
+                .map(|iter| iter.collect::<Vec<_>>())
+                .map_err(|e| format!("DNS 解析失败：{e}"));
+            let _ = tx.send(res);
+        });
+    match rx.recv_timeout(timeout) {
+        Ok(res) => res,
+        Err(_) => Err(format!("DNS 解析超时（>{}s）", timeout.as_secs())),
+    }
+}
+
+/// Pure loopback HTTP/1.1 GET over direct `TcpStream` (bypasses system proxy completely, 3s total deadline, 1 MiB cap).
 fn loopback_http_get(endpoint: &str, path: &str, secret: &str) -> Result<(u16, Vec<u8>), String> {
+    if path.contains('\r') || path.contains('\n') || !path.starts_with('/') {
+        return Err("非法请求路径".to_string());
+    }
+    if secret.contains('\r') || secret.contains('\n') {
+        return Err("控制接口密钥包含非法换行字符".to_string());
+    }
     let validated = validate_loopback_controller_url(endpoint)?;
     let host_port = validated
         .strip_prefix("http://")
@@ -1350,6 +1381,7 @@ fn loopback_http_get(endpoint: &str, path: &str, secret: &str) -> Result<(u16, V
         .collect();
     let addr = *addrs.first().ok_or_else(|| "仅允许回环地址".to_string())?;
 
+    let total_deadline = Instant::now() + Duration::from_secs(3);
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800))
         .map_err(|e| format!("连接失败: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
@@ -1371,6 +1403,9 @@ fn loopback_http_get(endpoint: &str, path: &str, secret: &str) -> Result<(u16, V
     let mut raw = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
+        if Instant::now() >= total_deadline {
+            break;
+        }
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
@@ -1416,20 +1451,51 @@ fn decode_chunked_body(input: &[u8]) -> Vec<u8> {
         let Some(rel_crlf) = input[pos..].windows(2).position(|w| w == b"\r\n") else {
             break;
         };
-        let size_line = String::from_utf8_lossy(&input[pos..(pos + rel_crlf)]);
+        let Some(size_end) = pos.checked_add(rel_crlf) else {
+            break;
+        };
+        let size_line = String::from_utf8_lossy(&input[pos..size_end]);
         let hex_part = size_line.split(';').next().unwrap_or("").trim();
         let Ok(chunk_len) = usize::from_str_radix(hex_part, 16) else {
             break;
         };
-        pos += rel_crlf + 2;
-        if chunk_len == 0 || pos + chunk_len > input.len() {
+        let Some(data_start) = size_end.checked_add(2) else {
+            break;
+        };
+        pos = data_start;
+        if chunk_len == 0 {
             break;
         }
-        out.extend_from_slice(&input[pos..(pos + chunk_len)]);
-        pos += chunk_len;
-        if pos + 2 <= input.len() && &input[pos..(pos + 2)] == b"\r\n" {
+        let Some(data_end) = pos.checked_add(chunk_len) else {
+            break;
+        };
+        if data_end > input.len() {
+            break;
+        }
+        out.extend_from_slice(&input[pos..data_end]);
+        pos = data_end;
+        if pos.checked_add(2).is_some_and(|e| e <= input.len()) && &input[pos..(pos + 2)] == b"\r\n"
+        {
             pos += 2;
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_chunked_body;
+
+    #[test]
+    fn decode_chunked_body_handles_normal_and_overflow_chunks_without_panic() {
+        assert_eq!(decode_chunked_body(b"5\r\nhello\r\n0\r\n\r\n"), b"hello");
+        assert_eq!(
+            decode_chunked_body(b"ffffffffffffffff\r\nabc"),
+            Vec::<u8>::new()
+        );
+        assert_eq!(
+            decode_chunked_body(b"3\r\nabc\r\n7fffffffffffffff\r\nxyz"),
+            b"abc"
+        );
+    }
 }

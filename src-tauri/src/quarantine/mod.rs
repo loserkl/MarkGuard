@@ -1,14 +1,20 @@
 use std::fs;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
 use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::safety::is_protected_path;
+#[cfg(target_os = "macos")]
+use crate::platform::run_cmd_timeout;
 
 /// Max file size for computing SHA-256 on quarantine (512 MB). Larger archives/DMGs move instantly via rename.
 const MAX_HASH_FILE_BYTES: u64 = 512 * 1024 * 1024;
+/// Max directory recursion depth to guard against cyclic directory graphs or pathological trees.
+const MAX_DIR_DEPTH: usize = 64;
 
 /// Reversible quarantine storage (`~/.markguard/quarantine/<rollback_id>/`).
 /// Guarantees MarkGuard never performs silent destructive `rm -rf`.
@@ -33,6 +39,80 @@ impl QuarantineVault {
         &self.root_dir
     }
 
+    /// Validates both lexically and via canonical parent resolution that `path` resides strictly inside the vault.
+    fn ensure_inside_vault(&self, path: &Path) -> GuardResult<()> {
+        if path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(GuardError::UnsafePath(
+                "隔离路径包含非法上级目录引用".to_string(),
+            ));
+        }
+        if !path.starts_with(&self.root_dir) || path == self.root_dir {
+            return Err(GuardError::UnsafePath(
+                "隔离路径不在 MarkGuard 隔离目录范围内".to_string(),
+            ));
+        }
+        let root_canon = fs::canonicalize(&self.root_dir).unwrap_or_else(|_| self.root_dir.clone());
+        if let Some(parent) = path.parent() {
+            if parent.exists() {
+                let parent_canon = fs::canonicalize(parent)?;
+                if !parent_canon.starts_with(&root_canon) {
+                    return Err(GuardError::UnsafePath(
+                        "隔离路径规范化后超出隔离目录范围".to_string(),
+                    ));
+                }
+            }
+        }
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if !meta.file_type().is_symlink() {
+                if let Ok(path_canon) = fs::canonicalize(path) {
+                    if !path_canon.starts_with(&root_canon) {
+                        return Err(GuardError::UnsafePath(
+                            "隔离路径目标超出隔离目录范围".to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Stashes an in-memory backup payload (e.g. Windows registry Run value JSON) into quarantine
+    /// with a SHA-256 digest so virtual/registry disables still obey the QuarantineVault invariant.
+    pub fn stash_bytes(
+        &self,
+        rollback_id: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> GuardResult<QuarantinedArtifact> {
+        if file_name.is_empty()
+            || file_name.contains('/')
+            || file_name.contains('\\')
+            || file_name.contains("..")
+        {
+            return Err(GuardError::UnsafePath(format!(
+                "非法的隔离备份文件名: {file_name}"
+            )));
+        }
+        let slot_dir = self.root_dir.join(rollback_id);
+        fs::create_dir_all(&slot_dir)?;
+        let dest = slot_dir.join(file_name);
+        if let Err(err) = fs::write(&dest, bytes) {
+            let _ = fs::remove_dir_all(&slot_dir);
+            return Err(GuardError::Io(err));
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        let sha256 = hex::encode(hasher.finalize());
+        Ok(QuarantinedArtifact {
+            quarantine_path: dest,
+            sha256: Some(sha256),
+            size_bytes: bytes.len() as u64,
+        })
+    }
+
     /// Moves a file or directory safely into quarantine with optional SHA-256 checksum for files.
     pub fn quarantine_path(
         &self,
@@ -40,7 +120,11 @@ impl QuarantineVault {
         source: &Path,
         home_dir: Option<&Path>,
     ) -> GuardResult<QuarantinedArtifact> {
-        if is_protected_path(source, home_dir) {
+        if is_protected_path(source, home_dir)
+            || fs::canonicalize(source)
+                .map(|canon| is_protected_path(&canon, home_dir))
+                .unwrap_or(false)
+        {
             return Err(GuardError::ProtectedResource(format!(
                 "路径受安全规则保护，禁止移入隔离区: {}",
                 source.display()
@@ -148,32 +232,41 @@ impl QuarantineVault {
                 .map(|(_, src, _, dst)| {
                     let s = shell_quote(&src.to_string_lossy());
                     let d = shell_quote(&dst.to_string_lossy());
-                    format!("(mv -f {s} {d} && chown -R {uid}:{gid} {d}) || true")
+                    format!("(mv -n {s} {d} && [ ! -e {s} ] && chown -R {uid}:{gid} {d}) || true")
                 })
                 .collect();
             let combined = shell_cmds.join("; ");
             let as_escaped = applescript_quote(&combined);
             let script = format!("do shell script \"{as_escaped}\" with administrator privileges");
 
-            let output = match std::process::Command::new("/usr/bin/osascript")
-                .args(["-e", &script])
-                .output()
-            {
+            let output = match run_cmd_timeout(
+                "/usr/bin/osascript",
+                &["-e", &script],
+                Duration::from_secs(60),
+            ) {
                 Ok(out) => out,
                 Err(err) => {
                     for (_, _, slot_dir, _) in &prepared {
                         let _ = fs::remove_dir(slot_dir);
                     }
-                    return Err(GuardError::Io(err));
+                    return Err(err);
                 }
             };
 
-            if !output.status.success() {
+            if output.timed_out {
                 for (_, _, slot_dir, _) in &prepared {
                     let _ = fs::remove_dir(slot_dir);
                 }
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let lower = stderr.to_ascii_lowercase();
+                return Err(GuardError::ElevationRequired(
+                    "系统管理员授权超时，未做任何改动".to_string(),
+                ));
+            }
+
+            if !output.success() {
+                for (_, _, slot_dir, _) in &prepared {
+                    let _ = fs::remove_dir(slot_dir);
+                }
+                let lower = output.stderr.to_ascii_lowercase();
                 if lower.contains("-128")
                     || lower.contains("user canceled")
                     || lower.contains("canceled")
@@ -184,7 +277,7 @@ impl QuarantineVault {
                 }
                 return Err(GuardError::QuarantineFailed(format!(
                     "管理员授权移动失败: {}",
-                    stderr.trim()
+                    output.stderr.trim()
                 )));
             }
 
@@ -232,7 +325,11 @@ impl QuarantineVault {
         is_daemon: bool,
         home_dir: Option<&Path>,
     ) -> GuardResult<QuarantinedArtifact> {
-        if is_protected_path(source, home_dir) {
+        if is_protected_path(source, home_dir)
+            || fs::canonicalize(source)
+                .map(|canon| is_protected_path(&canon, home_dir))
+                .unwrap_or(false)
+        {
             return Err(GuardError::ProtectedResource(format!(
                 "路径受安全规则保护，禁止移入隔离区: {}",
                 source.display()
@@ -271,7 +368,7 @@ impl QuarantineVault {
             let s = shell_quote(&source.to_string_lossy());
             let d = shell_quote(&dest.to_string_lossy());
             let shell_cmd = format!(
-                "(/bin/launchctl bootout {domain} {s} 2>/dev/null || true) && mv -f {s} {d} && chown {uid}:{gid} {d}"
+                "(/bin/launchctl bootout {domain} {s} 2>/dev/null || true) && mv -n {s} {d} && [ ! -e {s} ] && chown {uid}:{gid} {d}"
             );
             if let Err(err) = run_macos_elevated_shell(
                 &shell_cmd,
@@ -312,10 +409,12 @@ impl QuarantineVault {
         original_path: &Path,
         is_daemon: bool,
     ) -> GuardResult<()> {
-        if !quarantine_path.starts_with(&self.root_dir) {
-            return Err(GuardError::UnsafePath(
-                "隔离路径不在 MarkGuard 隔离目录范围内".to_string(),
-            ));
+        self.ensure_inside_vault(quarantine_path)?;
+        if is_protected_path(original_path, dirs::home_dir().as_deref()) {
+            return Err(GuardError::ProtectedResource(format!(
+                "还原目标路径受安全规则保护，已中止还原: {}",
+                original_path.display()
+            )));
         }
         if !quarantine_path.exists() {
             return Err(GuardError::NotFound(format!(
@@ -341,7 +440,7 @@ impl QuarantineVault {
             let q = shell_quote(&quarantine_path.to_string_lossy());
             let orig = shell_quote(&original_path.to_string_lossy());
             let shell_cmd = format!(
-                "mv -f {q} {orig} && chown root:wheel {orig} && chmod 644 {orig} && (/bin/launchctl bootstrap {domain} {orig} 2>/dev/null || true)"
+                "mv -n {q} {orig} && [ ! -e {q} ] && chown root:wheel {orig} && chmod 644 {orig} && (/bin/launchctl bootstrap {domain} {orig} 2>/dev/null || true)"
             );
             run_macos_elevated_shell(
                 &shell_cmd,
@@ -377,10 +476,12 @@ impl QuarantineVault {
         original_path: &Path,
         expected_sha256: Option<&str>,
     ) -> GuardResult<()> {
-        if !quarantine_path.starts_with(&self.root_dir) {
-            return Err(GuardError::UnsafePath(
-                "隔离路径不在 MarkGuard 隔离目录范围内".to_string(),
-            ));
+        self.ensure_inside_vault(quarantine_path)?;
+        if is_protected_path(original_path, dirs::home_dir().as_deref()) {
+            return Err(GuardError::ProtectedResource(format!(
+                "还原目标路径受安全规则保护，已中止还原: {}",
+                original_path.display()
+            )));
         }
         if !quarantine_path.exists() {
             return Err(GuardError::NotFound(format!(
@@ -424,11 +525,7 @@ impl QuarantineVault {
 
     /// Permanently deletes a single quarantined item when explicitly requested by user from Audit view.
     pub fn purge_quarantined(&self, quarantine_path: &Path) -> GuardResult<()> {
-        if !quarantine_path.starts_with(&self.root_dir) {
-            return Err(GuardError::UnsafePath(
-                "拒绝删除非隔离区目录内路径".to_string(),
-            ));
-        }
+        self.ensure_inside_vault(quarantine_path)?;
         if quarantine_path.is_dir() {
             fs::remove_dir_all(quarantine_path)?;
         } else if quarantine_path.exists() {
@@ -476,13 +573,22 @@ fn is_permission_error(err: &std::io::Error) -> bool {
 }
 
 fn is_cross_device_error(err: &std::io::Error) -> bool {
-    err.raw_os_error() == Some(18)
+    #[cfg(windows)]
+    {
+        err.raw_os_error() == Some(17)
+    }
+    #[cfg(not(windows))]
+    {
+        err.raw_os_error() == Some(18)
+    }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn applescript_quote(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
@@ -522,30 +628,27 @@ pub(crate) fn run_macos_elevated_shell(
 ) -> GuardResult<()> {
     let as_escaped = applescript_quote(shell_cmd);
     let script = format!("do shell script \"{as_escaped}\" with administrator privileges");
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", &script])
-        .output()?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let lower = stderr.to_ascii_lowercase();
+    let output = run_cmd_timeout(
+        "/usr/bin/osascript",
+        &["-e", &script],
+        Duration::from_secs(60),
+    )?;
+    if output.timed_out {
+        return Err(GuardError::ElevationRequired(format!(
+            "{cancel_msg}（授权超时）"
+        )));
+    }
+    if !output.success() {
+        let lower = output.stderr.to_ascii_lowercase();
         if lower.contains("-128") || lower.contains("user canceled") || lower.contains("canceled") {
             return Err(GuardError::ElevationRequired(cancel_msg.to_string()));
         }
         return Err(GuardError::QuarantineFailed(format!(
             "{fail_prefix}: {}",
-            stderr.trim()
+            output.stderr.trim()
         )));
     }
     Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn run_macos_elevated_shell(
-    _shell_cmd: &str,
-    cancel_msg: &str,
-    _fail_prefix: &str,
-) -> GuardResult<()> {
-    Err(GuardError::ElevationRequired(cancel_msg.to_string()))
 }
 
 #[cfg(target_os = "macos")]
@@ -553,7 +656,7 @@ fn restore_entry_elevated(quarantine_path: &Path, original_path: &Path) -> Guard
     let q = shell_quote(&quarantine_path.to_string_lossy());
     let orig = shell_quote(&original_path.to_string_lossy());
     run_macos_elevated_shell(
-        &format!("mv -f {q} {orig}"),
+        &format!("mv -n {q} {orig} && [ ! -e {q} ]"),
         "已取消系统管理员授权，未做任何改动",
         "管理员授权还原失败",
     )?;
@@ -587,11 +690,21 @@ fn move_entry_safely(src: &Path, dst: &Path) -> GuardResult<()> {
         Err(_) => {}
     }
 
-    // Cross-volume (EXDEV) fallback: copy then remove source; clean up dst if removal fails
+    // Cross-volume (EXDEV) fallback: copy then verify completeness before removing source; clean up dst on failure
     if src.is_dir() {
-        if let Err(err) = copy_dir_recursive(src, dst) {
+        let copied_entries = match copy_dir_recursive(src, dst, 0) {
+            Ok(count) => count,
+            Err(err) => {
+                let _ = fs::remove_dir_all(dst);
+                return Err(err);
+            }
+        };
+        let expected_entries = count_dir_entries(src, 0);
+        if copied_entries != expected_entries {
             let _ = fs::remove_dir_all(dst);
-            return Err(err);
+            return Err(GuardError::QuarantineFailed(format!(
+                "跨卷复制条目数量不一致（源 {expected_entries}，目标 {copied_entries}），为避免数据丢失未删除源目录"
+            )));
         }
         if let Err(err) = fs::remove_dir_all(src) {
             let _ = fs::remove_dir_all(dst);
@@ -604,9 +717,21 @@ fn move_entry_safely(src: &Path, dst: &Path) -> GuardResult<()> {
             return Err(GuardError::Io(err));
         }
     } else {
-        if let Err(err) = fs::copy(src, dst) {
-            let _ = fs::remove_file(dst);
-            return Err(GuardError::Io(err));
+        let src_len = fs::metadata(src).map(|m| m.len()).ok();
+        let copied_bytes = match fs::copy(src, dst) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                let _ = fs::remove_file(dst);
+                return Err(GuardError::Io(err));
+            }
+        };
+        if let Some(expected) = src_len {
+            if copied_bytes != expected {
+                let _ = fs::remove_file(dst);
+                return Err(GuardError::QuarantineFailed(
+                    "跨卷复制文件大小不一致，为避免数据丢失未删除源文件".to_string(),
+                ));
+            }
         }
         if let Err(err) = fs::remove_file(src) {
             let _ = fs::remove_file(dst);
@@ -622,8 +747,14 @@ fn move_entry_safely(src: &Path, dst: &Path) -> GuardResult<()> {
     Ok(())
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> GuardResult<()> {
+fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> GuardResult<usize> {
+    if depth > MAX_DIR_DEPTH {
+        return Err(GuardError::QuarantineFailed(format!(
+            "目录层级超过安全上限 ({MAX_DIR_DEPTH})，已中止跨卷复制"
+        )));
+    }
     fs::create_dir_all(dst)?;
+    let mut copied = 0usize;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let ty = entry.file_type()?;
@@ -633,19 +764,55 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> GuardResult<()> {
             {
                 let link_target = fs::read_link(entry.path())?;
                 std::os::unix::fs::symlink(link_target, &target)?;
+                copied += 1;
+                continue;
             }
-            continue;
+            #[cfg(not(unix))]
+            {
+                return Err(GuardError::QuarantineFailed(format!(
+                    "跨卷移动包含符号链接的目录当前平台暂不支持，为避免数据丢失已中止: {}",
+                    entry.path().display()
+                )));
+            }
         }
         if ty.is_dir() {
-            copy_dir_recursive(&entry.path(), &target)?;
+            copied += 1;
+            copied += copy_dir_recursive(&entry.path(), &target, depth + 1)?;
         } else {
             fs::copy(entry.path(), target)?;
+            copied += 1;
         }
     }
-    Ok(())
+    Ok(copied)
+}
+
+fn count_dir_entries(path: &Path, depth: usize) -> usize {
+    if depth > MAX_DIR_DEPTH {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0usize;
+    for entry in entries.flatten() {
+        total += 1;
+        if let Ok(ty) = entry.file_type() {
+            if ty.is_dir() && !ty.is_symlink() {
+                total += count_dir_entries(&entry.path(), depth + 1);
+            }
+        }
+    }
+    total
 }
 
 fn dir_size_bytes(path: &Path) -> u64 {
+    dir_size_bytes_bounded(path, 0)
+}
+
+fn dir_size_bytes_bounded(path: &Path, depth: usize) -> u64 {
+    if depth > MAX_DIR_DEPTH {
+        return 0;
+    }
     let Ok(meta) = fs::symlink_metadata(path) else {
         return 0;
     };
@@ -660,7 +827,7 @@ fn dir_size_bytes(path: &Path) -> u64 {
     };
     let mut total = 0u64;
     for entry in entries.flatten() {
-        total = total.saturating_add(dir_size_bytes(&entry.path()));
+        total = total.saturating_add(dir_size_bytes_bounded(&entry.path(), depth + 1));
     }
     total
 }
@@ -729,5 +896,21 @@ mod tests {
         let file = tmp.path().join("sample.dat");
         fs::write(&file, b"ok").unwrap();
         assert!(!path_likely_requires_elevation(&file));
+    }
+
+    #[test]
+    fn vault_rejects_traversal_and_protected_restore_target() {
+        let tmp = TempDir::new().unwrap();
+        let vault = QuarantineVault::new(tmp.path().join("quarantine")).unwrap();
+        let art = vault.stash_bytes("rb-002", "item.dat", b"abc").unwrap();
+        let escaped = vault.root_dir().join("rb-002/../outside.dat");
+        assert!(vault.purge_quarantined(&escaped).is_err());
+        assert!(vault
+            .restore_path(
+                &art.quarantine_path,
+                Path::new("/System/Library/test.dat"),
+                None
+            )
+            .is_err());
     }
 }

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
+use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     ClientProxyBehavior, DiagnoseVerdict, HostsFileEntry, IpScope, PortOwnerInsight, ProxyTopology,
     RiskLevel, RouteLookupResult,
@@ -94,6 +95,8 @@ pub fn is_protected_startup_label(label: &str, source_path: &str) -> bool {
     lower_label.starts_with("com.apple.")
         || lower_label.starts_with("com.mark.guard")
         || lower_label.starts_with("com.mavlt.guard")
+        || lower_label == "markguard"
+        || lower_label == "mavltguard"
         || lower_path.starts_with("/system/library/")
         || lower_path.starts_with("c:\\windows\\")
 }
@@ -101,45 +104,78 @@ pub fn is_protected_startup_label(label: &str, source_path: &str) -> bool {
 /// Validates that a path is safe to inspect or quarantine (never SIP/OS core, never root or home itself, no traversal).
 pub fn is_protected_path(path: &Path, home_dir: Option<&Path>) -> bool {
     let raw = path.to_string_lossy();
-    if raw.is_empty() || raw == "/" || raw == "\\" || raw.contains("..") {
+    if raw.is_empty() || raw == "/" || raw == "\\" {
         return true;
     }
+    // Check path components for `..` rather than substring (allows legitimate filenames like `a..b`).
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return true;
+    }
+    let clean_raw = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\\?\"))
+        .unwrap_or(&raw);
+    let normalized_raw = clean_raw.replace('\\', "/").to_ascii_lowercase();
+    let trimmed = normalized_raw.trim_end_matches('/');
+
     if let Some(home) = home_dir {
-        if path == home {
+        let home_raw = home.to_string_lossy();
+        let clean_home = home_raw
+            .strip_prefix(r"\\?\UNC\")
+            .or_else(|| home_raw.strip_prefix(r"\\?\"))
+            .unwrap_or(&home_raw);
+        let norm_home = clean_home.replace('\\', "/").to_ascii_lowercase();
+        let norm_home_trim = norm_home.trim_end_matches('/');
+        if trimmed == norm_home_trim {
             return true;
+        }
+        // Sensitive directories whose entire subtrees must never be quarantined
+        for sensitive_sub in [".ssh", ".gnupg", ".aws", "library/keychains"] {
+            let full = format!("{norm_home_trim}/{sensitive_sub}");
+            if trimmed == full || trimmed.starts_with(&format!("{full}/")) {
+                return true;
+            }
         }
         // Protect top-level Library and user home directories themselves (only children inside may be targeted)
         for direct_protected in [
-            "Library",
-            "Library/Application Support",
-            "Library/Caches",
-            "Library/Preferences",
-            "Library/Containers",
-            "Library/Logs",
-            "Library/LaunchAgents",
-            "Desktop",
-            "Documents",
-            "Downloads",
-            "Applications",
-            "Movies",
-            "Music",
-            "Pictures",
+            "library",
+            "library/application support",
+            "library/caches",
+            "library/preferences",
+            "library/containers",
+            "library/logs",
+            "library/launchagents",
+            "desktop",
+            "documents",
+            "downloads",
+            "applications",
+            "movies",
+            "music",
+            "pictures",
+            "appdata",
+            "appdata/local",
+            "appdata/roaming",
         ] {
-            if path == home.join(direct_protected) {
+            if trimmed == format!("{norm_home_trim}/{direct_protected}") {
                 return true;
             }
         }
     }
-    let lower = raw.to_ascii_lowercase();
-    let trimmed = lower.trim_end_matches('/');
     if trimmed == "/applications"
         || trimmed == "/users"
+        || trimmed == "c:/program files"
+        || trimmed == "c:/program files (x86)"
+        || trimmed == "c:/users"
         || trimmed.starts_with("/system/applications")
         || trimmed.ends_with("/markguard.app")
         || trimmed.ends_with("/mavltguard.app")
     {
         return true;
     }
+    let lower = clean_raw.to_ascii_lowercase();
     PROTECTED_PATH_PREFIXES.iter().any(|p| lower.starts_with(p))
 }
 
@@ -1316,6 +1352,214 @@ pub fn build_client_proxy_matrix(
     vec![browser, java, terminal, tun_row]
 }
 
+/// Decodes a Windows `Explorer\StartupApproved\*` 12-byte REG_BINARY value.
+/// First byte `0x02` or `0x06` means enabled; `0x03` or `0x07` (or any odd byte >= 3) means disabled.
+pub fn decode_windows_startup_approved(bytes: &[u8]) -> Option<bool> {
+    let first = *bytes.first()?;
+    if bytes.len() < 4 {
+        return None;
+    }
+    match first {
+        0x02 | 0x06 => Some(true),
+        0x03 | 0x07 => Some(false),
+        other if other & 1 == 1 => Some(false),
+        other if other & 1 == 0 && other != 0 => Some(true),
+        _ => None,
+    }
+}
+
+/// Encodes a Windows `Explorer\StartupApproved\*` 12-byte REG_BINARY value.
+/// When disabling, bytes 4..12 store a Windows FILETIME (100ns ticks since 1601-01-01 UTC).
+pub fn encode_windows_startup_approved(enabled: bool, unix_secs: i64) -> [u8; 12] {
+    let mut out = [0u8; 12];
+    if enabled {
+        out[0] = 0x02;
+    } else {
+        out[0] = 0x03;
+        const EPOCH_DIFF_SECS: i64 = 11_644_473_600;
+        let filetime_secs = unix_secs.saturating_add(EPOCH_DIFF_SECS).max(0) as u64;
+        let filetime = filetime_secs.saturating_mul(10_000_000);
+        out[4..12].copy_from_slice(&filetime.to_le_bytes());
+    }
+    out
+}
+
+/// Expands `%VAR%` Windows environment variables and extracts the target executable path
+/// from a Registry Run command string, handling quoted paths and unquoted paths containing spaces.
+pub fn extract_windows_binary_path<F>(cmd: &str, env_lookup: F) -> Option<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let expanded = expand_windows_env_vars(cmd.trim(), &env_lookup);
+    let trimmed = expanded.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        return rest
+            .split_once('"')
+            .map(|(p, _)| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for ext in [".exe", ".com", ".bat", ".cmd", ".vbs", ".ps1", ".msc"] {
+        if let Some(idx) = lower.find(ext) {
+            let end = idx + ext.len();
+            let boundary_ok = trimmed[end..]
+                .chars()
+                .next()
+                .map(|c| c.is_whitespace() || c == ',' || c == '/')
+                .unwrap_or(true);
+            if boundary_ok {
+                return Some(trimmed[..end].trim().to_string());
+            }
+        }
+    }
+    trimmed.split_whitespace().next().map(ToString::to_string)
+}
+
+fn expand_windows_env_vars<F>(input: &str, env_lookup: &F) -> String
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + 1..];
+        if let Some(end) = after_start.find('%') {
+            let var_name = &after_start[..end];
+            if !var_name.is_empty() && !var_name.chars().any(char::is_whitespace) {
+                if let Some(val) = env_lookup(var_name) {
+                    out.push_str(&val);
+                    rest = &after_start[end + 1..];
+                    continue;
+                }
+            }
+            out.push('%');
+            out.push_str(var_name);
+            out.push('%');
+            rest = &after_start[end + 1..];
+        } else {
+            out.push('%');
+            rest = after_start;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Validates a single custom hosts file entry strictly (IP syntax, RFC hostname charset, zero control chars).
+pub fn validate_hosts_entry(entry: &HostsFileEntry) -> GuardResult<()> {
+    let ip_trim = entry.ip.trim();
+    if ip_trim.is_empty()
+        || ip_trim.contains('\r')
+        || ip_trim.contains('\n')
+        || ip_trim.contains('\0')
+    {
+        return Err(GuardError::InvalidInput(
+            "hosts IP 地址不能为空或包含换行".to_string(),
+        ));
+    }
+    ip_trim
+        .parse::<IpAddr>()
+        .map_err(|_| GuardError::InvalidInput(format!("无效的 IP 地址: {ip_trim}")))?;
+
+    if entry.hostnames.is_empty() {
+        return Err(GuardError::InvalidInput(format!(
+            "IP {ip_trim} 至少需要填写一个主机名"
+        )));
+    }
+    for raw_host in &entry.hostnames {
+        let host = raw_host.trim();
+        if host.is_empty() || host.len() > 253 {
+            return Err(GuardError::InvalidInput(format!(
+                "主机名长度非法: {raw_host}"
+            )));
+        }
+        if host.starts_with('-')
+            || host.ends_with('-')
+            || host.starts_with('.')
+            || host.ends_with('.')
+            || host.contains("..")
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        {
+            return Err(GuardError::InvalidInput(format!(
+                "主机名包含非法字符: {host}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Renders an updated `/etc/hosts` file preserving all system comments and default loopback/broadcast lines,
+/// replacing only custom host mappings with the strictly validated entries.
+pub fn render_hosts_file(
+    existing_raw: &str,
+    custom_entries: &[HostsFileEntry],
+) -> GuardResult<String> {
+    for entry in custom_entries {
+        validate_hosts_entry(entry)?;
+    }
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut saw_system_loopback = false;
+
+    for raw_line in existing_raw.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            out_lines.push(raw_line.to_string());
+            continue;
+        }
+        let code_part = trimmed.split('#').next().unwrap_or("").trim();
+        let parts: Vec<&str> = code_part.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let ip = parts[0];
+        let hosts = &parts[1..];
+        let is_system_default =
+            matches!(ip, "127.0.0.1" | "::1" | "255.255.255.255" | "fe80::1%lo0")
+                && hosts.iter().all(|h| {
+                    matches!(
+                        h.to_ascii_lowercase().as_str(),
+                        "localhost"
+                            | "broadcasthost"
+                            | "ip6-localhost"
+                            | "ip6-loopback"
+                            | "localhost.localdomain"
+                    )
+                });
+        if is_system_default {
+            saw_system_loopback = true;
+            out_lines.push(raw_line.to_string());
+        }
+    }
+
+    while out_lines.last().is_some_and(|l| l.trim().is_empty()) {
+        out_lines.pop();
+    }
+    if !saw_system_loopback {
+        out_lines.push("127.0.0.1\tlocalhost".to_string());
+        out_lines.push("::1\t\tlocalhost".to_string());
+    }
+
+    if !custom_entries.is_empty() {
+        out_lines.push(String::new());
+        for entry in custom_entries {
+            let ip = entry.ip.trim();
+            let hosts: Vec<&str> = entry.hostnames.iter().map(|h| h.trim()).collect();
+            out_lines.push(format!("{ip}\t{}", hosts.join(" ")));
+        }
+    }
+
+    let mut rendered = out_lines.join("\n");
+    rendered.push('\n');
+    Ok(rendered)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1370,6 +1614,8 @@ mod tests {
             exposure: "仅本机访问".to_string(),
             risk: RiskLevel::Safe,
             risk_reason: String::new(),
+            service_id: None,
+            service_keep_alive: None,
         }
     }
 
@@ -1421,6 +1667,23 @@ mod tests {
         ));
         assert!(!is_protected_path(
             &home.join("Library/Caches/com.example.oldapp"),
+            Some(&home)
+        ));
+        // Legitimate filename containing `..` is allowed while real ParentDir traversal is blocked
+        assert!(!is_protected_path(
+            &home.join("Library/Caches/a..b.cache"),
+            Some(&home)
+        ));
+        assert!(is_protected_path(
+            &home.join(".ssh/id_ed25519"),
+            Some(&home)
+        ));
+        assert!(is_protected_path(
+            &home.join("Library/Keychains/login.keychain-db"),
+            Some(&home)
+        ));
+        assert!(is_protected_path(
+            &home.join("documents"), // case-insensitive APFS match
             Some(&home)
         ));
     }
@@ -1628,5 +1891,90 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("Docker"));
+    }
+
+    #[test]
+    fn encodes_and_decodes_windows_startup_approved() {
+        let enabled_bytes = encode_windows_startup_approved(true, 1_700_000_000);
+        assert_eq!(enabled_bytes[0], 0x02);
+        assert_eq!(decode_windows_startup_approved(&enabled_bytes), Some(true));
+
+        let disabled_bytes = encode_windows_startup_approved(false, 1_700_000_000);
+        assert_eq!(disabled_bytes[0], 0x03);
+        assert_ne!(&disabled_bytes[4..12], &[0u8; 8]);
+        assert_eq!(
+            decode_windows_startup_approved(&disabled_bytes),
+            Some(false)
+        );
+
+        assert_eq!(
+            decode_windows_startup_approved(&[0x06, 0, 0, 0]),
+            Some(true)
+        );
+        assert_eq!(
+            decode_windows_startup_approved(&[0x07, 0, 0, 0]),
+            Some(false)
+        );
+        assert_eq!(decode_windows_startup_approved(&[0x02]), None);
+    }
+
+    #[test]
+    fn extracts_windows_binary_with_env_and_spaces() {
+        let lookup = |k: &str| match k.to_ascii_uppercase().as_str() {
+            "PROGRAMFILES" => Some(r"C:\Program Files".to_string()),
+            "LOCALAPPDATA" => Some(r"C:\Users\Alice\AppData\Local".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            extract_windows_binary_path(
+                r#"%ProgramFiles%\Redis\redis-server.exe --service-run"#,
+                lookup
+            )
+            .as_deref(),
+            Some(r"C:\Program Files\Redis\redis-server.exe")
+        );
+        assert_eq!(
+            extract_windows_binary_path(
+                r#""%LocalAppData%\Programs\My App\app.exe" --hidden"#,
+                lookup
+            )
+            .as_deref(),
+            Some(r"C:\Users\Alice\AppData\Local\Programs\My App\app.exe")
+        );
+        assert_eq!(
+            extract_windows_binary_path(r"C:\Program Files\Vendor\Tool.exe /silent", lookup)
+                .as_deref(),
+            Some(r"C:\Program Files\Vendor\Tool.exe")
+        );
+    }
+
+    #[test]
+    fn validates_and_renders_hosts_file_preserving_system_entries() {
+        let existing = "##\n# Host Database\n127.0.0.1\tlocalhost\n255.255.255.255\tbroadcasthost\n::1\tlocalhost\n192.0.2.5\told.local\n";
+        let entries = vec![HostsFileEntry {
+            ip: "192.0.2.10".to_string(),
+            hostnames: vec!["api.dev.local".to_string(), "web.dev.local".to_string()],
+        }];
+        let rendered = render_hosts_file(existing, &entries).unwrap();
+        assert!(rendered.contains("127.0.0.1\tlocalhost"));
+        assert!(rendered.contains("255.255.255.255\tbroadcasthost"));
+        assert!(!rendered.contains("old.local"));
+        assert!(rendered.contains("192.0.2.10\tapi.dev.local web.dev.local"));
+
+        assert!(validate_hosts_entry(&HostsFileEntry {
+            ip: "999.0.0.1".to_string(),
+            hostnames: vec!["bad.local".to_string()],
+        })
+        .is_err());
+        assert!(validate_hosts_entry(&HostsFileEntry {
+            ip: "192.0.2.10".to_string(),
+            hostnames: vec!["bad host".to_string()],
+        })
+        .is_err());
+        assert!(validate_hosts_entry(&HostsFileEntry {
+            ip: "192.0.2.10\n192.0.2.2".to_string(),
+            hostnames: vec!["ok.local".to_string()],
+        })
+        .is_err());
     }
 }

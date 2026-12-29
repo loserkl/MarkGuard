@@ -357,6 +357,12 @@ pub fn group_processes_by_app(
             let total_cpu_percent = procs.iter().map(|p| p.cpu_percent).sum();
             let is_protected = procs.iter().any(|p| p.is_protected);
             let prevents_sleep = procs.iter().any(|p| sleep_blocker_pids.contains(&p.pid));
+            let service_id = procs.iter().find_map(|p| p.service_id.clone());
+            let service_keep_alive = procs
+                .iter()
+                .find_map(|p| p.service_keep_alive)
+                .or_else(|| service_id.as_ref().map(|_| false));
+            let is_suspended = !procs.is_empty() && procs.iter().all(|p| p.is_suspended);
             let pids = procs.iter().map(|p| p.pid).collect();
             let process_count = procs.len();
 
@@ -371,6 +377,9 @@ pub fn group_processes_by_app(
                 process_count,
                 is_protected,
                 prevents_sleep,
+                service_id,
+                service_keep_alive,
+                is_suspended,
                 pids,
                 processes: procs,
             }
@@ -692,6 +701,9 @@ mod tests {
             elapsed: "01:00".into(),
             is_protected: false,
             human_description: None,
+            service_id: None,
+            service_keep_alive: None,
+            is_suspended: false,
         };
         let p2 = ProcessEntry {
             pid: 101,
@@ -705,6 +717,9 @@ mod tests {
             elapsed: "01:00".into(),
             is_protected: false,
             human_description: None,
+            service_id: None,
+            service_keep_alive: None,
+            is_suspended: false,
         };
 
         let blockers = HashSet::from([101]);

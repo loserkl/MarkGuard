@@ -388,11 +388,13 @@ impl HotUpdateManager {
         let url_str = parsed.as_str();
         #[cfg(target_os = "macos")]
         {
-            let status = std::process::Command::new("/usr/bin/open")
-                .arg(url_str)
-                .status()
-                .map_err(|e| GuardError::ProbeFailed(format!("打开浏览器失败: {e}")))?;
-            if status.success() {
+            let out = crate::platform::run_cmd_timeout(
+                "/usr/bin/open",
+                &[url_str],
+                std::time::Duration::from_secs(5),
+            )
+            .map_err(|e| GuardError::ProbeFailed(format!("打开浏览器失败: {e}")))?;
+            if out.success() {
                 Ok(())
             } else {
                 Err(GuardError::ProbeFailed("未能打开远端发布页".to_string()))
@@ -400,11 +402,13 @@ impl HotUpdateManager {
         }
         #[cfg(target_os = "windows")]
         {
-            let status = std::process::Command::new("rundll32")
-                .args(["url.dll,FileProtocolHandler", url_str])
-                .status()
-                .map_err(|e| GuardError::ProbeFailed(format!("打开浏览器失败: {e}")))?;
-            if status.success() {
+            let out = crate::platform::run_cmd_timeout(
+                "rundll32",
+                &["url.dll,FileProtocolHandler", url_str],
+                std::time::Duration::from_secs(5),
+            )
+            .map_err(|e| GuardError::ProbeFailed(format!("打开浏览器失败: {e}")))?;
+            if out.success() {
                 Ok(())
             } else {
                 Err(GuardError::ProbeFailed("未能打开远端发布页".to_string()))

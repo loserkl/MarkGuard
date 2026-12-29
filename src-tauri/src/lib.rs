@@ -8,13 +8,67 @@ pub mod storage;
 pub mod tray;
 pub mod updater;
 
+use std::fs::{self, File, OpenOptions};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::WindowEvent;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::services::GuardServices;
+
+/// OS-kernel-enforced single-instance lock file (`~/.markguard/instance.lock`).
+/// Automatically released by the OS on normal exit or crash.
+struct SingleInstanceLock {
+    _file: File,
+}
+
+impl SingleInstanceLock {
+    fn acquire() -> Option<Self> {
+        let dir = dirs::home_dir()?.join(".markguard");
+        let _ = fs::create_dir_all(&dir);
+        let path: PathBuf = dir.join("instance.lock");
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let file = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .open(&path)
+                .ok()?;
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc != 0 {
+                return None;
+            }
+            Some(Self { _file: file })
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .share_mode(0)
+                .open(&path)
+                .ok()?;
+            Some(Self { _file: file })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .open(&path)
+                .ok()?;
+            Some(Self { _file: file })
+        }
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -24,6 +78,14 @@ pub fn run() {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .try_init();
+
+    let _instance_lock = match SingleInstanceLock::acquire() {
+        Some(lock) => lock,
+        None => {
+            warn!("检测到已有 MarkGuard 实例正在运行，本次启动自动退出以避免数据库与哨兵冲突");
+            return;
+        }
+    };
 
     let services = match GuardServices::initialize() {
         Ok(s) => Arc::new(s),
@@ -39,6 +101,7 @@ pub fn run() {
     let tray_svc = Arc::clone(&services);
     let win_svc = Arc::clone(&services);
     let clamshell_svc = Arc::clone(&services);
+    let exit_svc = Arc::clone(&services);
 
     let builder = tauri::Builder::default()
         .manage(services)
@@ -155,10 +218,11 @@ pub fn run() {
                 loop {
                     let svc = Arc::clone(&sentinel_svc);
                     let res = tokio::task::spawn_blocking(move || svc.run_sentinel_tick()).await;
-                    if let Ok(Ok(count)) = res {
-                        if count > 0 {
-                            info!("检测到 {count} 条新增提醒事件");
-                        }
+                    match res {
+                        Ok(Ok(count)) if count > 0 => info!("检测到 {count} 条新增提醒事件"),
+                        Ok(Err(err)) => warn!("哨兵本轮检查失败: {err}"),
+                        Err(err) => warn!("哨兵任务异常中断: {err}"),
+                        _ => {}
                     }
                     tokio::time::sleep(Duration::from_secs(60)).await;
                 }
@@ -250,17 +314,38 @@ pub fn run() {
             commands::get_net_xray,
             commands::diagnose_net_target,
             commands::inspect_port_owner,
+            commands::list_services,
+            commands::service_action,
+            commands::service_action_batch,
+            commands::get_service_state,
+            commands::get_service_logs,
+            commands::get_service_history,
+            commands::probe_port_ready,
+            commands::suspend_process,
+            commands::suspend_app_group,
+            commands::schedule_service_stop,
+            commands::cancel_service_timer,
+            commands::list_service_timers,
+            commands::save_hosts_entries,
+            commands::list_login_items,
+            commands::remove_login_item,
+            commands::register_process_as_service,
+            commands::export_diagnostic_report,
         ]);
 
     match builder.build(tauri::generate_context!()) {
         Ok(app) => {
-            app.run(|app_handle, event| {
+            app.run(move |app_handle, event| match event {
                 #[cfg(target_os = "macos")]
-                if let tauri::RunEvent::Reopen { .. } = event {
+                tauri::RunEvent::Reopen { .. } => {
                     tray::reveal_main_window(app_handle);
                 }
-                #[cfg(not(target_os = "macos"))]
-                let _ = (app_handle, event);
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                    exit_svc.shutdown_cleanup();
+                }
+                _ => {
+                    let _ = app_handle;
+                }
             });
         }
         Err(err) => {

@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sysinfo::ProcessesToUpdate;
@@ -17,7 +16,8 @@ use crate::domain::models::{
 };
 use crate::domain::safety::is_protected_path;
 use crate::platform::{
-    LocalNetworkSummary, PlatformProbe, RawNetworkProcess, RawNetworkSnapshot, RawSocketEntry,
+    run_cmd_timeout, LocalNetworkSummary, PlatformProbe, RawNetworkProcess, RawNetworkSnapshot,
+    RawSocketEntry,
 };
 
 impl MacOsPlatform {
@@ -119,11 +119,9 @@ impl MacOsPlatform {
             return Err(GuardError::InvalidInput("无效端口号".to_string()));
         }
         let url = format!("http://127.0.0.1:{port}");
-        let status = Command::new("/usr/bin/open")
-            .arg(&url)
-            .status()
+        let out = run_cmd_timeout("/usr/bin/open", &[&url], Duration::from_secs(5))
             .map_err(|e| GuardError::ProbeFailed(format!("打开本地地址失败: {e}")))?;
-        if !status.success() {
+        if !out.success() {
             return Err(GuardError::ProbeFailed(
                 "未能调用默认浏览器打开".to_string(),
             ));
@@ -150,6 +148,12 @@ impl MacOsPlatform {
         {
             return Err(GuardError::InvalidInput(
                 "未获取到有效的防火墙规则路径".to_string(),
+            ));
+        }
+        let home = dirs::home_dir();
+        if is_protected_path(Path::new(trimmed), home.as_deref()) {
+            return Err(GuardError::ProtectedResource(
+                "系统核心路径受保护，禁止修改其防火墙规则".to_string(),
             ));
         }
         let q = crate::quarantine::shell_quote(trimmed);
@@ -290,39 +294,17 @@ impl MacOsPlatform {
         .copied()
         .unwrap_or("docker");
 
-        let Ok(mut child) = Command::new(docker_bin)
-            .args(["ps", "--format", "{{.Names}}\t{{.Image}}\t{{.Ports}}"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+        let Ok(out) = run_cmd_timeout(
+            docker_bin,
+            &["ps", "--format", "{{.Names}}\t{{.Image}}\t{{.Ports}}"],
+            Duration::from_secs(2),
+        ) else {
             return (true, Vec::new());
         };
-
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let finished = loop {
-            match child.try_wait() {
-                Ok(Some(st)) => break Some(st),
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break None;
-                    }
-                    std::thread::sleep(Duration::from_millis(35));
-                }
-                Err(_) => break None,
-            }
-        };
-        if finished.is_none_or(|st| !st.success()) {
+        if !out.success() {
             return (true, Vec::new());
         }
-        let Ok(output) = child.wait_with_output() else {
-            return (true, Vec::new());
-        };
-        let raw = String::from_utf8_lossy(&output.stdout);
-        (true, parse_docker_ps_ports(&raw))
+        (true, parse_docker_ps_ports(&out.stdout))
     }
 
     pub(super) fn list_zombie_pids_impl(&self) -> HashSet<u32> {

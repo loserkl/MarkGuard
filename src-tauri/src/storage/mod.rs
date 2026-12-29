@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use chrono::{Duration, Utc};
+use chrono::{Duration, Local, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::error::{GuardError, GuardResult};
@@ -11,6 +11,7 @@ use crate::domain::models::{
     AppPreferences, BatteryHealthPoint, DailyTrafficDay, RiskLevel, RollbackRecord, RollbackStatus,
     SentinelEvent, WeeklyAppTraffic, WeeklyNetworkStats,
 };
+use crate::domain::service::{ServiceActionLogEntry, ServiceTimerEntry};
 
 pub struct GuardDb {
     path: PathBuf,
@@ -21,8 +22,18 @@ impl GuardDb {
     pub fn open(path: PathBuf) -> GuardResult<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
         }
         let conn = Connection::open(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA foreign_keys = ON;
@@ -104,10 +115,46 @@ impl GuardDb {
                 recorded_at TEXT NOT NULL
             );
 
-            UPDATE action_rollback_journal
-            SET quarantine_path = REPLACE(quarantine_path, '/.mavltguard/', '/.markguard/')
-            WHERE quarantine_path LIKE '%/.mavltguard/%';",
+            CREATE TABLE IF NOT EXISTS service_action_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts TEXT NOT NULL,
+                service_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                action TEXT NOT NULL,
+                ok INTEGER NOT NULL,
+                message TEXT NOT NULL DEFAULT '',
+                elevated INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_service_action_log_ts ON service_action_log(ts);
+
+            CREATE TABLE IF NOT EXISTS service_timers (
+                service_id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                deadline_ts TEXT NOT NULL
+            );",
         )?;
+        // One-time legacy quarantine path migration gated by an app_prefs flag so we never rewrite rows on every boot
+        let migrated: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM app_prefs WHERE key = 'migr_markguard_path_v1'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if migrated.is_none() {
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "UPDATE action_rollback_journal
+                 SET quarantine_path = REPLACE(quarantine_path, '/.mavltguard/', '/.markguard/')
+                 WHERE quarantine_path LIKE '%/.mavltguard/%'",
+                [],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO app_prefs (key, value_json, updated_at)
+                 VALUES ('migr_markguard_path_v1', 'true', ?1)",
+                params![now],
+            )?;
+        }
         Ok(())
     }
 
@@ -281,12 +328,224 @@ impl GuardDb {
         Ok(out)
     }
 
+    pub fn list_all_quarantined_records(&self) -> GuardResult<Vec<RollbackRecord>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, action_type, target_label, original_path, quarantine_path, sha256, size_bytes, metadata_json, status, created_at, updated_at
+             FROM action_rollback_journal
+             WHERE status = 'quarantined'
+             ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], map_rollback_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub fn update_rollback_status(&self, id: &str, status: RollbackStatus) -> GuardResult<()> {
         let now = Utc::now().to_rfc3339();
         let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE action_rollback_journal SET status = ?1, updated_at = ?2 WHERE id = ?3",
             params![rollback_status_to_str(status), now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_service_action_log(
+        &self,
+        service_id: &str,
+        label: &str,
+        action: &str,
+        ok: bool,
+        message: &str,
+        elevated: bool,
+    ) -> GuardResult<i64> {
+        let ts = Utc::now().to_rfc3339();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO service_action_log (ts, service_id, label, action, ok, message, elevated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                ts,
+                service_id,
+                label,
+                action,
+                i32::from(ok),
+                message,
+                i32::from(elevated),
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_service_action_log(
+        &self,
+        service_id: Option<&str>,
+        limit: usize,
+    ) -> GuardResult<Vec<ServiceActionLogEntry>> {
+        let conn = self.lock_conn()?;
+        let cap = limit.clamp(1, 500) as i64;
+        let mut out = Vec::new();
+        if let Some(sid) = service_id {
+            let mut stmt = conn.prepare(
+                "SELECT id, ts, service_id, label, action, ok, message, elevated
+                 FROM service_action_log
+                 WHERE service_id = ?1
+                 ORDER BY id DESC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![sid, cap], map_service_action_log_row)?;
+            for row in rows {
+                out.push(row?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, ts, service_id, label, action, ok, message, elevated
+                 FROM service_action_log
+                 ORDER BY id DESC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![cap], map_service_action_log_row)?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn has_recent_service_action(&self, service_id: &str, within_secs: i64) -> bool {
+        let cutoff = (Utc::now() - Duration::seconds(within_secs)).to_rfc3339();
+        let Ok(conn) = self.lock_conn() else {
+            return false;
+        };
+        conn.query_row(
+            "SELECT COUNT(*) FROM service_action_log WHERE service_id = ?1 AND ts >= ?2",
+            params![service_id, cutoff],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|c| c > 0)
+        .unwrap_or(false)
+    }
+
+    pub fn upsert_service_timer(
+        &self,
+        service_id: &str,
+        label: &str,
+        deadline_ts: &str,
+    ) -> GuardResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO service_timers (service_id, label, deadline_ts)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(service_id) DO UPDATE SET
+               label = excluded.label,
+               deadline_ts = excluded.deadline_ts",
+            params![service_id, label, deadline_ts],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_service_timer(&self, service_id: &str) -> GuardResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM service_timers WHERE service_id = ?1",
+            params![service_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_service_timers(&self) -> GuardResult<Vec<ServiceTimerEntry>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT service_id, label, deadline_ts FROM service_timers ORDER BY deadline_ts ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ServiceTimerEntry {
+                service_id: r.get(0)?,
+                label: r.get(1)?,
+                deadline_ts: r.get(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn add_daily_network_deltas_batch(
+        &self,
+        day: &str,
+        deltas: &[(String, u64, u64)],
+    ) -> GuardResult<HashMap<String, (u64, u64)>> {
+        if deltas.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let now = Utc::now().to_rfc3339();
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        let mut totals = HashMap::with_capacity(deltas.len());
+        {
+            let mut upsert = tx.prepare(
+                "INSERT INTO network_daily_stats (day, app_key, bytes_in, bytes_out, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(day, app_key) DO UPDATE SET
+                   bytes_in = bytes_in + excluded.bytes_in,
+                   bytes_out = bytes_out + excluded.bytes_out,
+                   updated_at = excluded.updated_at",
+            )?;
+            let mut select = tx.prepare(
+                "SELECT bytes_in, bytes_out FROM network_daily_stats WHERE day = ?1 AND app_key = ?2",
+            )?;
+            for (app_key, delta_in, delta_out) in deltas {
+                upsert.execute(params![
+                    day,
+                    app_key,
+                    *delta_in as i64,
+                    *delta_out as i64,
+                    now
+                ])?;
+                let (tot_in, tot_out) = select.query_row(params![day, app_key], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })?;
+                totals.insert(
+                    app_key.clone(),
+                    (
+                        u64::try_from(tot_in).unwrap_or(0),
+                        u64::try_from(tot_out).unwrap_or(0),
+                    ),
+                );
+            }
+        }
+        tx.commit()?;
+        Ok(totals)
+    }
+
+    /// Periodic bounded retention cleanup so local SQLite stays compact over years of use.
+    pub fn prune_old_records(&self) -> GuardResult<()> {
+        let now = Utc::now();
+        let sentinel_cutoff = (now - Duration::days(90)).to_rfc3339();
+        let net_cutoff = (Local::now().date_naive() - Duration::days(400))
+            .format("%Y-%m-%d")
+            .to_string();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM sentinel_events
+             WHERE created_at < ?1
+                OR id NOT IN (SELECT id FROM sentinel_events ORDER BY created_at DESC LIMIT 5000)",
+            params![sentinel_cutoff],
+        )?;
+        conn.execute(
+            "DELETE FROM service_action_log
+             WHERE id NOT IN (SELECT id FROM service_action_log ORDER BY id DESC LIMIT 2000)",
+            [],
+        )?;
+        conn.execute(
+            "DELETE FROM network_daily_stats WHERE day < ?1",
+            params![net_cutoff],
         )?;
         Ok(())
     }
@@ -321,8 +580,16 @@ impl GuardDb {
     }
 
     pub fn query_weekly_network_stats(&self, days: usize) -> GuardResult<WeeklyNetworkStats> {
+        self.query_weekly_network_stats_as_of(days, Local::now().date_naive())
+    }
+
+    pub fn query_weekly_network_stats_as_of(
+        &self,
+        days: usize,
+        today_local: NaiveDate,
+    ) -> GuardResult<WeeklyNetworkStats> {
         let span = days.clamp(1, 30) as i64;
-        let cutoff = (Utc::now() - Duration::days(span - 1))
+        let cutoff = (today_local - Duration::days(span - 1))
             .format("%Y-%m-%d")
             .to_string();
         let conn = self.lock_conn()?;
@@ -454,7 +721,19 @@ impl GuardDb {
             )
             .optional()?;
         match json {
-            Some(raw) => Ok(serde_json::from_str(&raw).unwrap_or_default()),
+            Some(raw) => match serde_json::from_str::<AppPreferences>(&raw) {
+                Ok(prefs) => Ok(prefs),
+                Err(err) => {
+                    tracing::warn!("偏好设置 JSON 解析失败，已备份原数据并回落默认配置: {err}");
+                    let now = Utc::now();
+                    let backup_key = format!("app_prefs_corrupt_{}", now.timestamp());
+                    let _ = conn.execute(
+                        "INSERT OR REPLACE INTO app_prefs (key, value_json, updated_at) VALUES (?1, ?2, ?3)",
+                        params![backup_key, raw, now.to_rfc3339()],
+                    );
+                    Ok(AppPreferences::default())
+                }
+            },
             None => Ok(AppPreferences::default()),
         }
     }
@@ -474,6 +753,19 @@ impl GuardDb {
         )?;
         Ok(())
     }
+}
+
+fn map_service_action_log_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ServiceActionLogEntry> {
+    Ok(ServiceActionLogEntry {
+        id: r.get(0)?,
+        ts: r.get(1)?,
+        service_id: r.get(2)?,
+        label: r.get(3)?,
+        action: r.get(4)?,
+        ok: r.get::<_, i32>(5)? != 0,
+        message: r.get(6)?,
+        elevated: r.get::<_, i32>(7)? != 0,
+    })
 }
 
 fn map_rollback_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RollbackRecord> {
@@ -517,14 +809,16 @@ fn rollback_status_to_str(s: RollbackStatus) -> &'static str {
         RollbackStatus::Quarantined => "quarantined",
         RollbackStatus::Restored => "restored",
         RollbackStatus::Purged => "purged",
+        RollbackStatus::Unknown => "unknown",
     }
 }
 
 fn str_to_rollback_status(s: &str) -> RollbackStatus {
     match s {
+        "quarantined" => RollbackStatus::Quarantined,
         "restored" => RollbackStatus::Restored,
         "purged" => RollbackStatus::Purged,
-        _ => RollbackStatus::Quarantined,
+        _ => RollbackStatus::Unknown,
     }
 }
 
@@ -556,14 +850,18 @@ mod tests {
             global_hotkey: "opt_shift_g".into(),
             clash_controller_url: "http://127.0.0.1:9090".into(),
             clash_controller_secret: String::new(),
+            pinned_service_ids: vec!["UserAgent:local.redis-server".into()],
+            service_groups: Vec::new(),
         };
         db.save_preferences(&prefs).unwrap();
         let loaded = db.load_preferences().unwrap();
         assert_eq!(loaded.theme, "dark");
         assert_eq!(loaded.poll_interval_sec, 5);
         assert_eq!(loaded.menubar_style, "network");
+        assert_eq!(loaded.pinned_service_ids.len(), 1);
 
-        let today = Utc::now().format("%Y-%m-%d").to_string();
+        let today_date = Local::now().date_naive();
+        let today = today_date.format("%Y-%m-%d").to_string();
         let (tin, tout) = db
             .add_daily_network_delta(&today, "app:demo", 100, 250)
             .unwrap();
@@ -573,11 +871,43 @@ mod tests {
             .unwrap();
         assert_eq!((tin2, tout2), (150, 300));
 
-        let weekly = db.query_weekly_network_stats(7).unwrap();
+        let weekly = db.query_weekly_network_stats_as_of(7, today_date).unwrap();
         assert_eq!(weekly.total_in_bytes, 150);
         assert_eq!(weekly.total_out_bytes, 300);
         assert_eq!(weekly.top_apps.len(), 1);
         assert_eq!(weekly.top_apps[0].display_name, "demo");
+
+        db.insert_service_action_log(
+            "UserAgent:local.redis-server",
+            "local.redis-server",
+            "restart",
+            true,
+            "已重启",
+            false,
+        )
+        .unwrap();
+        let logs = db
+            .list_service_action_log(Some("UserAgent:local.redis-server"), 10)
+            .unwrap();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].action, "restart");
+        assert!(db.has_recent_service_action("UserAgent:local.redis-server", 60));
+
+        db.upsert_service_timer(
+            "UserAgent:local.redis-server",
+            "Redis",
+            "2099-01-01T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(db.list_service_timers().unwrap().len(), 1);
+        db.delete_service_timer("UserAgent:local.redis-server")
+            .unwrap();
+        assert!(db.list_service_timers().unwrap().is_empty());
+
+        assert_eq!(
+            str_to_rollback_status("corrupt_val"),
+            RollbackStatus::Unknown
+        );
 
         db.upsert_battery_health_daily(&today, 86.5, 4325, 5000, 210)
             .unwrap();

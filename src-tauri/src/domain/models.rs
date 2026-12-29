@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::domain::service::ServiceGroup;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RiskLevel {
@@ -33,6 +35,10 @@ pub struct SystemOverview {
     pub exposed_port_count: usize,
     pub startup_item_count: usize,
     pub orphan_startup_count: usize,
+    #[serde(default)]
+    pub running_service_count: usize,
+    #[serde(default)]
+    pub enabled_autostart_count: usize,
     pub upload_bytes_per_sec: u64,
     pub download_bytes_per_sec: u64,
     pub sleep_blocker_count: usize,
@@ -62,6 +68,12 @@ pub struct ProcessEntry {
     pub elapsed: String,
     pub is_protected: bool,
     pub human_description: Option<String>,
+    #[serde(default)]
+    pub service_id: Option<String>,
+    #[serde(default)]
+    pub service_keep_alive: Option<bool>,
+    #[serde(default)]
+    pub is_suspended: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,6 +89,12 @@ pub struct AppProcessGroup {
     pub process_count: usize,
     pub is_protected: bool,
     pub prevents_sleep: bool,
+    #[serde(default)]
+    pub service_id: Option<String>,
+    #[serde(default)]
+    pub service_keep_alive: Option<bool>,
+    #[serde(default)]
+    pub is_suspended: bool,
     pub pids: Vec<u32>,
     pub processes: Vec<ProcessEntry>,
 }
@@ -96,6 +114,10 @@ pub struct ListeningPort {
     pub is_protected: bool,
     #[serde(default)]
     pub service_label: Option<String>,
+    #[serde(default)]
+    pub service_id: Option<String>,
+    #[serde(default)]
+    pub service_keep_alive: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +322,7 @@ pub enum RollbackStatus {
     Quarantined,
     Restored,
     Purged,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -370,6 +393,10 @@ pub struct AppPreferences {
     pub clash_controller_url: String,
     #[serde(default)]
     pub clash_controller_secret: String,
+    #[serde(default)]
+    pub pinned_service_ids: Vec<String>,
+    #[serde(default)]
+    pub service_groups: Vec<ServiceGroup>,
 }
 
 impl Default for AppPreferences {
@@ -390,6 +417,8 @@ impl Default for AppPreferences {
             global_hotkey: "opt_shift_g".to_string(),
             clash_controller_url: String::new(),
             clash_controller_secret: String::new(),
+            pinned_service_ids: Vec::new(),
+            service_groups: Vec::new(),
         }
     }
 }
@@ -692,6 +721,14 @@ pub struct DuplicateScanSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LoginItemEntry {
+    pub name: String,
+    pub path: Option<String>,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MountedVolumeInfo {
     pub name: String,
     pub mount_point: String,
@@ -979,6 +1016,10 @@ pub struct PortOwnerInsight {
     pub exposure: String,
     pub risk: RiskLevel,
     pub risk_reason: String,
+    #[serde(default)]
+    pub service_id: Option<String>,
+    #[serde(default)]
+    pub service_keep_alive: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

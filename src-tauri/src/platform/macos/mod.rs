@@ -1,3 +1,4 @@
+mod launchd;
 mod network;
 mod storage;
 mod system;
@@ -6,10 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessesToUpdate, RefreshKind, System};
@@ -19,15 +19,17 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     AppResidueGroup, BatteryPowerSnapshot, DevArtifactItem, DirectoryUsageSnapshot, DiskVolumeInfo,
     DockerPortMapping, DuplicateScanSnapshot, FirewallBlockedApp, FirewallRuleSuggestion,
-    HardwareProfile, InstalledAppSummary, InstallerPackageItem, ListeningPort, NetworkEnvSnapshot,
-    PortTcpStateSummary, ProcessEntry, ProcessInspectDetails, RiskLevel, RouteEntry,
-    RouteLookupResult, SleepAssertion, StartupItem, StartupScope, StorageInsightSnapshot,
-    SystemProxyConfig,
+    HardwareProfile, InstalledAppSummary, InstallerPackageItem, ListeningPort, LoginItemEntry,
+    NetworkEnvSnapshot, PortTcpStateSummary, ProcessEntry, ProcessInspectDetails, RiskLevel,
+    RouteEntry, RouteLookupResult, SleepAssertion, StartupItem, StartupScope,
+    StorageInsightSnapshot, SystemProxyConfig,
 };
-use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
+use crate::domain::safety::{assess_port_risk, is_protected_process};
+use crate::domain::service::{ManagedService, ServiceAction};
 use crate::platform::{
-    ClamshellDisplayState, HostHardwareSnapshot, LocalNetworkSummary, MemoryPressureInfo,
-    OsSecurityPosture, PlatformProbe, RawNetworkSnapshot,
+    run_cmd_timeout, spawn_detached, BatchServiceExecResult, ClamshellDisplayState,
+    HostHardwareSnapshot, LocalNetworkSummary, MemoryPressureInfo, OsSecurityPosture,
+    PlatformProbe, RawNetworkSnapshot,
 };
 use network::{parse_lsof_listeners, split_host_port};
 use storage::{extract_macos_bundle_icon_data_url, resolve_app_bundle_root};
@@ -99,7 +101,7 @@ struct StaticHostMeta {
 pub struct MacOsPlatform {
     sys: Mutex<System>,
     static_meta: OnceLock<StaticHostMeta>,
-    sig_cache: Mutex<HashMap<String, bool>>,
+    sig_cache: Arc<Mutex<HashMap<String, bool>>>,
     icon_cache: Mutex<HashMap<String, Option<String>>>,
     battery_cache: Mutex<Option<(Instant, BatteryPowerSnapshot)>>,
     network_local_cache: Mutex<Option<(Instant, LocalNetworkSummary)>>,
@@ -126,7 +128,7 @@ impl MacOsPlatform {
         Self {
             sys: Mutex::new(sys),
             static_meta: OnceLock::new(),
-            sig_cache: Mutex::new(HashMap::new()),
+            sig_cache: Arc::new(Mutex::new(HashMap::new())),
             icon_cache: Mutex::new(HashMap::new()),
             battery_cache: Mutex::new(None),
             network_local_cache: Mutex::new(None),
@@ -181,32 +183,6 @@ impl MacOsPlatform {
         val
     }
 
-    fn verify_signature_cached(&self, bin: &str) -> Option<bool> {
-        if !Path::new(bin).exists() {
-            return None;
-        }
-        if let Ok(cache) = self.sig_cache.lock() {
-            if let Some(&cached) = cache.get(bin) {
-                return Some(cached);
-            }
-        }
-        // `-d` checks Mach-O code directory presence in ~5ms instead of deep-hashing full .app bundles
-        let signed = Command::new("/usr/bin/codesign")
-            .args(["-d", bin])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .ok()?
-            .success();
-        if let Ok(mut cache) = self.sig_cache.lock() {
-            if cache.len() >= 512 {
-                cache.clear();
-            }
-            cache.insert(bin.to_string(), signed);
-        }
-        Some(signed)
-    }
-
     fn lock_sys(&self) -> GuardResult<std::sync::MutexGuard<'_, System>> {
         self.sys
             .lock()
@@ -230,168 +206,12 @@ impl MacOsPlatform {
         }
     }
 
-    fn run_cmd(program: &str, args: &[&str]) -> GuardResult<String> {
-        let output = Command::new(program)
-            .args(args)
-            .output()
-            .map_err(|e| GuardError::ProbeFailed(format!("执行 {program} 失败: {e}")))?;
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    }
-
-    fn loaded_launchctl_labels() -> HashSet<String> {
-        let mut set = HashSet::new();
-        if let Ok(out) = Self::run_cmd("/bin/launchctl", &["list"]) {
-            for line in out.lines().skip(1) {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                if cols.len() >= 3 {
-                    let pid_col = cols[0];
-                    if pid_col != "-" {
-                        set.insert(cols[2].to_string());
-                    }
-                }
-            }
+    pub(super) fn run_cmd(program: &str, args: &[&str]) -> GuardResult<String> {
+        let out = run_cmd_timeout(program, args, Duration::from_secs(10))?;
+        if out.timed_out {
+            return Err(GuardError::ProbeFailed(out.stderr));
         }
-        set
-    }
-
-    fn scan_launch_dir(
-        &self,
-        dir: &Path,
-        scope: StartupScope,
-        running_labels: &HashSet<String>,
-        requires_elevation: bool,
-    ) -> Vec<StartupItem> {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        let mut items = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("plist") {
-                continue;
-            }
-            let Ok(bytes) = fs::read(&path) else {
-                continue;
-            };
-            let mut hasher = Sha256::new();
-            hasher.update(&bytes);
-            let content_hash = hex::encode(hasher.finalize());
-
-            let value = plist::from_bytes::<plist::Value>(&bytes).ok();
-            let dict = value.as_ref().and_then(|v| v.as_dictionary());
-
-            let file_stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("unknown")
-                .to_string();
-            let label = dict
-                .and_then(|d| d.get("Label"))
-                .and_then(|v| v.as_string())
-                .map(ToString::to_string)
-                .unwrap_or_else(|| file_stem.clone());
-
-            let source_path_str = path.to_string_lossy().into_owned();
-            if is_protected_startup_label(&label, &source_path_str) {
-                continue;
-            }
-
-            let target_binary = dict.and_then(|d| {
-                d.get("Program")
-                    .and_then(|v| v.as_string())
-                    .map(ToString::to_string)
-                    .or_else(|| {
-                        d.get("ProgramArguments")
-                            .and_then(|v| v.as_array())
-                            .and_then(|arr| arr.first())
-                            .and_then(|v| v.as_string())
-                            .map(ToString::to_string)
-                    })
-            });
-
-            let disabled_flag = dict
-                .and_then(|d| d.get("Disabled"))
-                .and_then(|v| v.as_boolean())
-                .unwrap_or(false);
-
-            let is_orphan = target_binary
-                .as_deref()
-                .map(|bin| !Path::new(bin).exists())
-                .unwrap_or(false);
-
-            let is_signed = target_binary
-                .as_deref()
-                .and_then(|bin| self.verify_signature_cached(bin));
-
-            let running = running_labels.contains(&label);
-            let display_name = humanize_startup_label(&label);
-
-            let (risk, risk_reason) = if is_orphan {
-                (
-                    RiskLevel::Warn,
-                    "对应的程序文件已不存在，可能是软件卸载后留下的无效配置，建议禁用。"
-                        .to_string(),
-                )
-            } else if is_signed == Some(false) {
-                (
-                    RiskLevel::Warn,
-                    "程序未通过系统代码签名校验，建议确认软件来源是否可信。".to_string(),
-                )
-            } else if running {
-                (
-                    RiskLevel::Info,
-                    "当前正在后台运行，登录系统时会自动启动。".to_string(),
-                )
-            } else {
-                (
-                    RiskLevel::Safe,
-                    "已配置按需或开机启动，当前未在后台运行。".to_string(),
-                )
-            };
-
-            let program_arguments: Vec<String> = dict
-                .and_then(|d| d.get("ProgramArguments"))
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_string().map(ToString::to_string))
-                        .collect()
-                })
-                .unwrap_or_else(|| target_binary.clone().into_iter().collect());
-            let run_at_load = dict
-                .and_then(|d| d.get("RunAtLoad"))
-                .and_then(|v| v.as_boolean());
-            let keep_alive = dict.and_then(|d| d.get("KeepAlive")).map(|v| {
-                v.as_boolean()
-                    .unwrap_or_else(|| v.as_dictionary().is_some())
-            });
-            let start_interval_secs = dict
-                .and_then(|d| d.get("StartInterval"))
-                .and_then(|v| v.as_unsigned_integer());
-
-            items.push(StartupItem {
-                id: format!("{:?}:{}", scope, label),
-                label,
-                display_name,
-                scope,
-                plist_or_source_path: source_path_str,
-                target_binary,
-                enabled: !disabled_flag,
-                running,
-                is_orphan,
-                is_signed,
-                requires_elevation,
-                is_protected: false,
-                risk,
-                risk_reason,
-                content_hash,
-                program_arguments,
-                run_at_load,
-                keep_alive,
-                start_interval_secs,
-            });
-        }
-        items
+        Ok(out.stdout)
     }
 
     fn installed_applications() -> Vec<(String, Option<String>, String)> {
@@ -504,6 +324,9 @@ impl PlatformProbe for MacOsPlatform {
                 elapsed,
                 is_protected: protected,
                 human_description: Some(desc),
+                service_id: None,
+                service_keep_alive: None,
+                is_suspended: matches!(proc_.status(), sysinfo::ProcessStatus::Stop),
             });
         }
         Ok(list)
@@ -557,6 +380,8 @@ impl PlatformProbe for MacOsPlatform {
                     risk_reason,
                     is_protected,
                     service_label,
+                    service_id: None,
+                    service_keep_alive: None,
                 });
             }
         }
@@ -609,6 +434,8 @@ impl PlatformProbe for MacOsPlatform {
                         risk_reason,
                         is_protected,
                         service_label,
+                        service_id: None,
+                        service_keep_alive: None,
                     });
                 }
             }
@@ -624,39 +451,53 @@ impl PlatformProbe for MacOsPlatform {
     }
 
     fn list_startup_items(&self) -> GuardResult<Vec<StartupItem>> {
-        let running_labels = Self::loaded_launchctl_labels();
-        let mut items = Vec::new();
-        if let Some(home) = dirs::home_dir() {
-            items.extend(self.scan_launch_dir(
-                &home.join("Library/LaunchAgents"),
-                StartupScope::UserAgent,
-                &running_labels,
-                false,
-            ));
-        }
-        items.extend(self.scan_launch_dir(
-            Path::new("/Library/LaunchAgents"),
-            StartupScope::SystemAgent,
-            &running_labels,
-            true,
-        ));
-        items.extend(self.scan_launch_dir(
-            Path::new("/Library/LaunchDaemons"),
-            StartupScope::SystemDaemon,
-            &running_labels,
-            true,
-        ));
-        if let Ok(crontab_raw) = Self::run_cmd("/usr/bin/crontab", &["-l"]) {
-            items.extend(parse_user_crontab(&crontab_raw));
-        }
+        self.list_startup_items_unified()
+    }
 
-        items.sort_by(|a, b| {
-            b.is_orphan
-                .cmp(&a.is_orphan)
-                .then_with(|| b.running.cmp(&a.running))
-                .then_with(|| a.display_name.cmp(&b.display_name))
-        });
-        Ok(items)
+    fn list_services(&self) -> GuardResult<Vec<ManagedService>> {
+        self.list_services_impl()
+    }
+
+    fn query_service_state(&self, service: &ManagedService) -> GuardResult<ManagedService> {
+        self.query_service_state_impl(service)
+    }
+
+    fn execute_service_action(
+        &self,
+        service: &ManagedService,
+        action: ServiceAction,
+        start_now: bool,
+        stop_now: bool,
+    ) -> GuardResult<(bool, Vec<String>)> {
+        self.execute_service_action_impl(service, action, start_now, stop_now)
+    }
+
+    fn execute_service_action_batch(
+        &self,
+        services: &[ManagedService],
+        action: ServiceAction,
+    ) -> BatchServiceExecResult {
+        self.execute_service_action_batch_impl(services, action)
+    }
+
+    fn suspend_process(&self, pid: u32, suspend: bool) -> GuardResult<()> {
+        let pid_i32 =
+            i32::try_from(pid).map_err(|_| GuardError::InvalidInput(format!("非法 PID: {pid}")))?;
+        let sig = if suspend {
+            libc::SIGSTOP
+        } else {
+            libc::SIGCONT
+        };
+        let res = unsafe { libc::kill(pid_i32, sig) };
+        if res == 0 {
+            Ok(())
+        } else {
+            let err = std::io::Error::last_os_error();
+            let action = if suspend { "暂停" } else { "恢复" };
+            Err(GuardError::ProbeFailed(format!(
+                "{action} PID {pid} 失败: {err}"
+            )))
+        }
     }
 
     fn scan_app_residues(&self) -> GuardResult<Vec<AppResidueGroup>> {
@@ -719,9 +560,17 @@ impl PlatformProbe for MacOsPlatform {
         let uid = unsafe { libc::getuid() };
         let domain_target = format!("gui/{uid}");
         // Best-effort bootout; item may already be stopped, which is non-fatal.
-        let _ = Command::new("/bin/launchctl")
-            .args(["bootout", &domain_target, &item.plist_or_source_path])
-            .status();
+        let out = run_cmd_timeout(
+            "/bin/launchctl",
+            &["bootout", &domain_target, &item.plist_or_source_path],
+            Duration::from_secs(10),
+        )?;
+        if out.timed_out {
+            return Err(GuardError::ProbeFailed(format!(
+                "卸载启动项超时: {}",
+                item.label
+            )));
+        }
         Ok(())
     }
 
@@ -734,9 +583,22 @@ impl PlatformProbe for MacOsPlatform {
         let uid = unsafe { libc::getuid() };
         let domain_target = format!("gui/{uid}");
         let path_str = item_path.to_string_lossy();
-        let _ = Command::new("/bin/launchctl")
-            .args(["bootstrap", &domain_target, &path_str])
-            .status();
+        let out = run_cmd_timeout(
+            "/bin/launchctl",
+            &["bootstrap", &domain_target, &path_str],
+            Duration::from_secs(10),
+        )?;
+        if out.timed_out {
+            return Err(GuardError::ProbeFailed("重新加载启动项超时".to_string()));
+        }
+        if !out.success() && !out.stderr.to_ascii_lowercase().contains("already") {
+            tracing::warn!(
+                "launchctl bootstrap {} 返回退出码 {}: {}",
+                path_str,
+                out.status,
+                out.stderr.trim()
+            );
+        }
         Ok(())
     }
 
@@ -748,11 +610,9 @@ impl PlatformProbe for MacOsPlatform {
         if !path.exists() {
             return Err(GuardError::NotFound(path.to_string_lossy().into_owned()));
         }
-        Command::new("/usr/bin/open")
-            .args(["-R", &path.to_string_lossy()])
-            .spawn()
-            .map_err(|e| GuardError::ProbeFailed(format!("无法在访达中定位文件: {e}")))?;
-        Ok(())
+        let path_str = path.to_string_lossy();
+        spawn_detached("/usr/bin/open", &["-R", path_str.as_ref()])
+            .map_err(|e| GuardError::ProbeFailed(format!("无法在访达中定位文件: {e}")))
     }
 
     fn self_memory_bytes(&self) -> u64 {
@@ -1035,6 +895,155 @@ impl PlatformProbe for MacOsPlatform {
             parent_name: None,
         }
     }
+
+    fn write_hosts_file_from_staging(&self, staging_path: &Path) -> GuardResult<()> {
+        let canon = fs::canonicalize(staging_path)
+            .map_err(|e| GuardError::NotFound(format!("待写入的 hosts 暂存文件不存在: {e}")))?;
+        let home = dirs::home_dir()
+            .ok_or_else(|| GuardError::UnsafePath("无法定位用户目录".to_string()))?;
+        let allowed_root =
+            fs::canonicalize(home.join(".markguard")).unwrap_or_else(|_| home.join(".markguard"));
+        if !canon.starts_with(&allowed_root) || !canon.is_file() {
+            return Err(GuardError::UnsafePath(
+                "hosts 暂存文件不在允许目录内，已拒绝写入".to_string(),
+            ));
+        }
+        let src = crate::quarantine::shell_quote(&canon.to_string_lossy());
+        let shell_cmd = format!("cp {src} /etc/hosts && chmod 644 /etc/hosts");
+        crate::quarantine::run_macos_elevated_shell(
+            &shell_cmd,
+            "已取消系统管理员授权，未修改 /etc/hosts",
+            "写入 /etc/hosts 失败",
+        )
+    }
+
+    fn list_login_items(&self) -> GuardResult<Vec<LoginItemEntry>> {
+        let script = r#"tell application "System Events"
+set outText to ""
+repeat with li in every login item
+  set n to name of li
+  set p to ""
+  try
+    set p to path of li
+  end try
+  set h to hidden of li
+  set outText to outText & n & tab & p & tab & (h as string) & linefeed
+end repeat
+return outText
+end tell"#;
+        let out = run_cmd_timeout(
+            "/usr/bin/osascript",
+            &["-e", script],
+            Duration::from_secs(6),
+        )?;
+        if out.timed_out {
+            return Err(GuardError::ProbeFailed(
+                "读取登录项超时，请在系统弹窗中确认自动化权限后重试".to_string(),
+            ));
+        }
+        if !out.success() {
+            let lower = out.stderr.to_ascii_lowercase();
+            if lower.contains("-1743") || lower.contains("not authorized") {
+                return Err(GuardError::ElevationRequired(
+                    "读取登录项需要自动化权限：请在「系统设置 → 隐私与安全性 → 自动化」中允许 MarkGuard 控制 System Events".to_string(),
+                ));
+            }
+            return Err(GuardError::ProbeFailed(format!(
+                "读取登录项失败: {}",
+                out.stderr.trim()
+            )));
+        }
+        let mut items = Vec::new();
+        for line in out.stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = line.split('\t').collect();
+            let name = parts.first().copied().unwrap_or("").trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let path = parts
+                .get(1)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let hidden = parts
+                .get(2)
+                .map(|s| s.trim().eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            items.push(LoginItemEntry { name, path, hidden });
+        }
+        Ok(items)
+    }
+
+    fn remove_login_item(&self, name: &str) -> GuardResult<()> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.len() > 200 || trimmed.chars().any(|c| c.is_control()) {
+            return Err(GuardError::InvalidInput("登录项名称无效".to_string()));
+        }
+        // Pass `trimmed` via AppleScript `argv` to avoid any script interpolation.
+        let out = run_cmd_timeout(
+            "/usr/bin/osascript",
+            &[
+                "-e",
+                "on run argv",
+                "-e",
+                "tell application \"System Events\" to delete login item (item 1 of argv)",
+                "-e",
+                "end run",
+                "--",
+                trimmed,
+            ],
+            Duration::from_secs(6),
+        )?;
+        if out.timed_out {
+            return Err(GuardError::ProbeFailed("移除登录项超时".to_string()));
+        }
+        if !out.success() {
+            let lower = out.stderr.to_ascii_lowercase();
+            if lower.contains("-1743") || lower.contains("not authorized") {
+                return Err(GuardError::ElevationRequired(
+                    "移除登录项需要自动化权限，请在系统设置中授权 System Events".to_string(),
+                ));
+            }
+            return Err(GuardError::ProbeFailed(format!(
+                "移除登录项失败: {}",
+                out.stderr.trim()
+            )));
+        }
+        Ok(())
+    }
+
+    fn bootstrap_user_launch_agent(&self, plist_path: &Path) -> GuardResult<()> {
+        let home = dirs::home_dir()
+            .ok_or_else(|| GuardError::UnsafePath("无法定位用户目录".to_string()))?;
+        let agents_dir = home.join("Library/LaunchAgents");
+        let canon = fs::canonicalize(plist_path)
+            .map_err(|e| GuardError::NotFound(format!("plist 文件不存在: {e}")))?;
+        let agents_canon = fs::canonicalize(&agents_dir).unwrap_or(agents_dir);
+        if !canon.starts_with(&agents_canon) {
+            return Err(GuardError::UnsafePath(
+                "仅允许加载当前用户 ~/Library/LaunchAgents 下的服务配置".to_string(),
+            ));
+        }
+        let uid = unsafe { libc::getuid() };
+        let domain = format!("gui/{uid}");
+        let p_str = canon.to_string_lossy().into_owned();
+        let out = run_cmd_timeout(
+            "/bin/launchctl",
+            &["bootstrap", &domain, &p_str],
+            Duration::from_secs(10),
+        )?;
+        if !out.success() {
+            return Err(GuardError::ProbeFailed(format!(
+                "launchctl bootstrap 失败: {}",
+                out.stderr.trim()
+            )));
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn parse_swap_usage(raw: &str) -> (u64, u64) {
@@ -1289,34 +1298,46 @@ pub(super) fn parse_lsof_process_details(output: &str) -> (Option<String>, usize
 
 pub(super) fn parse_user_crontab(raw: &str) -> Vec<StartupItem> {
     let mut items = Vec::new();
-    for (idx, line) in raw.lines().enumerate() {
+    for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty()
             || trimmed.starts_with('#')
-            || trimmed.contains('=')
+            || (trimmed.contains('=')
                 && !trimmed.starts_with('@')
-                && trimmed.split_whitespace().count() < 6
+                && trimmed.split_whitespace().count() < 6)
         {
             continue;
         }
         let (schedule, cmd) = if trimmed.starts_with('@') {
-            let mut parts = trimmed.splitn(2, char::is_whitespace);
-            let Some(s) = parts.next() else { continue };
-            let Some(c) = parts.next() else { continue };
-            (s.to_string(), c.trim().to_string())
+            let mut ws = trimmed.split_whitespace();
+            let Some(s) = ws.next() else { continue };
+            let rest = trimmed[s.len()..].trim();
+            (s.to_string(), rest.to_string())
         } else {
-            let parts: Vec<&str> = trimmed.splitn(6, char::is_whitespace).collect();
-            if parts.len() < 6 {
+            let mut fields = Vec::with_capacity(5);
+            let mut cursor = trimmed;
+            for _ in 0..5 {
+                let c = cursor.trim_start();
+                let Some(end) = c.find(char::is_whitespace) else {
+                    fields.clear();
+                    break;
+                };
+                fields.push(&c[..end]);
+                cursor = &c[end..];
+            }
+            if fields.len() < 5 {
                 continue;
             }
-            (parts[..5].join(" "), parts[5].trim().to_string())
+            (fields.join(" "), cursor.trim().to_string())
         };
         if cmd.is_empty() {
             continue;
         }
+        let normalized = format!("{schedule} {cmd}");
         let mut hasher = Sha256::new();
-        hasher.update(trimmed.as_bytes());
+        hasher.update(normalized.as_bytes());
         let content_hash = hex::encode(hasher.finalize());
+        let short_hash = &content_hash[..12];
         let display_name = cmd
             .split_whitespace()
             .next()
@@ -1325,7 +1346,7 @@ pub(super) fn parse_user_crontab(raw: &str) -> Vec<StartupItem> {
             .unwrap_or("定时任务")
             .to_string();
         items.push(StartupItem {
-            id: format!("CronJob:{idx}:{display_name}"),
+            id: format!("CronJob:{short_hash}"),
             label: format!("cron · {schedule}"),
             display_name,
             scope: StartupScope::CronJob,

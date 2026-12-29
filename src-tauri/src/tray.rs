@@ -1,12 +1,17 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::services::{GuardServices, TrayVitals};
+use crate::domain::service::{RunState, ServiceAction};
+use crate::services::{service_ctl, GuardServices, TrayVitals};
 
 const TRAY_ID: &str = "markguard-tray";
+static LAST_TRAY_MENU_HASH: AtomicU64 = AtomicU64::new(0);
 
 /// Configures the native menu bar tray with live laptop vitals and quick maintenance actions.
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -82,6 +87,39 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                         tauri::async_runtime::spawn_blocking(move || {
                             let _ = svc.run_laptop_tool("flush_dns", None, None);
                         });
+                    }
+                }
+                other if other.starts_with("svc_toggle:") => {
+                    if let Some(target_id) = other.strip_prefix("svc_toggle:") {
+                        let target_id = target_id.to_string();
+                        if let Some(svc) = app.try_state::<Arc<GuardServices>>() {
+                            let svc = Arc::clone(&svc);
+                            let handle = app.clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                let is_running = service_ctl::list_services(&svc, false)
+                                    .ok()
+                                    .and_then(|list| list.into_iter().find(|s| s.id == target_id))
+                                    .is_some_and(|s| {
+                                        matches!(
+                                            s.run_state,
+                                            RunState::Running | RunState::Starting
+                                        )
+                                    });
+                                let action = if is_running {
+                                    ServiceAction::Stop
+                                } else {
+                                    ServiceAction::Start
+                                };
+                                if let Err(err) = service_ctl::service_action(
+                                    &svc, &target_id, action, false, false,
+                                ) {
+                                    tracing::warn!("托盘切换服务失败 ({target_id}): {err}");
+                                }
+                                let _ = handle.emit("markguard://services-changed", ());
+                                let next = svc.get_tray_vitals();
+                                update_tray_vitals(&handle, &next);
+                            });
+                        }
                     }
                 }
                 _ => {}
@@ -171,9 +209,34 @@ pub fn update_tray_vitals<R: Runtime>(app: &AppHandle<R>, vitals: &TrayVitals) {
         }
     }
 
-    if let Ok(menu) = build_tray_menu(app, Some(vitals)) {
-        let _ = tray.set_menu(Some(menu));
+    // Only rebuild & replace native tray menu when content hash changes (prevents closing an open menu on macOS; audit B16)
+    let menu_hash = compute_tray_menu_hash(vitals);
+    if LAST_TRAY_MENU_HASH.swap(menu_hash, Ordering::Relaxed) != menu_hash {
+        if let Ok(menu) = build_tray_menu(app, Some(vitals)) {
+            if let Err(err) = tray.set_menu(Some(menu)) {
+                tracing::warn!("刷新托盘菜单失败: {err}");
+            }
+        }
     }
+}
+
+fn compute_tray_menu_hash(v: &TrayVitals) -> u64 {
+    let mut h = DefaultHasher::new();
+    // Round metrics to menu display precision so tiny jitter doesn't force rebuilds
+    (v.cpu_percent.round() as i32).hash(&mut h);
+    (v.memory_used_bytes / (100 * 1024 * 1024)).hash(&mut h);
+    v.memory_pressure_level.hash(&mut h);
+    v.battery_percent.hash(&mut h);
+    v.battery_charging.hash(&mut h);
+    (v.disk_available_bytes / (100 * 1024 * 1024)).hash(&mut h);
+    v.caffeinate_active.hash(&mut h);
+    v.show_desktop_icons.hash(&mut h);
+    v.net_proxy_line.hash(&mut h);
+    v.net_vpn_line.hash(&mut h);
+    v.dev_port_count.hash(&mut h);
+    v.port_conflict_count.hash(&mut h);
+    v.pinned_services.hash(&mut h);
+    h.finish()
 }
 
 fn build_tray_menu<R: Runtime>(
@@ -237,6 +300,38 @@ fn build_tray_menu<R: Runtime>(
             None::<&str>,
         )?;
         let sep1 = PredefinedMenuItem::separator(app)?;
+        let pinned_submenu = if !v.pinned_services.is_empty() {
+            let mut sub_items = Vec::with_capacity(v.pinned_services.len());
+            for svc in &v.pinned_services {
+                let icon = if svc.running { "●" } else { "○" };
+                let hint = if svc.running {
+                    "运行中 · 点击停止"
+                } else {
+                    "已停止 · 点击启动"
+                };
+                let item = MenuItem::with_id(
+                    app,
+                    format!("svc_toggle:{}", svc.id),
+                    format!("{icon} {}（{hint}）", svc.display_name),
+                    true,
+                    None::<&str>,
+                )?;
+                sub_items.push(item);
+            }
+            let refs: Vec<&dyn tauri::menu::IsMenuItem<R>> = sub_items
+                .iter()
+                .map(|i| i as &dyn tauri::menu::IsMenuItem<R>)
+                .collect();
+            Some(Submenu::with_id_and_items(
+                app,
+                "pinned_services_menu",
+                format!("常用服务 ({})", v.pinned_services.len()),
+                true,
+                &refs,
+            )?)
+        } else {
+            None
+        };
         let show_item =
             MenuItem::with_id(app, "show", "打开 MarkGuard 主窗口", true, None::<&str>)?;
         let awake_label = if v.caffeinate_active {
@@ -265,52 +360,29 @@ fn build_tray_menu<R: Runtime>(
         let sep2 = PredefinedMenuItem::separator(app)?;
         let quit_item = MenuItem::with_id(app, "quit", "退出 MarkGuard", true, None::<&str>)?;
 
+        let mut items: Vec<&dyn tauri::menu::IsMenuItem<R>> =
+            vec![&status1, &status2, &sep_xray, &xray_proxy];
         if let Some(ref vpn_item) = xray_vpn {
-            Menu::with_items(
-                app,
-                &[
-                    &status1,
-                    &status2,
-                    &sep_xray,
-                    &xray_proxy,
-                    vpn_item,
-                    &xray_ports,
-                    &open_xray_item,
-                    &diag_clip_item,
-                    &sep1,
-                    &show_item,
-                    &awake_item,
-                    &desktop_item,
-                    &clip_item,
-                    &sleep_item,
-                    &dns_item,
-                    &sep2,
-                    &quit_item,
-                ],
-            )
-        } else {
-            Menu::with_items(
-                app,
-                &[
-                    &status1,
-                    &status2,
-                    &sep_xray,
-                    &xray_proxy,
-                    &xray_ports,
-                    &open_xray_item,
-                    &diag_clip_item,
-                    &sep1,
-                    &show_item,
-                    &awake_item,
-                    &desktop_item,
-                    &clip_item,
-                    &sleep_item,
-                    &dns_item,
-                    &sep2,
-                    &quit_item,
-                ],
-            )
+            items.push(vpn_item);
         }
+        items.push(&xray_ports);
+        items.push(&open_xray_item);
+        items.push(&diag_clip_item);
+        if let Some(ref sub) = pinned_submenu {
+            items.push(sub);
+        }
+        items.extend_from_slice(&[
+            &sep1,
+            &show_item,
+            &awake_item,
+            &desktop_item,
+            &clip_item,
+            &sleep_item,
+            &dns_item,
+            &sep2,
+            &quit_item,
+        ]);
+        Menu::with_items(app, &items)
     } else {
         let show_item =
             MenuItem::with_id(app, "show", "打开 MarkGuard 主窗口", true, None::<&str>)?;

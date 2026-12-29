@@ -11,7 +11,7 @@ use crate::domain::error::{GuardError, GuardResult};
 use crate::domain::models::{
     BatteryPowerSnapshot, HardwareProfile, PeripheralBatteryInfo, SleepAssertion,
 };
-use crate::platform::{ClamshellDisplayState, PlatformProbe};
+use crate::platform::{run_cmd_timeout, spawn_detached, ClamshellDisplayState, PlatformProbe};
 
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
@@ -389,35 +389,39 @@ impl MacOsPlatform {
 
     pub(super) fn toggle_hidden_files_impl(&self, show: bool) -> GuardResult<bool> {
         let val = if show { "true" } else { "false" };
-        let status = Command::new("/usr/bin/defaults")
-            .args([
+        let out = run_cmd_timeout(
+            "/usr/bin/defaults",
+            &[
                 "write",
                 "com.apple.finder",
                 "AppleShowAllFiles",
                 "-bool",
                 val,
-            ])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换隐藏文件失败: {e}")))?;
-        if !status.success() {
+            ],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换隐藏文件失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("写入访达配置失败".to_string()));
         }
-        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        let _ = run_cmd_timeout("/usr/bin/killall", &["Finder"], Duration::from_secs(5));
         Ok(show)
     }
 
     pub(super) fn toggle_desktop_icons_impl(&self, show: bool) -> GuardResult<bool> {
         let val = if show { "true" } else { "false" };
-        let status = Command::new("/usr/bin/defaults")
-            .args(["write", "com.apple.finder", "CreateDesktop", "-bool", val])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换桌面图标失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/bin/defaults",
+            &["write", "com.apple.finder", "CreateDesktop", "-bool", val],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换桌面图标失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("写入访达桌面配置失败".to_string()));
         }
         self.desktop_icons_visible.store(show, Ordering::Relaxed);
         self.desktop_icons_inited.store(true, Ordering::Relaxed);
-        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        let _ = run_cmd_timeout("/usr/bin/killall", &["Finder"], Duration::from_secs(5));
         Ok(show)
     }
 
@@ -432,16 +436,20 @@ impl MacOsPlatform {
                 )))
             }
         };
-        let status = Command::new("/usr/bin/defaults")
-            .args(["write", "com.apple.screencapture", "type", normalized])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("写入截图格式失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/bin/defaults",
+            &["write", "com.apple.screencapture", "type", normalized],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("写入截图格式失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("写入系统截图配置失败".to_string()));
         }
-        let _ = Command::new("/usr/bin/killall")
-            .arg("SystemUIServer")
-            .status();
+        let _ = run_cmd_timeout(
+            "/usr/bin/killall",
+            &["SystemUIServer"],
+            Duration::from_secs(5),
+        );
         Ok(normalized.to_string())
     }
 
@@ -456,11 +464,9 @@ impl MacOsPlatform {
                 )))
             }
         };
-        let status = Command::new("/usr/bin/killall")
-            .arg(proc_name)
-            .status()
+        let out = run_cmd_timeout("/usr/bin/killall", &[proc_name], Duration::from_secs(5))
             .map_err(|e| GuardError::ProbeFailed(format!("重启 {proc_name} 失败: {e}")))?;
-        if status.success() {
+        if out.success() {
             Ok(())
         } else {
             Err(GuardError::ProbeFailed(format!("未能重启 {proc_name}")))
@@ -492,13 +498,13 @@ impl MacOsPlatform {
         } else {
             "tell application \"System Events\" to tell appearance preferences to set dark mode to false"
         };
-        let status = Command::new("/usr/bin/osascript")
-            .args(["-e", script])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("调用系统外观接口失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/bin/osascript",
+            &["-e", script],
+            Duration::from_secs(8),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("调用系统外观接口失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed(
                 "切换系统外观失败，请在系统设置 > 隐私与安全性 > 自动化中允许控制 System Events"
                     .to_string(),
@@ -508,13 +514,13 @@ impl MacOsPlatform {
     }
 
     pub(super) fn sleep_display_impl(&self) -> GuardResult<()> {
-        let status = Command::new("/usr/bin/pmset")
-            .arg("displaysleepnow")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("触发息屏失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/bin/pmset",
+            &["displaysleepnow"],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("触发息屏失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("未能触发系统息屏".to_string()));
         }
         Ok(())
@@ -542,11 +548,13 @@ impl MacOsPlatform {
             .unwrap_or("外接磁盘")
             .to_string();
         let canonical_str = canonical.to_string_lossy();
-        let output = Command::new("/usr/sbin/diskutil")
-            .args(["eject", canonical_str.as_ref()])
-            .output()
-            .map_err(|e| GuardError::ProbeFailed(format!("执行推出磁盘失败: {e}")))?;
-        if !output.status.success() {
+        let output = run_cmd_timeout(
+            "/usr/sbin/diskutil",
+            &["eject", canonical_str.as_ref()],
+            Duration::from_secs(15),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("执行推出磁盘失败: {e}")))?;
+        if !output.success() {
             return Err(GuardError::ProbeFailed(format!(
                 "未能推出「{vol_name}」，请先关闭占用该磁盘的应用或文件"
             )));
@@ -556,43 +564,49 @@ impl MacOsPlatform {
 
     pub(super) fn toggle_file_extensions_impl(&self, show: bool) -> GuardResult<bool> {
         let val = if show { "true" } else { "false" };
-        let status = Command::new("/usr/bin/defaults")
-            .args([
+        let out = run_cmd_timeout(
+            "/usr/bin/defaults",
+            &[
                 "write",
                 "NSGlobalDomain",
                 "AppleShowAllExtensions",
                 "-bool",
                 val,
-            ])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换文件扩展名显示失败: {e}")))?;
-        if !status.success() {
+            ],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换文件扩展名显示失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed(
                 "写入系统扩展名配置失败".to_string(),
             ));
         }
-        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        let _ = run_cmd_timeout("/usr/bin/killall", &["Finder"], Duration::from_secs(5));
         Ok(show)
     }
 
     pub(super) fn toggle_screenshot_shadow_impl(&self, disable_shadow: bool) -> GuardResult<bool> {
         let val = if disable_shadow { "true" } else { "false" };
-        let status = Command::new("/usr/bin/defaults")
-            .args([
+        let out = run_cmd_timeout(
+            "/usr/bin/defaults",
+            &[
                 "write",
                 "com.apple.screencapture",
                 "disable-shadow",
                 "-bool",
                 val,
-            ])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换截图阴影失败: {e}")))?;
-        if !status.success() {
+            ],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换截图阴影失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("写入截图阴影配置失败".to_string()));
         }
-        let _ = Command::new("/usr/bin/killall")
-            .arg("SystemUIServer")
-            .status();
+        let _ = run_cmd_timeout(
+            "/usr/bin/killall",
+            &["SystemUIServer"],
+            Duration::from_secs(5),
+        );
         Ok(disable_shadow)
     }
 
@@ -605,11 +619,13 @@ impl MacOsPlatform {
             ));
         }
         let power = if enabled { "on" } else { "off" };
-        let status = Command::new("/usr/sbin/networksetup")
-            .args(["-setairportpower", &dev, power])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换 Wi-Fi 状态失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/sbin/networksetup",
+            &["-setairportpower", &dev, power],
+            Duration::from_secs(8),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换 Wi-Fi 状态失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("未能切换 Wi-Fi 开关".to_string()));
         }
         Ok(enabled)
@@ -629,11 +645,9 @@ impl MacOsPlatform {
                 )))
             }
         };
-        let status = Command::new("/usr/bin/open")
-            .arg(uri)
-            .status()
+        let out = run_cmd_timeout("/usr/bin/open", &[uri], Duration::from_secs(5))
             .map_err(|e| GuardError::ProbeFailed(format!("打开系统设置失败: {e}")))?;
-        if !status.success() {
+        if !out.success() {
             return Err(GuardError::ProbeFailed("未能打开对应系统设置".to_string()));
         }
         Ok(())
@@ -674,17 +688,23 @@ impl MacOsPlatform {
         let domain_target = format!("gui/{uid}");
 
         if legacy_plist.exists() {
-            let _ = Command::new("/bin/launchctl")
-                .args(["bootout", &domain_target, &legacy_plist.to_string_lossy()])
-                .status();
+            let legacy_str = legacy_plist.to_string_lossy();
+            let _ = run_cmd_timeout(
+                "/bin/launchctl",
+                &["bootout", &domain_target, legacy_str.as_ref()],
+                Duration::from_secs(5),
+            );
             let _ = fs::remove_file(&legacy_plist);
         }
 
         if !enabled {
             if plist_path.exists() {
-                let _ = Command::new("/bin/launchctl")
-                    .args(["bootout", &domain_target, &plist_path.to_string_lossy()])
-                    .status();
+                let plist_str = plist_path.to_string_lossy();
+                let _ = run_cmd_timeout(
+                    "/bin/launchctl",
+                    &["bootout", &domain_target, plist_str.as_ref()],
+                    Duration::from_secs(5),
+                );
                 fs::remove_file(&plist_path)?;
             }
             return Ok(false);
@@ -693,6 +713,11 @@ impl MacOsPlatform {
         let exe_path = std::env::current_exe()
             .map_err(|e| GuardError::ProbeFailed(format!("无法定位当前程序路径: {e}")))?;
         let exe_str = exe_path.to_string_lossy();
+        if exe_str.contains("/target/debug/") || exe_str.starts_with("/Volumes/") {
+            return Err(GuardError::InvalidInput(
+                "请先将 MarkGuard.app 移入「应用程序」目录后再开启登录自启".to_string(),
+            ));
+        }
         let escaped_exe = exe_str
             .replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -719,6 +744,12 @@ impl MacOsPlatform {
 </plist>\n"
         );
         fs::write(&plist_path, plist_xml)?;
+        let plist_str = plist_path.to_string_lossy();
+        let _ = run_cmd_timeout(
+            "/bin/launchctl",
+            &["bootstrap", &domain_target, plist_str.as_ref()],
+            Duration::from_secs(5),
+        );
         Ok(true)
     }
 
@@ -746,13 +777,14 @@ impl MacOsPlatform {
                 "安全限制：仅允许启动系统或用户应用目录下的程序".to_string(),
             ));
         }
-        let status = Command::new("/usr/bin/open")
-            .args(["-a", &canonical.to_string_lossy()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("启动应用失败: {e}")))?;
-        if status.success() {
+        let canonical_str = canonical.to_string_lossy();
+        let out = run_cmd_timeout(
+            "/usr/bin/open",
+            &["-a", canonical_str.as_ref()],
+            Duration::from_secs(8),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("启动应用失败: {e}")))?;
+        if out.success() {
             Ok(())
         } else {
             Err(GuardError::ProbeFailed("未能启动目标应用".to_string()))
@@ -761,29 +793,33 @@ impl MacOsPlatform {
 
     pub(super) fn toggle_finder_pathbar_impl(&self, show: bool) -> GuardResult<bool> {
         let val = if show { "true" } else { "false" };
-        let status = Command::new("/usr/bin/defaults")
-            .args(["write", "com.apple.finder", "ShowPathbar", "-bool", val])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换访达路径栏失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/bin/defaults",
+            &["write", "com.apple.finder", "ShowPathbar", "-bool", val],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换访达路径栏失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed(
                 "写入访达路径栏配置失败".to_string(),
             ));
         }
-        let _ = Command::new("/usr/bin/killall").arg("Finder").status();
+        let _ = run_cmd_timeout("/usr/bin/killall", &["Finder"], Duration::from_secs(5));
         Ok(show)
     }
 
     pub(super) fn toggle_dock_autohide_impl(&self, autohide: bool) -> GuardResult<bool> {
         let val = if autohide { "true" } else { "false" };
-        let status = Command::new("/usr/bin/defaults")
-            .args(["write", "com.apple.dock", "autohide", "-bool", val])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换程序坞自动隐藏失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/bin/defaults",
+            &["write", "com.apple.dock", "autohide", "-bool", val],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换程序坞自动隐藏失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("写入程序坞配置失败".to_string()));
         }
-        let _ = Command::new("/usr/bin/killall").arg("Dock").status();
+        let _ = run_cmd_timeout("/usr/bin/killall", &["Dock"], Duration::from_secs(5));
         Ok(autohide)
     }
 
@@ -817,13 +853,13 @@ impl MacOsPlatform {
         } else {
             "set volume without output muted"
         };
-        let status = Command::new("/usr/bin/osascript")
-            .args(["-e", script])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("切换系统静音失败: {e}")))?;
-        if !status.success() {
+        let out = run_cmd_timeout(
+            "/usr/bin/osascript",
+            &["-e", script],
+            Duration::from_secs(5),
+        )
+        .map_err(|e| GuardError::ProbeFailed(format!("切换系统静音失败: {e}")))?;
+        if !out.success() {
             return Err(GuardError::ProbeFailed("未能修改系统静音状态".to_string()));
         }
         if let Ok(mut cache) = self.muted_cache.lock() {
@@ -833,10 +869,9 @@ impl MacOsPlatform {
     }
 
     pub(super) fn strip_clipboard_formatting_impl(&self) -> GuardResult<usize> {
-        let out = Command::new("/usr/bin/pbpaste")
-            .output()
+        let out = run_cmd_timeout("/usr/bin/pbpaste", &[], Duration::from_secs(5))
             .map_err(|e| GuardError::ProbeFailed(format!("读取剪贴板失败: {e}")))?;
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let text = out.stdout;
         if text.is_empty() {
             return Ok(0);
         }
@@ -858,8 +893,9 @@ impl MacOsPlatform {
 }
 
 pub(super) fn send_desktop_notification(title: &str, body: &str) {
-    let _ = Command::new("/usr/bin/osascript")
-        .args([
+    let _ = spawn_detached(
+        "/usr/bin/osascript",
+        &[
             "-e",
             "on run argv",
             "-e",
@@ -869,10 +905,8 @@ pub(super) fn send_desktop_notification(title: &str, body: &str) {
             "--",
             title,
             body,
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        ],
+    );
 }
 
 fn parse_macos_battery(ioreg_output: &str, therm_output: &str) -> BatteryPowerSnapshot {

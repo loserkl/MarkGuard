@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod checkup;
+pub mod service_ctl;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -27,6 +28,7 @@ use crate::domain::models::{
 use crate::domain::safety::{
     assess_connection_risk, is_protected_process, validate_loopback_controller_url,
 };
+use crate::domain::service::{AutostartState, ManagedService, RunState, ServiceGroup};
 use crate::geoip::identify_remote_ip;
 use crate::platform::{create_platform_probe, ClamshellDisplayState, PlatformProbe};
 use crate::quarantine::QuarantineVault;
@@ -123,6 +125,13 @@ fn decide_clamshell_sleep_action(
     ClamshellSleepDecision::Noop
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TrayPinnedService {
+    pub id: String,
+    pub display_name: String,
+    pub running: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct TrayVitals {
     pub show_menubar_metrics: bool,
@@ -143,6 +152,7 @@ pub struct TrayVitals {
     pub net_vpn_line: Option<String>,
     pub dev_port_count: usize,
     pub port_conflict_count: usize,
+    pub pinned_services: Vec<TrayPinnedService>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +184,7 @@ struct TrayNetSummaryCache {
 }
 
 type DockerPortsCacheEntry = (Instant, (bool, Vec<DockerPortMapping>));
+type ServiceStateSample = (crate::domain::service::RunState, Option<u64>, Instant);
 
 pub struct GuardServices {
     pub db: Arc<GuardDb>,
@@ -185,10 +196,14 @@ pub struct GuardServices {
     ports_cache: Mutex<Option<(Instant, Vec<ListeningPort>)>>,
     sleep_cache: Mutex<Option<(Instant, Vec<SleepAssertion>)>>,
     startup_cache: Mutex<Option<(Instant, Vec<StartupItem>)>>,
+    pub(crate) services_cache: Mutex<Option<(Instant, Vec<ManagedService>)>>,
+    pub(crate) services_probe_lock: Mutex<()>,
+    diagnostics_cache: Mutex<Option<(Instant, SelfDiagnostics)>>,
     net_xray_cache: Mutex<Option<(Instant, NetXraySnapshot)>>,
     docker_ports_cache: Mutex<Option<DockerPortsCacheEntry>>,
     tray_net_cache: Mutex<Option<(Instant, TrayNetSummaryCache)>>,
     last_net_baseline: Mutex<Option<NetBaselineState>>,
+    last_service_states: Mutex<HashMap<String, ServiceStateSample>>,
     alert_cooldowns: Mutex<HashMap<String, Instant>>,
     window_visible: AtomicBool,
     clamshell_enabled: AtomicBool,
@@ -199,7 +214,13 @@ fn migrate_legacy_data_dir(home: &Path) -> PathBuf {
     let new_dir = home.join(".markguard");
     let legacy_dir = home.join(".mavltguard");
     if !new_dir.exists() && legacy_dir.exists() {
-        let _ = fs::rename(&legacy_dir, &new_dir);
+        if let Err(err) = fs::rename(&legacy_dir, &new_dir) {
+            tracing::warn!(
+                "迁移旧版数据目录失败 ({} -> {}): {err}",
+                legacy_dir.display(),
+                new_dir.display()
+            );
+        }
     }
     let active_dir = if new_dir.exists() {
         new_dir
@@ -224,14 +245,28 @@ fn migrate_legacy_data_dir(home: &Path) -> PathBuf {
 
 impl GuardServices {
     pub fn initialize() -> GuardResult<Self> {
-        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let home = dirs::home_dir().ok_or_else(|| {
+            GuardError::ProbeFailed("无法定位当前用户主目录，无法初始化本地数据库".to_string())
+        })?;
         let base_dir = migrate_legacy_data_dir(&home);
         let db = Arc::new(GuardDb::open(base_dir.join("markguard.db"))?);
         let quarantine = Arc::new(QuarantineVault::new(base_dir.join("quarantine"))?);
         let platform = Arc::new(create_platform_probe());
-        let initial_clamshell = platform.is_clamshell_keep_awake_active();
+        let services = Self::with_dependencies(db, quarantine, platform);
+        if services.is_clamshell_keep_awake_enabled() {
+            // Restore system keep-awake assertion immediately if clamshell mode was already on.
+            let _ = services.set_keep_awake(true, None, Some("system"));
+        }
+        Ok(services)
+    }
 
-        let services = Self {
+    pub fn with_dependencies(
+        db: Arc<GuardDb>,
+        quarantine: Arc<QuarantineVault>,
+        platform: Arc<Box<dyn PlatformProbe>>,
+    ) -> Self {
+        let initial_clamshell = platform.is_clamshell_keep_awake_active();
+        Self {
             db,
             quarantine,
             platform,
@@ -245,20 +280,19 @@ impl GuardServices {
             ports_cache: Mutex::new(None),
             sleep_cache: Mutex::new(None),
             startup_cache: Mutex::new(None),
+            services_cache: Mutex::new(None),
+            services_probe_lock: Mutex::new(()),
+            diagnostics_cache: Mutex::new(None),
             net_xray_cache: Mutex::new(None),
             docker_ports_cache: Mutex::new(None),
             tray_net_cache: Mutex::new(None),
             last_net_baseline: Mutex::new(None),
+            last_service_states: Mutex::new(HashMap::new()),
             alert_cooldowns: Mutex::new(HashMap::new()),
             window_visible: AtomicBool::new(true),
             clamshell_enabled: AtomicBool::new(initial_clamshell),
             clamshell_tracker: Mutex::new(ClamshellGuardTracker::default()),
-        };
-        if initial_clamshell {
-            // Restore system keep-awake assertion immediately if clamshell mode was already on.
-            let _ = services.set_keep_awake(true, None, Some("system"));
         }
-        Ok(services)
     }
 
     pub fn is_clamshell_keep_awake_enabled(&self) -> bool {
@@ -334,6 +368,41 @@ impl GuardServices {
         if let Ok(mut c) = self.startup_cache.lock() {
             *c = None;
         }
+        if let Ok(mut c) = self.services_cache.lock() {
+            *c = None;
+        }
+    }
+
+    pub fn invalidate_all_service_related_caches(&self) {
+        self.invalidate_startup_cache();
+        self.invalidate_process_cache();
+        if let Ok(mut c) = self.ports_cache.lock() {
+            *c = None;
+        }
+        if let Ok(mut c) = self.net_xray_cache.lock() {
+            *c = None;
+        }
+        if let Ok(mut c) = self.diagnostics_cache.lock() {
+            *c = None;
+        }
+    }
+
+    /// Cleanly tears down child keep-awake processes and clamshell sleep override on app exit.
+    pub fn shutdown_cleanup(&self) {
+        if let Ok(mut state) = self.keep_awake.lock() {
+            if let Some(mut child) = state.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            state.expires_at = None;
+            state.mode = "off".to_string();
+        }
+        if self.clamshell_enabled.swap(false, Ordering::SeqCst) {
+            if let Ok(mut tracker) = self.clamshell_tracker.lock() {
+                *tracker = ClamshellGuardTracker::default();
+            }
+            let _ = self.platform.set_clamshell_keep_awake(false);
+        }
     }
 
     pub(crate) fn cached_processes(&self, max_age_secs: u64) -> GuardResult<Vec<ProcessEntry>> {
@@ -352,48 +421,75 @@ impl GuardServices {
     }
 
     pub(crate) fn cached_listening_ports(&self, max_age_secs: u64) -> Vec<ListeningPort> {
+        let mut stale: Option<Vec<ListeningPort>> = None;
         if let Ok(c) = self.ports_cache.lock() {
             if let Some((at, ref list)) = *c {
                 if at.elapsed() < Duration::from_secs(max_age_secs) {
                     return list.clone();
                 }
+                stale = Some(list.clone());
             }
         }
-        let fresh = self.platform.list_listening_ports().unwrap_or_default();
-        if let Ok(mut c) = self.ports_cache.lock() {
-            *c = Some((Instant::now(), fresh.clone()));
+        match self.platform.list_listening_ports() {
+            Ok(fresh) => {
+                if let Ok(mut c) = self.ports_cache.lock() {
+                    *c = Some((Instant::now(), fresh.clone()));
+                }
+                fresh
+            }
+            Err(err) => {
+                tracing::warn!("采集监听端口失败，保留上次缓存: {err}");
+                stale.unwrap_or_default()
+            }
         }
-        fresh
     }
 
     pub(crate) fn cached_sleep_assertions(&self, max_age_secs: u64) -> Vec<SleepAssertion> {
+        let mut stale: Option<Vec<SleepAssertion>> = None;
         if let Ok(c) = self.sleep_cache.lock() {
             if let Some((at, ref list)) = *c {
                 if at.elapsed() < Duration::from_secs(max_age_secs) {
                     return list.clone();
                 }
+                stale = Some(list.clone());
             }
         }
-        let fresh = self.platform.list_sleep_assertions().unwrap_or_default();
-        if let Ok(mut c) = self.sleep_cache.lock() {
-            *c = Some((Instant::now(), fresh.clone()));
+        match self.platform.list_sleep_assertions() {
+            Ok(fresh) => {
+                if let Ok(mut c) = self.sleep_cache.lock() {
+                    *c = Some((Instant::now(), fresh.clone()));
+                }
+                fresh
+            }
+            Err(err) => {
+                tracing::warn!("采集防休眠声明失败，保留上次缓存: {err}");
+                stale.unwrap_or_default()
+            }
         }
-        fresh
     }
 
     pub(crate) fn cached_startup_items(&self, max_age_secs: u64) -> Vec<StartupItem> {
+        let mut stale: Option<Vec<StartupItem>> = None;
         if let Ok(c) = self.startup_cache.lock() {
             if let Some((at, ref list)) = *c {
                 if at.elapsed() < Duration::from_secs(max_age_secs) {
                     return list.clone();
                 }
+                stale = Some(list.clone());
             }
         }
-        let fresh = self.platform.list_startup_items().unwrap_or_default();
-        if let Ok(mut c) = self.startup_cache.lock() {
-            *c = Some((Instant::now(), fresh.clone()));
+        match self.platform.list_startup_items() {
+            Ok(fresh) => {
+                if let Ok(mut c) = self.startup_cache.lock() {
+                    *c = Some((Instant::now(), fresh.clone()));
+                }
+                fresh
+            }
+            Err(err) => {
+                tracing::warn!("采集开机启动项失败，保留上次缓存: {err}");
+                stale.unwrap_or_default()
+            }
         }
-        fresh
     }
 
     pub fn get_overview(&self) -> GuardResult<SystemOverview> {
@@ -401,8 +497,6 @@ impl GuardServices {
         let processes = self.cached_processes(2)?;
         let ports = self.cached_listening_ports(3);
         let sleep_assertions = self.cached_sleep_assertions(4);
-        // Low-power: reuse cached startup inventory for 30s on live ticks (no repeated codesign/launchctl)
-        let startups = self.cached_startup_items(30);
 
         let sleep_pids: HashSet<u32> = sleep_assertions.iter().map(|s| s.pid).collect();
         let groups = group_processes_by_app(processes.clone(), &sleep_pids);
@@ -411,7 +505,38 @@ impl GuardServices {
             .iter()
             .filter(|p| matches!(p.risk, RiskLevel::Warn | RiskLevel::Danger))
             .count();
-        let orphan_startup_count = startups.iter().filter(|s| s.is_orphan).count();
+        // Reuse unified service inventory to avoid duplicating launchd/registry probing on cold cache
+        let (
+            startup_item_count,
+            orphan_startup_count,
+            running_service_count,
+            enabled_autostart_count,
+        ) = if let Ok(svcs) = service_ctl::list_services(self, false) {
+            let total = svcs.len();
+            let orphans = svcs.iter().filter(|s| s.is_orphan).count();
+            let running = svcs
+                .iter()
+                .filter(|s| !s.is_protected && matches!(s.run_state, RunState::Running))
+                .count();
+            let enabled = svcs
+                .iter()
+                .filter(|s| {
+                    !s.is_protected
+                        && matches!(
+                            s.autostart,
+                            AutostartState::Enabled | AutostartState::Delayed
+                        )
+                })
+                .count();
+            (total, orphans, running, enabled)
+        } else {
+            let startups = self.cached_startup_items(30);
+            let total = startups.len();
+            let orphans = startups.iter().filter(|s| s.is_orphan).count();
+            let running = startups.iter().filter(|s| s.running).count();
+            let enabled = startups.iter().filter(|s| s.enabled).count();
+            (total, orphans, running, enabled)
+        };
 
         let (up_bps, down_bps) = self
             .net_tracker
@@ -451,8 +576,10 @@ impl GuardServices {
             app_group_count: groups.len(),
             listening_port_count: ports.len(),
             exposed_port_count,
-            startup_item_count: startups.len(),
+            startup_item_count,
             orphan_startup_count,
+            running_service_count,
+            enabled_autostart_count,
             upload_bytes_per_sec: up_bps,
             download_bytes_per_sec: down_bps,
             sleep_blocker_count: sleep_assertions.len(),
@@ -470,8 +597,9 @@ impl GuardServices {
     }
 
     pub fn get_processes_and_ports(&self) -> GuardResult<ProcessesAndPortsSnapshot> {
-        let processes = self.cached_processes(2)?;
-        let ports = self.cached_listening_ports(3);
+        let mut processes = self.cached_processes(2)?;
+        let mut ports = self.cached_listening_ports(3);
+        service_ctl::annotate_processes_and_ports(self, &mut processes, &mut ports);
         let sleep_assertions = self.cached_sleep_assertions(4);
         let sleep_pids: HashSet<u32> = sleep_assertions.iter().map(|s| s.pid).collect();
         let groups = group_processes_by_app(processes, &sleep_pids);
@@ -501,148 +629,168 @@ impl GuardServices {
         let today = Local::now().format("%Y-%m-%d").to_string();
         let now = Instant::now();
 
-        let mut tracker = self
-            .net_tracker
-            .lock()
-            .map_err(|_| GuardError::LockPoisoned("网络速率锁已损坏".to_string()))?;
-
-        let elapsed_secs = tracker
-            .last_sample_at
-            .map(|t| now.duration_since(t).as_secs_f64().max(0.5))
-            .unwrap_or(1.0);
-
-        let mut next_pid_bytes: HashMap<u32, (u64, u64)> = HashMap::new();
         let mut grouped: BTreeMap<String, NetworkAppSummary> = BTreeMap::new();
         let mut total_up_bps = 0u64;
         let mut total_down_bps = 0u64;
         let mut public_conn_count = 0usize;
         let mut proxy_conn_count = 0usize;
 
-        for np in raw.processes {
-            next_pid_bytes.insert(np.pid, (np.bytes_in, np.bytes_out));
-            let (delta_in, delta_out) =
-                if let Some(&(prev_in, prev_out)) = tracker.prev_pid_bytes.get(&np.pid) {
-                    (
-                        np.bytes_in.saturating_sub(prev_in),
-                        np.bytes_out.saturating_sub(prev_out),
-                    )
-                } else {
-                    (0, 0)
-                };
+        let mut pending_deltas: HashMap<String, (u64, u64)> = HashMap::new();
+        {
+            let mut tracker = self
+                .net_tracker
+                .lock()
+                .map_err(|_| GuardError::LockPoisoned("网络速率锁已损坏".to_string()))?;
 
-            let down_bps = (delta_in as f64 / elapsed_secs) as u64;
-            let up_bps = (delta_out as f64 / elapsed_secs) as u64;
-            total_down_bps = total_down_bps.saturating_add(down_bps);
-            total_up_bps = total_up_bps.saturating_add(up_bps);
+            let elapsed_secs = tracker
+                .last_sample_at
+                .map(|t| now.duration_since(t).as_secs_f64().max(0.5))
+                .unwrap_or(1.0);
 
-            let (app_key, display_name) =
-                if let Some((bpath, bname)) = extract_app_bundle(&np.exe_path) {
-                    (format!("app:{}", bpath.to_ascii_lowercase()), bname)
-                } else {
-                    (
-                        format!("bin:{}", np.name.to_ascii_lowercase()),
-                        np.name.clone(),
-                    )
-                };
+            let mut next_pid_bytes: HashMap<u32, (u64, u64)> = HashMap::new();
 
-            let is_prot = is_protected_process(np.pid, &np.name, &np.exe_path);
+            for np in raw.processes {
+                next_pid_bytes.insert(np.pid, (np.bytes_in, np.bytes_out));
+                let (delta_in, delta_out) =
+                    if let Some(&(prev_in, prev_out)) = tracker.prev_pid_bytes.get(&np.pid) {
+                        (
+                            np.bytes_in.saturating_sub(prev_in),
+                            np.bytes_out.saturating_sub(prev_out),
+                        )
+                    } else {
+                        (0, 0)
+                    };
 
-            let mut conns: Vec<NetworkConnection> = Vec::new();
-            for sock in np.sockets {
-                if sock.remote_addr == "*:*" || sock.remote_addr == "*.*" {
+                let down_bps = (delta_in as f64 / elapsed_secs) as u64;
+                let up_bps = (delta_out as f64 / elapsed_secs) as u64;
+                total_down_bps = total_down_bps.saturating_add(down_bps);
+                total_up_bps = total_up_bps.saturating_add(up_bps);
+
+                let (app_key, display_name) =
+                    if let Some((bpath, bname)) = extract_app_bundle(&np.exe_path) {
+                        (format!("app:{}", bpath.to_ascii_lowercase()), bname)
+                    } else {
+                        (
+                            format!("bin:{}", np.name.to_ascii_lowercase()),
+                            np.name.clone(),
+                        )
+                    };
+
+                let is_prot = is_protected_process(np.pid, &np.name, &np.exe_path);
+
+                let mut conns: Vec<NetworkConnection> = Vec::new();
+                for sock in np.sockets {
+                    if sock.remote_addr == "*:*" || sock.remote_addr == "*.*" {
+                        continue;
+                    }
+                    let (remote_ip, remote_port) = split_remote(&sock.remote_addr);
+                    let (ip_scope, provider_label) = identify_remote_ip(&remote_ip);
+                    if ip_scope == IpScope::Public {
+                        public_conn_count += 1;
+                    } else if ip_scope == IpScope::FakeIpProxy {
+                        proxy_conn_count += 1;
+                    }
+                    let (risk, risk_reason) = assess_connection_risk(
+                        ip_scope,
+                        remote_port,
+                        sock.bytes_out,
+                        &provider_label,
+                    );
+
+                    conns.push(NetworkConnection {
+                        protocol: sock.protocol,
+                        local_addr: sock.local_addr,
+                        remote_addr: sock.remote_addr,
+                        remote_ip,
+                        remote_port,
+                        ip_scope,
+                        provider_label,
+                        bytes_in: sock.bytes_in,
+                        bytes_out: sock.bytes_out,
+                        risk,
+                        risk_reason,
+                    });
+                }
+
+                // Skip completely idle processes with zero remote connections and zero bytes
+                if conns.is_empty() && np.bytes_in == 0 && np.bytes_out == 0 {
                     continue;
                 }
-                let (remote_ip, remote_port) = split_remote(&sock.remote_addr);
-                let (ip_scope, provider_label) = identify_remote_ip(&remote_ip);
-                if ip_scope == IpScope::Public {
-                    public_conn_count += 1;
-                } else if ip_scope == IpScope::FakeIpProxy {
-                    proxy_conn_count += 1;
+
+                let entry = grouped
+                    .entry(app_key.clone())
+                    .or_insert_with(|| NetworkAppSummary {
+                        app_key: app_key.clone(),
+                        display_name,
+                        exe_path: np.exe_path.clone(),
+                        pids: Vec::new(),
+                        is_protected: false,
+                        has_public_connections: false,
+                        has_proxy_connections: false,
+                        bytes_in_total: 0,
+                        bytes_out_total: 0,
+                        upload_bytes_per_sec: 0,
+                        download_bytes_per_sec: 0,
+                        today_upload_bytes: 0,
+                        today_download_bytes: 0,
+                        risk: RiskLevel::Safe,
+                        risk_reason: "正常通信".to_string(),
+                        connections: Vec::new(),
+                    });
+
+                if !entry.pids.contains(&np.pid) {
+                    entry.pids.push(np.pid);
                 }
-                let (risk, risk_reason) =
-                    assess_connection_risk(ip_scope, remote_port, sock.bytes_out, &provider_label);
+                if entry.exe_path.is_empty() && !np.exe_path.is_empty() {
+                    entry.exe_path = np.exe_path.clone();
+                }
+                entry.is_protected |= is_prot;
+                entry.bytes_in_total = entry.bytes_in_total.saturating_add(np.bytes_in);
+                entry.bytes_out_total = entry.bytes_out_total.saturating_add(np.bytes_out);
+                entry.upload_bytes_per_sec = entry.upload_bytes_per_sec.saturating_add(up_bps);
+                entry.download_bytes_per_sec =
+                    entry.download_bytes_per_sec.saturating_add(down_bps);
 
-                conns.push(NetworkConnection {
-                    protocol: sock.protocol,
-                    local_addr: sock.local_addr,
-                    remote_addr: sock.remote_addr,
-                    remote_ip,
-                    remote_port,
-                    ip_scope,
-                    provider_label,
-                    bytes_in: sock.bytes_in,
-                    bytes_out: sock.bytes_out,
-                    risk,
-                    risk_reason,
-                });
-            }
+                if delta_in > 0 || delta_out > 0 {
+                    let d = pending_deltas.entry(app_key.clone()).or_insert((0, 0));
+                    d.0 = d.0.saturating_add(delta_in);
+                    d.1 = d.1.saturating_add(delta_out);
+                }
 
-            // Skip completely idle processes with zero remote connections and zero bytes
-            if conns.is_empty() && np.bytes_in == 0 && np.bytes_out == 0 {
-                continue;
-            }
-
-            let entry = grouped
-                .entry(app_key.clone())
-                .or_insert_with(|| NetworkAppSummary {
-                    app_key: app_key.clone(),
-                    display_name,
-                    exe_path: np.exe_path.clone(),
-                    pids: Vec::new(),
-                    is_protected: false,
-                    has_public_connections: false,
-                    has_proxy_connections: false,
-                    bytes_in_total: 0,
-                    bytes_out_total: 0,
-                    upload_bytes_per_sec: 0,
-                    download_bytes_per_sec: 0,
-                    today_upload_bytes: 0,
-                    today_download_bytes: 0,
-                    risk: RiskLevel::Safe,
-                    risk_reason: "正常通信".to_string(),
-                    connections: Vec::new(),
-                });
-
-            if !entry.pids.contains(&np.pid) {
-                entry.pids.push(np.pid);
-            }
-            if entry.exe_path.is_empty() && !np.exe_path.is_empty() {
-                entry.exe_path = np.exe_path.clone();
-            }
-            entry.is_protected |= is_prot;
-            entry.bytes_in_total = entry.bytes_in_total.saturating_add(np.bytes_in);
-            entry.bytes_out_total = entry.bytes_out_total.saturating_add(np.bytes_out);
-            entry.upload_bytes_per_sec = entry.upload_bytes_per_sec.saturating_add(up_bps);
-            entry.download_bytes_per_sec = entry.download_bytes_per_sec.saturating_add(down_bps);
-
-            if delta_in > 0 || delta_out > 0 {
-                if let Ok((day_in, day_out)) = self
-                    .db
-                    .add_daily_network_delta(&today, &app_key, delta_in, delta_out)
-                {
-                    entry.today_download_bytes = day_in;
-                    entry.today_upload_bytes = day_out;
+                for c in conns {
+                    if c.ip_scope == IpScope::Public {
+                        entry.has_public_connections = true;
+                    } else if c.ip_scope == IpScope::FakeIpProxy {
+                        entry.has_proxy_connections = true;
+                    }
+                    if risk_rank(c.risk) > risk_rank(entry.risk) {
+                        entry.risk = c.risk;
+                        entry.risk_reason = c.risk_reason.clone();
+                    }
+                    entry.connections.push(c);
                 }
             }
 
-            for c in conns {
-                if c.ip_scope == IpScope::Public {
-                    entry.has_public_connections = true;
-                } else if c.ip_scope == IpScope::FakeIpProxy {
-                    entry.has_proxy_connections = true;
+            tracker.last_sample_at = Some(now);
+            tracker.prev_pid_bytes = next_pid_bytes;
+            tracker.last_total_up_bps = total_up_bps;
+            tracker.last_total_down_bps = total_down_bps;
+        } // Drop `net_tracker` mutex BEFORE any SQLite / subprocess / notification IO (audit B5)!
+
+        if !pending_deltas.is_empty() {
+            let batch: Vec<(String, u64, u64)> = pending_deltas
+                .into_iter()
+                .map(|(k, (din, dout))| (k, din, dout))
+                .collect();
+            if let Ok(totals) = self.db.add_daily_network_deltas_batch(&today, &batch) {
+                for (app_key, (day_in, day_out)) in totals {
+                    if let Some(entry) = grouped.get_mut(&app_key) {
+                        entry.today_download_bytes = day_in;
+                        entry.today_upload_bytes = day_out;
+                    }
                 }
-                if risk_rank(c.risk) > risk_rank(entry.risk) {
-                    entry.risk = c.risk;
-                    entry.risk_reason = c.risk_reason.clone();
-                }
-                entry.connections.push(c);
             }
         }
-
-        tracker.last_sample_at = Some(now);
-        tracker.prev_pid_bytes = next_pid_bytes;
-        tracker.last_total_up_bps = total_up_bps;
-        tracker.last_total_down_bps = total_down_bps;
 
         let mut apps: Vec<NetworkAppSummary> = grouped.into_values().collect();
         // Sort by live upload+download rate, then total traffic descending
@@ -743,55 +891,76 @@ impl GuardServices {
         let mut new_events = 0usize;
 
         if prefs.sentinel_enabled {
-            let baseline = self.db.load_startup_baseline()?;
-            let is_first_seed = baseline.is_empty();
-            let current_items = self.platform.list_startup_items()?;
-            let trusted: HashSet<&str> = prefs.trusted_labels.iter().map(String::as_str).collect();
+            match (
+                self.db.load_startup_baseline(),
+                self.platform.list_startup_items(),
+            ) {
+                (Ok(baseline), Ok(current_items)) => {
+                    let is_first_seed = baseline.is_empty();
+                    let trusted: HashSet<&str> =
+                        prefs.trusted_labels.iter().map(String::as_str).collect();
 
-            for item in &current_items {
-                if !is_first_seed && !trusted.contains(item.label.as_str()) {
-                    if let Some(prev_hash) = baseline.get(&item.id) {
-                        if !item.content_hash.is_empty() && prev_hash != &item.content_hash {
-                            let event = SentinelEvent {
-                                id: Uuid::new_v4().to_string(),
-                                event_type: "modified_startup_item".to_string(),
-                                severity: RiskLevel::Danger,
-                                title: format!("启动项内容变更：{}", item.display_name),
-                                detail: format!(
-                                    "路径 {} 的哈希已与基线不一致，可能被软件静默修改了启动参数或执行文件。",
-                                    item.plist_or_source_path
-                                ),
-                                target_id: Some(item.id.clone()),
-                                created_at: Utc::now().to_rfc3339(),
-                                dismissed: false,
-                            };
-                            self.emit_sentinel_event(&prefs, &event)?;
-                            new_events += 1;
+                    for item in &current_items {
+                        if !is_first_seed && !trusted.contains(item.label.as_str()) {
+                            if let Some(prev_hash) = baseline.get(&item.id) {
+                                if !item.content_hash.is_empty() && prev_hash != &item.content_hash
+                                {
+                                    let event = SentinelEvent {
+                                        id: Uuid::new_v4().to_string(),
+                                        event_type: "modified_startup_item".to_string(),
+                                        severity: RiskLevel::Danger,
+                                        title: format!("启动项内容变更：{}", item.display_name),
+                                        detail: format!(
+                                            "路径 {} 的哈希已与基线不一致，可能被软件静默修改了启动参数或执行文件。",
+                                            item.plist_or_source_path
+                                        ),
+                                        target_id: Some(item.id.clone()),
+                                        created_at: Utc::now().to_rfc3339(),
+                                        dismissed: false,
+                                    };
+                                    if self.emit_sentinel_event(&prefs, &event).is_ok() {
+                                        new_events += 1;
+                                    }
+                                }
+                            } else {
+                                let event = SentinelEvent {
+                                    id: Uuid::new_v4().to_string(),
+                                    event_type: "new_startup_item".to_string(),
+                                    severity: RiskLevel::Warn,
+                                    title: format!("新增开机启动项：{}", item.display_name),
+                                    detail: format!(
+                                        "路径 {} 新加入了开机启动，如非本人操作，可在「服务与自启」中关闭或隔离。",
+                                        item.plist_or_source_path
+                                    ),
+                                    target_id: Some(item.id.clone()),
+                                    created_at: Utc::now().to_rfc3339(),
+                                    dismissed: false,
+                                };
+                                if self.emit_sentinel_event(&prefs, &event).is_ok() {
+                                    new_events += 1;
+                                }
+                            }
                         }
-                    } else {
-                        let event = SentinelEvent {
-                            id: Uuid::new_v4().to_string(),
-                            event_type: "new_startup_item".to_string(),
-                            severity: RiskLevel::Warn,
-                            title: format!("新增开机启动项：{}", item.display_name),
-                            detail: format!(
-                                "路径 {} 新加入了开机启动，如非本人操作，可在「应用与启动项」中禁用并随时恢复。",
-                                item.plist_or_source_path
-                            ),
-                            target_id: Some(item.id.clone()),
-                            created_at: Utc::now().to_rfc3339(),
-                            dismissed: false,
-                        };
-                        self.emit_sentinel_event(&prefs, &event)?;
-                        new_events += 1;
+                        if let Err(err) = self.db.upsert_startup_snapshot(
+                            &item.id,
+                            &item.label,
+                            &item.plist_or_source_path,
+                            &item.content_hash,
+                        ) {
+                            tracing::warn!("更新启动项基线失败 ({}): {err}", item.id);
+                        }
                     }
                 }
-                self.db.upsert_startup_snapshot(
-                    &item.id,
-                    &item.label,
-                    &item.plist_or_source_path,
-                    &item.content_hash,
-                )?;
+                (Err(err), _) | (_, Err(err)) => {
+                    tracing::warn!("哨兵跳过本轮启动项比对（不阻断其余健康检查）: {err}");
+                }
+            }
+        }
+
+        // Daily bounded SQLite retention cleanup (once per 24h)
+        if self.should_emit_health_alert("db_retention_prune", 24 * 3600) {
+            if let Err(err) = self.db.prune_old_records() {
+                tracing::warn!("SQLite 历史数据定期清理失败: {err}");
             }
         }
 
@@ -808,15 +977,16 @@ impl GuardServices {
             );
         }
 
-        // Quarantine aging reminder (never deletes silently)
+        // Quarantine aging reminder (queries ALL quarantined records, never deletes silently)
         if prefs.quarantine_remind_days > 0 {
-            if let Ok(records) = self.db.list_rollback_records(200) {
+            if let Ok(records) = self.db.list_all_quarantined_records() {
                 let cutoff = Utc::now()
                     - chrono::Duration::days(i64::from(prefs.quarantine_remind_days.clamp(1, 365)));
                 let aged_count = records
                     .iter()
                     .filter(|r| {
                         r.status == RollbackStatus::Quarantined
+                            && !r.quarantine_path.is_empty()
                             && chrono::DateTime::parse_from_rfc3339(&r.created_at)
                                 .map(|dt| dt.with_timezone(&Utc) < cutoff)
                                 .unwrap_or(false)
@@ -986,7 +1156,11 @@ impl GuardServices {
                         created_at: Utc::now().to_rfc3339(),
                         dismissed: false,
                     };
-                    self.db.insert_sentinel_event(&event)?;
+                    if matches!(event.severity, RiskLevel::Danger | RiskLevel::Warn) {
+                        let _ = self.emit_sentinel_event(&prefs, &event);
+                    } else {
+                        let _ = self.db.insert_sentinel_event(&event);
+                    }
                     new_events += 1;
                 }
 
@@ -1006,7 +1180,11 @@ impl GuardServices {
                         created_at: Utc::now().to_rfc3339(),
                         dismissed: false,
                     };
-                    self.db.insert_sentinel_event(&event)?;
+                    if matches!(event.severity, RiskLevel::Danger | RiskLevel::Warn) {
+                        let _ = self.emit_sentinel_event(&prefs, &event);
+                    } else {
+                        let _ = self.db.insert_sentinel_event(&event);
+                    }
                     new_events += 1;
                 }
 
@@ -1030,7 +1208,11 @@ impl GuardServices {
                         created_at: Utc::now().to_rfc3339(),
                         dismissed: false,
                     };
-                    self.db.insert_sentinel_event(&event)?;
+                    if matches!(event.severity, RiskLevel::Danger | RiskLevel::Warn) {
+                        let _ = self.emit_sentinel_event(&prefs, &event);
+                    } else {
+                        let _ = self.db.insert_sentinel_event(&event);
+                    }
                     new_events += 1;
                 }
 
@@ -1056,13 +1238,283 @@ impl GuardServices {
                         created_at: Utc::now().to_rfc3339(),
                         dismissed: false,
                     };
-                    self.db.insert_sentinel_event(&event)?;
+                    if matches!(event.severity, RiskLevel::Danger | RiskLevel::Warn) {
+                        let _ = self.emit_sentinel_event(&prefs, &event);
+                    } else {
+                        let _ = self.db.insert_sentinel_event(&event);
+                    }
                     new_events += 1;
                 }
             }
         }
 
+        // N7: Check persisted service stop timers (accuracy ~±60s per sentinel tick)
+        if let Ok(timers) = self.db.list_service_timers() {
+            let now_utc = Utc::now();
+            for timer in timers {
+                let is_due = chrono::DateTime::parse_from_rfc3339(&timer.deadline_ts)
+                    .map(|dt| dt.with_timezone(&Utc) <= now_utc)
+                    .unwrap_or(false);
+                if is_due {
+                    match service_ctl::service_action(
+                        self,
+                        &timer.service_id,
+                        crate::domain::service::ServiceAction::Stop,
+                        false,
+                        false,
+                    ) {
+                        Ok(outcome) => {
+                            let _ = self.db.delete_service_timer(&timer.service_id);
+                            let event = SentinelEvent {
+                                id: Uuid::new_v4().to_string(),
+                                event_type: "service_timer_stopped".to_string(),
+                                severity: RiskLevel::Info,
+                                title: format!("定时到期：{}", outcome.message),
+                                detail: format!("服务 {} 已按计划自动停止。", timer.label),
+                                target_id: Some(timer.service_id.clone()),
+                                created_at: Utc::now().to_rfc3339(),
+                                dismissed: false,
+                            };
+                            let _ = self.emit_sentinel_event(&prefs, &event);
+                            new_events += 1;
+                        }
+                        Err(err) => {
+                            let _ = self.db.delete_service_timer(&timer.service_id);
+                            tracing::warn!("定时停止服务失败 ({}): {err}", timer.service_id);
+                            let event = SentinelEvent {
+                                id: Uuid::new_v4().to_string(),
+                                event_type: "service_timer_stopped".to_string(),
+                                severity: RiskLevel::Warn,
+                                title: format!("定时停止失败：{}", timer.label),
+                                detail: format!("到期后未能自动停止该服务：{err}"),
+                                target_id: Some(timer.service_id.clone()),
+                                created_at: Utc::now().to_rfc3339(),
+                                dismissed: false,
+                            };
+                            let _ = self.emit_sentinel_event(&prefs, &event);
+                            new_events += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        // N8: Service unexpected-stop & crash-loop sentinel (autostart-enabled non-protected services)
+        if prefs.sentinel_enabled {
+            if let Ok(services) = service_ctl::list_services(self, false) {
+                let now = Instant::now();
+                let mut prev_map = self
+                    .last_service_states
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let mut next_map = HashMap::with_capacity(services.len());
+
+                for svc_item in &services {
+                    let cur_state = svc_item.run_state;
+                    let cur_runs = svc_item.runs;
+                    next_map.insert(svc_item.id.clone(), (cur_state, cur_runs, now));
+
+                    if svc_item.is_protected
+                        || !matches!(
+                            svc_item.autostart,
+                            crate::domain::service::AutostartState::Enabled
+                                | crate::domain::service::AutostartState::Delayed
+                        )
+                    {
+                        continue;
+                    }
+
+                    if let Some((prev_state, prev_runs, prev_at)) = prev_map.remove(&svc_item.id) {
+                        // Use 120s window (>= 2x 60s sentinel interval) so manual user stops never false-alarm
+                        let user_triggered = self.db.has_recent_service_action(&svc_item.id, 120);
+
+                        if prev_state == crate::domain::service::RunState::Running
+                            && matches!(
+                                cur_state,
+                                crate::domain::service::RunState::Stopped
+                                    | crate::domain::service::RunState::Failed
+                            )
+                            && !user_triggered
+                            && self
+                                .should_emit_health_alert(&format!("svc_stop:{}", svc_item.id), 600)
+                        {
+                            let event = SentinelEvent {
+                                id: Uuid::new_v4().to_string(),
+                                event_type: "service_unexpected_stop".to_string(),
+                                severity: RiskLevel::Warn,
+                                title: format!("后台服务异常停止：{}", svc_item.display_name),
+                                detail: format!(
+                                    "已开启自启的服务 {} 从运行中意外退出，可在「服务与自启」查看日志或重启。",
+                                    svc_item.label
+                                ),
+                                target_id: Some(svc_item.id.clone()),
+                                created_at: Utc::now().to_rfc3339(),
+                                dismissed: false,
+                            };
+                            let _ = self.emit_sentinel_event(&prefs, &event);
+                            new_events += 1;
+                        }
+
+                        if let (Some(pr), Some(cr)) = (prev_runs, cur_runs) {
+                            if cr >= pr.saturating_add(5)
+                                && now.saturating_duration_since(prev_at)
+                                    <= Duration::from_secs(300)
+                                && self.should_emit_health_alert(
+                                    &format!("svc_crash_loop:{}", svc_item.id),
+                                    900,
+                                )
+                            {
+                                let delta = cr.saturating_sub(pr);
+                                let event = SentinelEvent {
+                                    id: Uuid::new_v4().to_string(),
+                                    event_type: "service_crash_loop".to_string(),
+                                    severity: RiskLevel::Danger,
+                                    title: format!(
+                                        "后台服务疑似崩溃循环：{}",
+                                        svc_item.display_name
+                                    ),
+                                    detail: format!(
+                                        "服务 {} 在短时间内连续重启 {delta} 次，建议立即查看错误日志或暂时停止。",
+                                        svc_item.label
+                                    ),
+                                    target_id: Some(svc_item.id.clone()),
+                                    created_at: Utc::now().to_rfc3339(),
+                                    dismissed: false,
+                                };
+                                let _ = self.emit_sentinel_event(&prefs, &event);
+                                new_events += 1;
+                            }
+                        }
+                    }
+                }
+
+                if let Ok(mut guard) = self.last_service_states.lock() {
+                    *guard = next_map;
+                }
+            }
+        }
+
         Ok(new_events)
+    }
+
+    pub fn list_login_items(&self) -> GuardResult<Vec<crate::domain::models::LoginItemEntry>> {
+        self.platform.list_login_items()
+    }
+
+    pub fn remove_login_item(&self, name: &str) -> GuardResult<()> {
+        self.platform.remove_login_item(name)
+    }
+
+    /// N12: Generates a local-only, privacy-redacted Markdown diagnostic report (replaces home path & username).
+    pub fn export_diagnostic_report(&self) -> GuardResult<String> {
+        let home_str = dirs::home_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let username = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_default();
+
+        let redact = |input: &str| -> String {
+            let mut s = input.to_string();
+            if !home_str.is_empty() {
+                s = s.replace(&home_str, "~");
+            }
+            if username.len() >= 2 {
+                s = s.replace(&format!("/{username}/"), "/<USER>/");
+                s = s.replace(&format!("\\{username}\\"), "\\<USER>\\");
+            }
+            s
+        };
+
+        let ov = self.get_overview()?;
+        let services = service_ctl::list_services(self, false).unwrap_or_default();
+        let ports = self.cached_listening_ports(5);
+        let events = self.db.list_sentinel_events(50).unwrap_or_default();
+        let cutoff = (Utc::now() - chrono::Duration::days(7)).to_rfc3339();
+        let recent_events: Vec<&SentinelEvent> = events
+            .iter()
+            .filter(|e| e.created_at >= cutoff)
+            .take(25)
+            .collect();
+
+        let mut md = String::new();
+        md.push_str("# MarkGuard 脱敏诊断报告\n\n");
+        md.push_str(&format!("- 生成时间：{}\n", Utc::now().to_rfc3339()));
+        md.push_str(&format!("- 系统：{} {}\n", ov.os_name, ov.os_version));
+        md.push_str(&format!(
+            "- CPU：{:.1}% · 内存：{:.2} GB / {:.2} GB（压力：{}）\n",
+            ov.cpu_percent,
+            ov.memory_used_bytes as f64 / 1_073_741_824.0,
+            ov.memory_total_bytes as f64 / 1_073_741_824.0,
+            ov.memory_pressure_level
+        ));
+        md.push_str(&format!(
+            "- 磁盘可用：{:.2} GB / {:.2} GB\n",
+            ov.disk_available_bytes as f64 / 1_073_741_824.0,
+            ov.disk_total_bytes as f64 / 1_073_741_824.0
+        ));
+        md.push_str(&format!(
+            "- 服务：运行中 {} · 自启开启 {} · 总计 {}\n\n",
+            ov.running_service_count,
+            ov.enabled_autostart_count,
+            services.len()
+        ));
+
+        md.push_str("## 后台服务与自启状态（前 40 项）\n");
+        for s in services.iter().take(40) {
+            let ports_str = if s.listening_ports.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " · 端口 :{}",
+                    s.listening_ports
+                        .iter()
+                        .map(|p| p.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",:")
+                )
+            };
+            md.push_str(&format!(
+                "- `{}` ({:?}) · 状态 `{:?}` · 自启 `{:?}`{} · 路径 `{}`\n",
+                redact(&s.label),
+                s.kind,
+                s.run_state,
+                s.autostart,
+                ports_str,
+                redact(&s.config_path)
+            ));
+        }
+
+        md.push_str("\n## 监听端口（前 40 项）\n");
+        for p in ports.iter().take(40) {
+            md.push_str(&format!(
+                "- {}:{} ({}) · {} (PID {}) · {}\n",
+                p.bind_address,
+                p.port,
+                p.protocol,
+                redact(&p.process_name),
+                p.pid,
+                p.exposure
+            ));
+        }
+
+        md.push_str("\n## 近 7 日哨兵事件\n");
+        if recent_events.is_empty() {
+            md.push_str("- 无异常事件\n");
+        } else {
+            for ev in recent_events {
+                md.push_str(&format!(
+                    "- [{}] `{:?}` **{}** — {}\n",
+                    ev.created_at,
+                    ev.severity,
+                    redact(&ev.title),
+                    redact(&ev.detail)
+                ));
+            }
+        }
+
+        Ok(md)
     }
 
     pub fn list_sentinel_events(&self) -> GuardResult<Vec<SentinelEvent>> {
@@ -1122,6 +1574,28 @@ impl GuardServices {
                 .chars()
                 .take(256)
                 .collect(),
+            pinned_service_ids: prefs
+                .pinned_service_ids
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .take(32)
+                .collect(),
+            service_groups: prefs
+                .service_groups
+                .into_iter()
+                .filter(|g| !g.id.trim().is_empty() && !g.name.trim().is_empty())
+                .take(24)
+                .map(|g| ServiceGroup {
+                    id: g.id.trim().chars().take(64).collect(),
+                    name: g.name.trim().chars().take(64).collect(),
+                    service_ids: g
+                        .service_ids
+                        .into_iter()
+                        .filter(|s| !s.trim().is_empty())
+                        .take(32)
+                        .collect(),
+                })
+                .collect(),
         };
         if let Ok(mut guard) = self.net_xray_cache.lock() {
             *guard = None;
@@ -1138,9 +1612,16 @@ impl GuardServices {
     }
 
     pub fn get_self_diagnostics(&self) -> SelfDiagnostics {
+        if let Ok(cache) = self.diagnostics_cache.lock() {
+            if let Some((at, ref diag)) = *cache {
+                if at.elapsed() < Duration::from_secs(30) {
+                    return diag.clone();
+                }
+            }
+        }
         let hw = self.platform.host_hardware();
         let (q_count, q_size) = self.quarantine.stats();
-        SelfDiagnostics {
+        let diag = SelfDiagnostics {
             version: env!("CARGO_PKG_VERSION").to_string(),
             os_info: format!("{} {}", hw.os_name, hw.os_version),
             self_pid: std::process::id(),
@@ -1152,7 +1633,11 @@ impl GuardServices {
             quarantine_size_bytes: q_size,
             quarantine_count: q_count,
             outbound_telemetry_enabled: false,
+        };
+        if let Ok(mut cache) = self.diagnostics_cache.lock() {
+            *cache = Some((Instant::now(), diag.clone()));
         }
+        diag
     }
 
     pub fn get_app_icons(&self, paths: Vec<String>) -> HashMap<String, String> {
@@ -1216,6 +1701,7 @@ impl GuardServices {
             .map(|t| (t.last_total_up_bps, t.last_total_down_bps))
             .unwrap_or((0, 0));
         let net_tray = self.cached_tray_net_summary(15);
+        let pinned_services = self.collect_tray_pinned_services(&prefs.pinned_service_ids);
         TrayVitals {
             show_menubar_metrics: prefs.show_menubar_metrics,
             menubar_style: prefs.menubar_style,
@@ -1235,7 +1721,38 @@ impl GuardServices {
             net_vpn_line: net_tray.vpn_line,
             dev_port_count: net_tray.dev_port_count,
             port_conflict_count: net_tray.conflict_count,
+            pinned_services,
         }
+    }
+
+    fn collect_tray_pinned_services(&self, pinned_ids: &[String]) -> Vec<TrayPinnedService> {
+        if pinned_ids.is_empty() {
+            return Vec::new();
+        }
+        let cached = self
+            .services_cache
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|(_, list)| list.clone()));
+        let services = match cached {
+            Some(list) => list,
+            None => service_ctl::list_services(self, false).unwrap_or_default(),
+        };
+        let mut out = Vec::new();
+        for pid in pinned_ids.iter().take(10) {
+            if let Some(svc) = services.iter().find(|s| &s.id == pid) {
+                out.push(TrayPinnedService {
+                    id: svc.id.clone(),
+                    display_name: svc.display_name.clone(),
+                    running: matches!(
+                        svc.run_state,
+                        crate::domain::service::RunState::Running
+                            | crate::domain::service::RunState::Starting
+                    ),
+                });
+            }
+        }
+        out
     }
 
     fn cached_tray_net_summary(&self, ttl_secs: u64) -> TrayNetSummaryCache {
@@ -1391,6 +1908,8 @@ impl GuardServices {
                     } else {
                         cmd.args(["-d", "-i"]);
                     }
+                    // Tie caffeinate lifecycle to our own PID so it never outlives MarkGuard on crash/exit
+                    cmd.args(["-w", &std::process::id().to_string()]);
                     cmd.stdout(Stdio::null()).stderr(Stdio::null());
                     if let Some(mins) = duration_minutes {
                         let clamped = mins.clamp(5, 720);
@@ -1422,17 +1941,19 @@ impl GuardServices {
                     let ps_script = format!(
                         "$def = Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);' -Name 'WinPower' -Namespace 'MarkGuard' -PassThru; $def::SetThreadExecutionState({flags}) | Out-Null; Start-Sleep -Seconds {sleep_secs}"
                     );
-                    let child = Command::new("powershell")
-                        .args([
-                            "-NoProfile",
-                            "-NonInteractive",
-                            "-WindowStyle",
-                            "Hidden",
-                            "-Command",
-                            &ps_script,
-                        ])
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
+                    let mut cmd = Command::new("powershell");
+                    cmd.args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        &ps_script,
+                    ])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                    crate::platform::configure_no_window(&mut cmd);
+                    let child = cmd
                         .spawn()
                         .map_err(|e| GuardError::ProbeFailed(format!("启动防休眠失败: {e}")))?;
                     state.child = Some(child);

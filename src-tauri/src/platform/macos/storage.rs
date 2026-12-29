@@ -3,7 +3,6 @@ use std::ffi::CString;
 use std::fs;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use chrono::{DateTime, Local};
 use sha2::{Digest, Sha256};
@@ -1331,24 +1330,26 @@ pub(super) fn extract_macos_bundle_icon_data_url(bundle_root: &Path) -> Option<S
     }
 
     let tmp_png = cache_dir.join(format!("{cache_key}.{}.tmp.png", std::process::id()));
-    let status = Command::new("/usr/bin/sips")
-        .args([
+    let icon_str = icon_path.to_string_lossy();
+    let tmp_str = tmp_png.to_string_lossy();
+    let out = crate::platform::run_cmd_timeout(
+        "/usr/bin/sips",
+        &[
             "-s",
             "format",
             "png",
             "-z",
             "64",
             "64",
-            &icon_path.to_string_lossy(),
+            icon_str.as_ref(),
             "--out",
-            &tmp_png.to_string_lossy(),
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()?;
+            tmp_str.as_ref(),
+        ],
+        std::time::Duration::from_secs(5),
+    )
+    .ok()?;
 
-    if !status.success() {
+    if !out.success() {
         let _ = fs::remove_file(&tmp_png);
         return None;
     }

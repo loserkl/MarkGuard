@@ -4,13 +4,15 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use sha2::{Digest, Sha256};
 use sysinfo::{Disks, Pid, ProcessesToUpdate, System};
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
-use winreg::RegKey;
+use winreg::enums::{
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_BINARY, REG_EXPAND_SZ, REG_SZ,
+};
+use winreg::{RegKey, RegValue};
 
 use crate::domain::dictionary::{
     describe_process, describe_well_known_port, is_installer_filename,
@@ -24,10 +26,15 @@ use crate::domain::models::{
     NetworkInterfaceInfo, PortTcpStateSummary, ProcessEntry, RiskLevel, RouteEntry,
     RouteLookupResult, SleepAssertion, StartupItem, StartupScope, SystemProxyConfig,
 };
-use crate::domain::safety::{assess_port_risk, is_protected_process, is_protected_startup_label};
+use crate::domain::safety::{
+    assess_port_risk, decode_windows_startup_approved, extract_windows_binary_path,
+    is_protected_process, is_protected_startup_label,
+};
+use crate::domain::service::{ManagedService, ServiceAction, ServiceKind, ServiceLogChunk};
 use crate::platform::{
-    HostHardwareSnapshot, LocalNetworkSummary, OsSecurityPosture, PlatformProbe, RawNetworkProcess,
-    RawNetworkSnapshot, RawSocketEntry,
+    configure_no_window, run_cmd_timeout, spawn_detached, HostHardwareSnapshot,
+    LocalNetworkSummary, OsSecurityPosture, PlatformProbe, RawNetworkProcess, RawNetworkSnapshot,
+    RawSocketEntry,
 };
 
 pub struct WindowsPlatform {
@@ -55,10 +62,29 @@ impl WindowsPlatform {
             .map_err(|_| GuardError::LockPoisoned("sysinfo 采集锁已损坏".to_string()))
     }
 
+    fn read_startup_approved(
+        hive: winreg::HKEY,
+        approved_subkey: &str,
+        name: &str,
+    ) -> Option<bool> {
+        let root = RegKey::predef(hive);
+        let key = root
+            .open_subkey_with_flags(approved_subkey, KEY_READ)
+            .ok()?;
+        let val = key.get_raw_value(name).ok()?;
+        if val.vtype == REG_BINARY {
+            decode_windows_startup_approved(&val.bytes)
+        } else {
+            None
+        }
+    }
+
     fn scan_run_key(
         hive: winreg::HKEY,
         subkey: &str,
+        approved_subkey: &str,
         requires_elevation: bool,
+        running_exes: &HashSet<String>,
     ) -> Vec<StartupItem> {
         let root = RegKey::predef(hive);
         let Ok(key) = root.open_subkey_with_flags(subkey, KEY_READ) else {
@@ -80,10 +106,15 @@ impl WindowsPlatform {
             let mut hasher = Sha256::new();
             hasher.update(cmd.as_bytes());
             let content_hash = hex::encode(hasher.finalize());
-            let binary = extract_win_binary(&cmd);
+            let binary = extract_windows_binary_path(&cmd, |k| std::env::var(k).ok());
             let is_orphan = binary
                 .as_deref()
                 .map(|b| !Path::new(b).exists())
+                .unwrap_or(false);
+            let enabled = Self::read_startup_approved(hive, approved_subkey, &name).unwrap_or(true);
+            let running = binary
+                .as_deref()
+                .map(|b| running_exes.contains(&b.to_ascii_lowercase()))
                 .unwrap_or(false);
 
             items.push(StartupItem {
@@ -93,8 +124,8 @@ impl WindowsPlatform {
                 scope: StartupScope::RegistryRun,
                 plist_or_source_path: source_path,
                 target_binary: binary,
-                enabled: true,
-                running: false,
+                enabled,
+                running,
                 is_orphan,
                 is_signed: None,
                 requires_elevation,
@@ -106,6 +137,8 @@ impl WindowsPlatform {
                 },
                 risk_reason: if is_orphan {
                     "启动项指向的目标程序不存在，疑似卸载残留".to_string()
+                } else if !enabled {
+                    "已在 Windows 启动管理器中禁用".to_string()
                 } else {
                     "登记于 Windows 注册表 Run 自启项".to_string()
                 },
@@ -177,17 +210,20 @@ impl PlatformProbe for WindowsPlatform {
                 elapsed: format!("{}m", proc_.run_time() / 60),
                 is_protected: protected,
                 human_description: Some(desc),
+                service_id: None,
+                service_keep_alive: None,
+                is_suspended: false,
             });
         }
         Ok(out)
     }
 
     fn list_listening_ports(&self) -> GuardResult<Vec<ListeningPort>> {
-        let output = Command::new("netstat")
-            .args(["-ano", "-p", "TCP"])
-            .output()
-            .map_err(|e| GuardError::ProbeFailed(format!("执行 netstat 失败: {e}")))?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let out = run_cmd_timeout("netstat", &["-ano", "-p", "TCP"], Duration::from_secs(6))?;
+        if out.timed_out {
+            return Err(GuardError::ProbeFailed("执行 netstat 超时".to_string()));
+        }
+        let stdout = out.stdout;
         let processes = self.list_processes().unwrap_or_default();
         let proc_map: HashMap<u32, (&str, &str, bool)> = processes
             .iter()
@@ -235,6 +271,8 @@ impl PlatformProbe for WindowsPlatform {
                     risk_reason,
                     is_protected: prot,
                     service_label,
+                    service_id: None,
+                    service_keep_alive: None,
                 });
             }
         }
@@ -247,16 +285,34 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn list_startup_items(&self) -> GuardResult<Vec<StartupItem>> {
+        let running_exes: HashSet<String> = self
+            .list_processes()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| !p.exe_path.is_empty())
+            .map(|p| p.exe_path.to_ascii_lowercase())
+            .collect();
         let mut items = Vec::new();
         items.extend(Self::scan_run_key(
             HKEY_CURRENT_USER,
             r"Software\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
             false,
+            &running_exes,
         ));
         items.extend(Self::scan_run_key(
             HKEY_LOCAL_MACHINE,
             r"Software\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
             true,
+            &running_exes,
+        ));
+        items.extend(Self::scan_run_key(
+            HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32",
+            true,
+            &running_exes,
         ));
         Ok(items)
     }
@@ -266,11 +322,11 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn collect_network_snapshot(&self) -> GuardResult<RawNetworkSnapshot> {
-        let output = Command::new("netstat")
-            .args(["-ano", "-p", "TCP"])
-            .output()
-            .map_err(|e| GuardError::ProbeFailed(format!("执行 netstat 失败: {e}")))?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let out = run_cmd_timeout("netstat", &["-ano", "-p", "TCP"], Duration::from_secs(6))?;
+        if out.timed_out {
+            return Err(GuardError::ProbeFailed("执行 netstat 超时".to_string()));
+        }
+        let stdout = out.stdout;
         let processes = self.list_processes().unwrap_or_default();
         let proc_map: HashMap<u32, (String, String)> = processes
             .into_iter()
@@ -322,21 +378,74 @@ impl PlatformProbe for WindowsPlatform {
 
     fn stop_process(&self, pid: u32, force: bool) -> GuardResult<()> {
         let pid_str = pid.to_string();
-        let mut args = vec!["/PID", pid_str.as_str()];
+        let mut args = vec!["/PID", pid_str.as_str(), "/T"];
         if force {
             args.push("/F");
         }
-        let status = Command::new("taskkill")
-            .args(&args)
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("执行 taskkill 失败: {e}")))?;
-        if status.success() {
+        let out = run_cmd_timeout("taskkill", &args, Duration::from_secs(8))?;
+        if out.success() {
             Ok(())
+        } else if out.timed_out {
+            Err(GuardError::ProbeFailed(format!("终止 PID {pid} 超时")))
         } else {
-            Err(GuardError::ElevationRequired(format!(
-                "终止 PID {pid} 需要更高权限或进程已退出"
-            )))
+            let msg = format!("{} {}", out.stderr.trim(), out.stdout.trim());
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("access is denied") || lower.contains("拒绝访问") {
+                Err(GuardError::ElevationRequired(format!(
+                    "终止 PID {pid} 需要管理员权限"
+                )))
+            } else if lower.contains("not found") || lower.contains("没有找到进程") {
+                Err(GuardError::NotFound(format!("进程 PID {pid} 已退出")))
+            } else {
+                Err(GuardError::ProbeFailed(format!(
+                    "终止 PID {pid} 失败: {}",
+                    msg.trim()
+                )))
+            }
         }
+    }
+
+    fn export_startup_backup(&self, item: &StartupItem) -> GuardResult<Option<Vec<u8>>> {
+        if item.scope != StartupScope::RegistryRun {
+            return Ok(None);
+        }
+        let Some((hive_str, subkey, name)) = parse_registry_source_path(&item.plist_or_source_path)
+        else {
+            return Err(GuardError::InvalidInput(format!(
+                "无法解析注册表启动项路径: {}",
+                item.plist_or_source_path
+            )));
+        };
+        let hive = if hive_str == "HKLM" {
+            HKEY_LOCAL_MACHINE
+        } else {
+            HKEY_CURRENT_USER
+        };
+        let root = RegKey::predef(hive);
+        let key = root
+            .open_subkey_with_flags(subkey, KEY_READ)
+            .map_err(|e| GuardError::ProbeFailed(format!("读取注册表键失败: {e}")))?;
+        let raw = key
+            .get_raw_value(name)
+            .map_err(|e| GuardError::NotFound(format!("未找到注册表启动值 {name}: {e}")))?;
+        let value_type = match raw.vtype {
+            REG_EXPAND_SZ => "REG_EXPAND_SZ",
+            _ => "REG_SZ",
+        };
+        let data: String = key
+            .get_value(name)
+            .unwrap_or_else(|_| item.program_arguments.first().cloned().unwrap_or_default());
+        let payload = serde_json::json!({
+            "kind": "registry_run",
+            "hive": hive_str,
+            "subkey": subkey,
+            "name": name,
+            "valueType": value_type,
+            "data": data,
+        });
+        let bytes = serde_json::to_vec_pretty(&payload)
+            .map_err(|e| GuardError::QuarantineFailed(format!("序列化注册表备份失败: {e}")))?;
+        Ok(Some(bytes))
     }
 
     fn unload_startup_item(&self, item: &StartupItem) -> GuardResult<()> {
@@ -345,16 +454,63 @@ impl PlatformProbe for WindowsPlatform {
                 "HKLM 系统级启动项需要管理员权限".to_string(),
             ));
         }
+        let Some((hive_str, subkey, name)) = parse_registry_source_path(&item.plist_or_source_path)
+        else {
+            return Err(GuardError::InvalidInput(format!(
+                "无法解析注册表启动项路径: {}",
+                item.plist_or_source_path
+            )));
+        };
+        if hive_str != "HKCU" {
+            return Err(GuardError::ElevationRequired(
+                "HKLM 系统级启动项需要管理员权限".to_string(),
+            ));
+        }
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let key = hkcu
-            .open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", KEY_WRITE)
+            .open_subkey_with_flags(subkey, KEY_WRITE)
             .map_err(|e| GuardError::ProbeFailed(format!("打开注册表失败: {e}")))?;
-        key.delete_value(&item.label)
+        key.delete_value(name)
             .map_err(|e| GuardError::ProbeFailed(format!("禁用自启项失败: {e}")))?;
         Ok(())
     }
 
     fn reload_startup_item(&self, _item_path: &Path, _is_system_scope: bool) -> GuardResult<()> {
+        Err(GuardError::ProbeFailed(
+            "该旧版 Windows 回滚记录缺少注册表值备份，无法自动重建".to_string(),
+        ))
+    }
+
+    fn restore_registry_run_value(
+        &self,
+        hive: &str,
+        subkey: &str,
+        name: &str,
+        value_type: &str,
+        data: &str,
+    ) -> GuardResult<()> {
+        if hive != "HKCU" {
+            return Err(GuardError::ElevationRequired(
+                "还原 HKLM 系统级启动项需要管理员权限".to_string(),
+            ));
+        }
+        let root = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = root
+            .create_subkey(subkey)
+            .map_err(|e| GuardError::ProbeFailed(format!("打开注册表键失败: {e}")))?;
+        let vtype = if value_type == "REG_EXPAND_SZ" {
+            REG_EXPAND_SZ
+        } else {
+            REG_SZ
+        };
+        let bytes: Vec<u8> = data
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let reg_val = RegValue { bytes, vtype };
+        key.set_raw_value(name, &reg_val)
+            .map_err(|e| GuardError::ProbeFailed(format!("还原注册表启动项失败: {e}")))?;
         Ok(())
     }
 
@@ -376,11 +532,9 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn reveal_in_file_manager(&self, path: &Path) -> GuardResult<()> {
-        Command::new("explorer")
-            .args(["/select,", &path.to_string_lossy()])
-            .spawn()
-            .map_err(|e| GuardError::ProbeFailed(format!("无法打开资源管理器: {e}")))?;
-        Ok(())
+        let p = path.to_string_lossy();
+        spawn_detached("explorer", &["/select,", p.as_ref()])
+            .map_err(|e| GuardError::ProbeFailed(format!("无法打开资源管理器: {e}")))
     }
 
     fn self_memory_bytes(&self) -> u64 {
@@ -398,17 +552,17 @@ impl PlatformProbe for WindowsPlatform {
         let mut is_charging = false;
         let mut external_connected = true;
 
-        if let Ok(out) = Command::new("powershell")
-            .args([
+        if let Ok(out) = run_cmd_timeout(
+            "powershell",
+            &[
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
                 "Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress",
-            ])
-            .output()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            let trimmed = text.trim();
+            ],
+            Duration::from_secs(5),
+        ) {
+            let trimmed = out.stdout.trim();
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
                 if let Some(pct) = val.get("EstimatedChargeRemaining").and_then(|v| v.as_u64()) {
                     present = true;
@@ -459,31 +613,29 @@ impl PlatformProbe for WindowsPlatform {
         let sub_buttons = "4f971e89-eebd-4455-a8de-9e59040e7347";
         let lid_action = "5ca83367-6e45-459f-a27b-476b1d01c936";
         for mode_flag in ["/setacvalueindex", "/setdcvalueindex"] {
-            let status = Command::new("powercfg")
-                .args([
+            let out = run_cmd_timeout(
+                "powercfg",
+                &[
                     mode_flag,
                     "SCHEME_CURRENT",
                     sub_buttons,
                     lid_action,
                     action_val,
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map_err(|e| GuardError::ProbeFailed(format!("执行 powercfg 失败: {e}")))?;
-            if !status.success() {
+                ],
+                Duration::from_secs(5),
+            )?;
+            if !out.success() {
                 return Err(GuardError::ElevationRequired(
                     "修改 Windows 合盖动作失败，请以管理员身份运行后重试".to_string(),
                 ));
             }
         }
-        let apply_status = Command::new("powercfg")
-            .args(["/setactive", "SCHEME_CURRENT"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("应用电源方案失败: {e}")))?;
-        if !apply_status.success() {
+        let apply_out = run_cmd_timeout(
+            "powercfg",
+            &["/setactive", "SCHEME_CURRENT"],
+            Duration::from_secs(5),
+        )?;
+        if !apply_out.success() {
             return Err(GuardError::ProbeFailed("未能激活当前电源方案".to_string()));
         }
         Ok(enabled)
@@ -599,7 +751,9 @@ impl PlatformProbe for WindowsPlatform {
                 "仅支持启动 .exe 或 .lnk 快捷方式".to_string(),
             ));
         }
-        let canon_lower = canonical.to_string_lossy().to_ascii_lowercase();
+        let canon_raw = canonical.to_string_lossy();
+        let clean_canon = canon_raw.strip_prefix(r"\\?\").unwrap_or(&canon_raw);
+        let canon_lower = clean_canon.to_ascii_lowercase();
         if let Ok(windir) = std::env::var("WINDIR") {
             let win_lower = windir.to_ascii_lowercase();
             if !win_lower.is_empty() && canon_lower.starts_with(&win_lower) {
@@ -630,13 +784,10 @@ impl PlatformProbe for WindowsPlatform {
             ));
         }
         if ext == "lnk" {
-            Command::new("explorer")
-                .arg(&canonical)
-                .spawn()
+            spawn_detached("explorer", &[clean_canon])
                 .map_err(|e| GuardError::ProbeFailed(format!("启动快捷方式失败: {e}")))?;
         } else {
-            Command::new(&canonical)
-                .spawn()
+            spawn_detached(clean_canon, &[])
                 .map_err(|e| GuardError::ProbeFailed(format!("启动应用失败: {e}")))?;
         }
         Ok(())
@@ -803,10 +954,8 @@ impl PlatformProbe for WindowsPlatform {
                 });
             }
         }
-        let ipconfig_raw = Command::new("ipconfig")
-            .arg("/all")
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        let ipconfig_raw = run_cmd_timeout("ipconfig", &["/all"], Duration::from_secs(5))
+            .map(|o| o.stdout)
             .unwrap_or_default();
         let (dns_servers, interfaces) = parse_win_ipconfig(&ipconfig_raw);
         let proxy_summary = self.probe_system_proxy_config().summary_text();
@@ -846,12 +995,12 @@ impl PlatformProbe for WindowsPlatform {
             }
         }
 
-        if let Ok(out) = Command::new("netsh")
-            .args(["winhttp", "show", "proxy"])
-            .output()
-        {
-            let raw = String::from_utf8_lossy(&out.stdout);
-            for line in raw.lines() {
+        if let Ok(out) = run_cmd_timeout(
+            "netsh",
+            &["winhttp", "show", "proxy"],
+            Duration::from_secs(5),
+        ) {
+            for line in out.stdout.lines() {
                 if line.contains("Proxy Server") || line.contains("代理服务器") {
                     if let Some((_, rhs)) = line.split_once(':') {
                         let val = rhs.trim();
@@ -866,10 +1015,8 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn list_routes(&self) -> Vec<RouteEntry> {
-        let raw = Command::new("route")
-            .args(["print", "-4"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        let raw = run_cmd_timeout("route", &["print", "-4"], Duration::from_secs(5))
+            .map(|o| o.stdout)
             .unwrap_or_default();
         parse_win_routes(&raw)
     }
@@ -880,14 +1027,16 @@ impl PlatformProbe for WindowsPlatform {
         let ps = format!(
             "Find-NetRoute -RemoteIPAddress '{ip_str}' -ErrorAction SilentlyContinue | Select-Object -First 1 InterfaceAlias,NextHop,DestinationPrefix | ConvertTo-Json -Compress"
         );
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .output()
-            .ok()?;
-        if !out.status.success() {
+        let out = run_cmd_timeout(
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", &ps],
+            Duration::from_secs(5),
+        )
+        .ok()?;
+        if !out.success() {
             return None;
         }
-        let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        let val: serde_json::Value = serde_json::from_str(&out.stdout).ok()?;
         let interface = val
             .get("InterfaceAlias")
             .and_then(|v| v.as_str())
@@ -916,10 +1065,8 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn list_tcp_state_counts(&self) -> HashMap<u16, PortTcpStateSummary> {
-        let raw = Command::new("netstat")
-            .args(["-ano", "-p", "TCP"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        let raw = run_cmd_timeout("netstat", &["-ano", "-p", "TCP"], Duration::from_secs(6))
+            .map(|o| o.stdout)
             .unwrap_or_default();
         let mut map: HashMap<u16, PortTcpStateSummary> = HashMap::new();
         for line in raw.lines() {
@@ -969,47 +1116,27 @@ impl PlatformProbe for WindowsPlatform {
         if !docker_alive {
             return (false, Vec::new());
         }
-        let Ok(mut child) = Command::new("docker")
-            .args(["ps", "--format", "{{.Names}}\t{{.Image}}\t{{.Ports}}"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+        let Ok(out) = run_cmd_timeout(
+            "docker",
+            &["ps", "--format", "{{.Names}}\t{{.Image}}\t{{.Ports}}"],
+            Duration::from_secs(2),
+        ) else {
             return (true, Vec::new());
         };
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let finished = loop {
-            match child.try_wait() {
-                Ok(Some(st)) => break Some(st),
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break None;
-                    }
-                    std::thread::sleep(Duration::from_millis(35));
-                }
-                Err(_) => break None,
-            }
-        };
-        if finished.is_none_or(|st| !st.success()) {
+        if !out.success() {
             return (true, Vec::new());
         }
-        let Ok(output) = child.wait_with_output() else {
-            return (true, Vec::new());
-        };
-        let raw = String::from_utf8_lossy(&output.stdout);
-        (true, parse_win_docker_ports(&raw))
+        (true, parse_win_docker_ports(&out.stdout))
     }
 
     fn open_local_port(&self, port: u16) -> GuardResult<()> {
         let url = format!("http://127.0.0.1:{port}");
-        let status = Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", &url])
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("打开本地端口失败: {e}")))?;
-        if status.success() {
+        let out = run_cmd_timeout(
+            "rundll32",
+            &["url.dll,FileProtocolHandler", &url],
+            Duration::from_secs(5),
+        )?;
+        if out.success() {
             Ok(())
         } else {
             Err(GuardError::ProbeFailed(
@@ -1019,13 +1146,8 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn flush_dns_cache(&self) -> GuardResult<()> {
-        let status = Command::new("ipconfig")
-            .arg("/flushdns")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("刷新 DNS 缓存失败: {e}")))?;
-        if status.success() {
+        let out = run_cmd_timeout("ipconfig", &["/flushdns"], Duration::from_secs(5))?;
+        if out.success() {
             Ok(())
         } else {
             Err(GuardError::ProbeFailed("未能刷新 DNS 缓存".to_string()))
@@ -1033,10 +1155,12 @@ impl PlatformProbe for WindowsPlatform {
     }
 
     fn clear_clipboard(&self) -> GuardResult<()> {
-        let mut child = Command::new("clip")
-            .stdin(Stdio::piped())
+        let mut cmd = Command::new("clip");
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        configure_no_window(&mut cmd);
+        let mut child = cmd
             .spawn()
             .map_err(|e| GuardError::ProbeFailed(format!("清空剪贴板失败: {e}")))?;
         let _ = child.wait();
@@ -1045,48 +1169,173 @@ impl PlatformProbe for WindowsPlatform {
 
     fn sleep_display(&self) -> GuardResult<()> {
         let ps_script = "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);' -Name 'WinMon' -Namespace 'MarkGuard' -PassThru | Out-Null; [MarkGuard.WinMon]::SendMessage(-1, 0x0112, 0xF170, 2) | Out-Null";
-        let status = Command::new("powershell")
-            .args([
+        let out = run_cmd_timeout(
+            "powershell",
+            &[
                 "-NoProfile",
                 "-NonInteractive",
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
                 ps_script,
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| GuardError::ProbeFailed(format!("触发息屏失败: {e}")))?;
-        if status.success() {
+            ],
+            Duration::from_secs(5),
+        )?;
+        if out.success() {
             Ok(())
         } else {
             Err(GuardError::ProbeFailed("未能触发显示器息屏".to_string()))
         }
     }
-}
 
-fn extract_win_binary(cmd: &str) -> Option<String> {
-    let trimmed = cmd.trim();
-    if let Some(rest) = trimmed.strip_prefix('"') {
-        rest.split_once('"').map(|(p, _)| p.to_string())
-    } else {
-        trimmed.split_whitespace().next().map(ToString::to_string)
+    fn list_services(&self) -> GuardResult<Vec<ManagedService>> {
+        self.list_services_impl()
+    }
+
+    fn query_service_state(&self, service: &ManagedService) -> GuardResult<ManagedService> {
+        self.query_service_state_impl(service)
+    }
+
+    fn execute_service_action(
+        &self,
+        service: &ManagedService,
+        action: ServiceAction,
+        start_now: bool,
+        stop_now: bool,
+    ) -> GuardResult<(bool, Vec<String>)> {
+        self.execute_service_action_impl(service, action, start_now, stop_now)
+    }
+
+    fn read_service_logs(
+        &self,
+        service: &ManagedService,
+        stream: &str,
+        max_lines: usize,
+    ) -> GuardResult<ServiceLogChunk> {
+        if service.kind == ServiceKind::WindowsService {
+            return self.read_windows_service_logs_impl(service, max_lines);
+        }
+        if service.kind == ServiceKind::Docker {
+            return crate::platform::read_docker_service_logs(service, max_lines);
+        }
+        let target_path = if stream == "err" {
+            service.stderr_path.as_deref()
+        } else {
+            service.stdout_path.as_deref()
+        };
+        Ok(crate::platform::read_log_file_tail(
+            &service.id,
+            stream,
+            target_path,
+            max_lines,
+        ))
+    }
+
+    fn get_launch_at_login(&self) -> bool {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", KEY_READ)
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("MarkGuard").ok())
+            .is_some_and(|v| !v.trim().is_empty())
+    }
+
+    fn set_launch_at_login(&self, enabled: bool) -> GuardResult<bool> {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+            .map_err(|e| GuardError::ProbeFailed(format!("打开开机自启注册表失败: {e}")))?;
+        if !enabled {
+            let _ = key.delete_value("MarkGuard");
+            return Ok(false);
+        }
+        let exe = std::env::current_exe()
+            .map_err(|e| GuardError::ProbeFailed(format!("无法获取当前程序路径: {e}")))?;
+        let val = format!("\"{}\"", exe.to_string_lossy());
+        key.set_value("MarkGuard", &val)
+            .map_err(|e| GuardError::ProbeFailed(format!("写入开机自启注册表失败: {e}")))?;
+        Ok(true)
+    }
+
+    fn write_hosts_file_from_staging(&self, staging_path: &Path) -> GuardResult<()> {
+        let canon = std::fs::canonicalize(staging_path)
+            .map_err(|e| GuardError::NotFound(format!("待写入的 hosts 暂存文件不存在: {e}")))?;
+        let home = dirs::home_dir()
+            .ok_or_else(|| GuardError::UnsafePath("无法定位用户目录".to_string()))?;
+        let allowed_root = std::fs::canonicalize(home.join(".markguard"))
+            .unwrap_or_else(|_| home.join(".markguard"));
+        if !canon.starts_with(&allowed_root) || !canon.is_file() {
+            return Err(GuardError::UnsafePath(
+                "hosts 暂存文件不在允许目录内，已拒绝写入".to_string(),
+            ));
+        }
+        let hosts_path = self.hosts_file_path();
+        if std::fs::copy(&canon, &hosts_path).is_ok() {
+            return Ok(());
+        }
+        let canon_raw = canon.to_string_lossy();
+        let clean_src = canon_raw.strip_prefix(r"\\?\").unwrap_or(&canon_raw);
+        let src_ps = clean_src.replace('\'', "''");
+        let dst_ps = hosts_path.to_string_lossy().replace('\'', "''");
+        let inner = format!("Copy-Item -LiteralPath '{src_ps}' -Destination '{dst_ps}' -Force");
+        let inner_quoted = inner.replace('\'', "''");
+        let ps = format!(
+            "$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command','{inner_quoted}') -Verb RunAs -PassThru -Wait; exit $p.ExitCode"
+        );
+        let out = run_cmd_timeout(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &ps,
+            ],
+            Duration::from_secs(60),
+        )?;
+        if out.timed_out {
+            return Err(GuardError::ElevationRequired(
+                "UAC 授权超时，未修改 hosts".to_string(),
+            ));
+        }
+        if !out.success() {
+            let lower = out.stderr.to_ascii_lowercase();
+            if lower.contains("canceled") || lower.contains("取消") || lower.contains("1223") {
+                return Err(GuardError::ElevationRequired(
+                    "已取消 UAC 管理员授权，未修改 hosts".to_string(),
+                ));
+            }
+            return Err(GuardError::ProbeFailed(format!(
+                "写入 Windows hosts 文件失败: {}",
+                out.stderr.trim()
+            )));
+        }
+        Ok(())
     }
 }
 
+fn parse_registry_source_path(source: &str) -> Option<(&str, &str, &str)> {
+    let (hive, rest) = source.split_once('\\')?;
+    let (subkey, name) = rest.rsplit_once('\\')?;
+    if hive.is_empty() || subkey.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some((hive, subkey, name))
+}
+
 fn query_windows_lid_do_nothing() -> Option<bool> {
-    let out = Command::new("powercfg")
-        .args([
+    let out = run_cmd_timeout(
+        "powercfg",
+        &[
             "/query",
             "SCHEME_CURRENT",
             "4f971e89-eebd-4455-a8de-9e59040e7347",
             "5ca83367-6e45-459f-a27b-476b1d01c936",
-        ])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in text.lines() {
+        ],
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    for line in out.stdout.lines() {
         let trimmed = line.trim();
         if trimmed.contains("0x00000000") && (trimmed.contains("AC") || trimmed.contains("交流"))
         {
