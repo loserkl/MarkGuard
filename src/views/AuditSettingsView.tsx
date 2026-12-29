@@ -5,9 +5,11 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Copy,
   Database,
   Download,
+  FileText,
   FolderOpen,
   HardDrive,
   Package,
@@ -18,9 +20,16 @@ import {
   Trash2
 } from 'lucide-react'
 import { formatBytes, formatTimeShort } from '../lib/format'
-import { copyPlainText } from '../lib/platform'
+import { copyPlainText, FILE_MANAGER_LABEL, REVEAL_SHORT_LABEL } from '../lib/platform'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
-import type { NavView, RollbackRecord, SelfDiagnostics, SentinelEvent } from '../lib/types'
+import { serviceActionLabel } from './startup/serviceUtils'
+import type {
+  NavView,
+  RollbackRecord,
+  SelfDiagnostics,
+  SentinelEvent,
+  ServiceActionLogEntry
+} from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -28,13 +37,14 @@ import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
-type AuditTab = 'rollback' | 'sentinel'
+type AuditTab = 'rollback' | 'sentinel' | 'activity'
 type RecordStatusFilter = 'all' | 'quarantined' | 'restored' | 'purged'
 type EventReadFilter = 'all' | 'unread' | 'read'
 
 interface AuditSettingsViewProps {
   records: RollbackRecord[]
   events: SentinelEvent[]
+  serviceHistory?: ServiceActionLogEntry[]
   diagnostics: SelfDiagnostics | null
   onRollback: (recordId: string) => Promise<void>
   onBatchRollback: (recordIds: string[]) => Promise<void>
@@ -43,6 +53,7 @@ interface AuditSettingsViewProps {
   onPurgeAll: () => Promise<void>
   onDismissEvent: (eventId: string) => Promise<void>
   onDismissAllEvents: () => Promise<void>
+  onExportDiagnosticReport?: () => Promise<void>
   onRevealPath: (path: string) => void
   onOpenSettings: () => void
   onNavigate: (view: NavView) => void
@@ -59,7 +70,13 @@ function daysSince(iso: string): number {
 function actionTypeLabel(actionType: string): string {
   switch (actionType) {
     case 'disable_startup':
-      return '禁用启动项'
+      return '移除自启配置'
+    case 'service_autostart':
+      return '服务自启切换'
+    case 'edit_hosts':
+      return '修改 Hosts'
+    case 'create_service':
+      return '注册后台服务'
     case 'quarantine_residue':
       return '空间与残留清理'
     case 'uninstall_app':
@@ -72,6 +89,7 @@ function actionTypeLabel(actionType: string): string {
 export function AuditSettingsView({
   records,
   events,
+  serviceHistory = [],
   diagnostics,
   onRollback,
   onBatchRollback,
@@ -80,6 +98,7 @@ export function AuditSettingsView({
   onPurgeAll,
   onDismissEvent,
   onDismissAllEvents,
+  onExportDiagnosticReport,
   onRevealPath,
   onOpenSettings,
   onNavigate,
@@ -100,6 +119,44 @@ export function AuditSettingsView({
   const [confirmBatchPurge, setConfirmBatchPurge] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [busyAll, setBusyAll] = useState(false)
+  const [busyReport, setBusyReport] = useState(false)
+
+  const recentActivity = useMemo(() => {
+    type TimelineRow = {
+      id: string
+      ts: string
+      kind: 'service' | 'rollback'
+      title: string
+      detail: string
+      ok: boolean
+      badge: string
+      rollbackId?: string
+      canUndo?: boolean
+    }
+    const items: TimelineRow[] = [
+      ...serviceHistory.map((h) => ({
+        id: `svc-${h.id}`,
+        ts: h.ts,
+        kind: 'service' as const,
+        title: `${h.label} · ${serviceActionLabel(h.action)}`,
+        detail: h.message,
+        ok: h.ok,
+        badge: h.elevated ? '管理员服务操作' : '服务操作'
+      })),
+      ...records.map((r) => ({
+        id: `rb-${r.id}`,
+        ts: r.createdAt,
+        kind: 'rollback' as const,
+        title: r.targetLabel,
+        detail: r.originalPath,
+        ok: true,
+        badge: actionTypeLabel(r.actionType),
+        rollbackId: r.id,
+        canUndo: r.status === 'quarantined'
+      }))
+    ]
+    return items.sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 80)
+  }, [serviceHistory, records])
 
   const copyValue = (key: string, text: string, notice: string) => {
     void copyPlainText(text).then((ok) => {
@@ -247,8 +304,14 @@ export function AuditSettingsView({
       `## 变更日志`,
       ...(evLines.length > 0 ? evLines : ['- 暂无日志'])
     ].join('\n')
-    void navigator.clipboard.writeText(md)
-    onNotify('ok', `已复制完整账本（${records.length} 条隔离记录，${events.length} 条变更日志）`)
+    void copyPlainText(md).then((ok) => {
+      onNotify(
+        ok ? 'ok' : 'danger',
+        ok
+          ? `已复制完整账本（${records.length} 条隔离记录，${events.length} 条变更日志）`
+          : '复制账本失败，请检查剪贴板权限'
+      )
+    })
   }
 
   const renderStatusBadge = (status: RollbackRecord['status']) => {
@@ -321,18 +384,35 @@ export function AuditSettingsView({
                 )}
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={false}
+                  data-composite-row="true"
                   onClick={exportFullLedger}
                   className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
                 >
                   <Download className="h-3 w-3" strokeWidth={1.75} />
                   导出记录
                 </button>
+                {onExportDiagnosticReport && (
+                  <button
+                    type="button"
+                    data-composite-row="true"
+                    disabled={busyReport}
+                    onClick={async () => {
+                      setBusyReport(true)
+                      try {
+                        await onExportDiagnosticReport()
+                      } finally {
+                        setBusyReport(false)
+                      }
+                    }}
+                    className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus disabled:opacity-50"
+                  >
+                    <FileText className="h-3 w-3" strokeWidth={1.75} />
+                    {busyReport ? '生成中…' : '脱敏诊断报告'}
+                  </button>
+                )}
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={false}
+                  data-composite-row="true"
                   onClick={onOpenSettings}
                   className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
                 >
@@ -449,6 +529,12 @@ export function AuditSettingsView({
                   label: '变更记录',
                   count: events.length,
                   icon: <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
+                },
+                {
+                  value: 'activity',
+                  label: '最近操作',
+                  count: recentActivity.length,
+                  icon: <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
                 }
               ]}
             />
@@ -539,7 +625,7 @@ export function AuditSettingsView({
                     </>
                   )}
                 </>
-              ) : (
+              ) : tab === 'sentinel' ? (
                 <>
                   <div className="relative">
                     <Search
@@ -594,6 +680,10 @@ export function AuditSettingsView({
                     </Button>
                   )}
                 </>
+              ) : (
+                <span className="text-2xs text-ink-tertiary font-num">
+                  按时间倒序汇总最近 {recentActivity.length} 条服务与回滚操作
+                </span>
               )}
             </div>
           </div>
@@ -601,7 +691,7 @@ export function AuditSettingsView({
           <div className="grid grid-cols-1 lg:grid-cols-12">
             {/* Left Structured Table */}
             <div className="lg:col-span-8 flex flex-col min-h-72">
-              {tab === 'rollback' ? (
+              {tab === 'rollback' && (
                 <>
                   <div className="grid grid-cols-[minmax(0,1fr)_96px_88px_132px] items-center gap-2 border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
                     <div>项目与原路径</div>
@@ -628,6 +718,7 @@ export function AuditSettingsView({
                         return (
                           <div
                             key={rec.id}
+                            data-row-id={rec.id}
                             data-composite-row="true"
                             onClick={() => setActiveRecordId(rec.id)}
                             className={`grid grid-cols-[minmax(0,1fr)_96px_88px_132px] items-center gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
@@ -720,7 +811,9 @@ export function AuditSettingsView({
                     </div>
                   )}
                 </>
-              ) : (
+              )}
+
+              {tab === 'sentinel' && (
                 <>
                   <div className="grid grid-cols-[minmax(0,1fr)_88px_92px] items-center gap-2 border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
                     <div>事件与详情</div>
@@ -746,6 +839,7 @@ export function AuditSettingsView({
                         return (
                           <div
                             key={ev.id}
+                            data-row-id={ev.id}
                             data-composite-row="true"
                             onClick={() => setActiveEventId(ev.id)}
                             className={`grid grid-cols-[minmax(0,1fr)_88px_92px] items-center gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
@@ -793,11 +887,79 @@ export function AuditSettingsView({
                   )}
                 </>
               )}
+
+              {tab === 'activity' && (
+                <>
+                  <div className="flex items-center justify-between border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
+                    <span>操作记录与目标</span>
+                    <span>时间 / 撤销</span>
+                  </div>
+                  {recentActivity.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center py-8">
+                      <EmptyState
+                        icon={<Clock className="h-5 w-5" strokeWidth={1.75} />}
+                        title="暂无最近操作记录"
+                        description="服务启停、自启切换、Hosts 修改与文件隔离记录将统一汇聚在此时间线。"
+                      />
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-line-hairline max-h-96 overflow-y-auto">
+                      {recentActivity.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs hover:bg-hover transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  item.ok ? 'bg-ok-dot' : 'bg-danger'
+                                }`}
+                              />
+                              <span className="truncate font-medium text-ink-primary">
+                                {item.title}
+                              </span>
+                              <Badge tone={item.ok ? 'neutral' : 'danger'}>{item.badge}</Badge>
+                            </div>
+                            <div className="mt-0.5 truncate text-2xs text-ink-tertiary font-mono-code">
+                              {item.detail}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className="font-num text-2xs text-ink-tertiary">
+                              {formatTimeShort(item.ts)}
+                            </span>
+                            {item.canUndo && item.rollbackId && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={busyId === item.rollbackId}
+                                onClick={() => void handleRestore(item.rollbackId!)}
+                              >
+                                <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                                撤销
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
 
             {/* Right Record / Event Inspector */}
             <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-line bg-inspector p-3 flex flex-col justify-between gap-2.5">
-              {tab === 'rollback' ? (
+              {tab === 'activity' ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center p-4">
+                  <Clock className="h-6 w-6 text-ink-tertiary" strokeWidth={1.75} />
+                  <div className="text-xs font-medium text-ink-primary">统一操作时间线</div>
+                  <p className="text-2xs text-ink-tertiary leading-relaxed">
+                    合并展示近期服务启停日志与可撤销回滚账本，所有支持撤销的记录均可直接在左侧一键恢复。
+                  </p>
+                </div>
+              ) : tab === 'rollback' ? (
                 activeRecord ? (
                   <>
                     <div className="space-y-2.5">
@@ -879,7 +1041,7 @@ export function AuditSettingsView({
                               )}
                             </IconButton>
                             <IconButton
-                              label="访达定位"
+                              label={REVEAL_SHORT_LABEL}
                               onClick={() => onRevealPath(activeRecord.originalPath)}
                             >
                               <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -988,7 +1150,7 @@ export function AuditSettingsView({
                             onClick={() => onRevealPath(activeRecord.originalPath)}
                           >
                             <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
-                            访达定位
+                            {REVEAL_SHORT_LABEL}
                           </Button>
                         </>
                       )}
@@ -1059,16 +1221,21 @@ export function AuditSettingsView({
                     {(() => {
                       const canJumpStartup =
                         (activeEvent.eventType === 'new_startup_item' ||
-                          activeEvent.eventType === 'modified_startup_item') &&
+                          activeEvent.eventType === 'modified_startup_item' ||
+                          activeEvent.eventType === 'service_unexpected_stop' ||
+                          activeEvent.eventType === 'service_crash_loop' ||
+                          activeEvent.eventType === 'service_timer_stopped') &&
                         !!activeEvent.targetId
                       const jumpView: NavView | null =
                         activeEvent.eventType === 'health_low_disk'
                           ? 'storage'
                           : activeEvent.eventType === 'health_memory_pressure'
                             ? 'processes'
-                            : activeEvent.eventType === 'health_low_battery'
+                            : activeEvent.eventType === 'health_low_battery' ||
+                                activeEvent.eventType === 'health_clamshell_low_battery'
                               ? 'battery'
-                              : activeEvent.eventType === 'high_upload_alert'
+                              : activeEvent.eventType === 'high_upload_alert' ||
+                                  activeEvent.eventType.startsWith('net_')
                                 ? 'network'
                                 : null
                       if (canJumpStartup) {
@@ -1078,7 +1245,21 @@ export function AuditSettingsView({
                             variant="secondary"
                             onClick={() => onOpenStartupItem(activeEvent.targetId ?? '')}
                           >
-                            定位启动项
+                            定位服务
+                          </Button>
+                        )
+                      }
+                      if (activeEvent.eventType === 'quarantine_aging') {
+                        return (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              setTab('rollback')
+                              setStatusFilter('quarantined')
+                            }}
+                          >
+                            查看隔离箱
                           </Button>
                         )
                       }
@@ -1168,7 +1349,7 @@ export function AuditSettingsView({
               onClick={() => diagnostics?.dbPath && onRevealPath(diagnostics.dbPath)}
             >
               <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-              访达打开数据库
+              在{FILE_MANAGER_LABEL}中打开数据库
             </Button>
           </div>
 

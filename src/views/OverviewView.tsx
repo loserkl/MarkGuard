@@ -18,6 +18,7 @@ import {
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatPercent, formatRate, formatTimeShort } from '../lib/format'
+import { copyPlainText } from '../lib/platform'
 import type {
   AppProcessGroup,
   CheckupReport,
@@ -49,6 +50,7 @@ interface OverviewViewProps {
   onNavigate: (view: NavView) => void
   onOpenApp: (groupId: string) => void
   onOpenPorts: () => void
+  onOpenServices?: () => void
   onOpenOrphanStartups: () => void
   onOpenSystemPane: (pane: string) => void
   onToggleKeepAwake: () => Promise<void>
@@ -84,6 +86,7 @@ export function OverviewView({
   onNavigate,
   onOpenApp,
   onOpenPorts,
+  onOpenServices,
   onOpenOrphanStartups,
   onOpenSystemPane,
   onToggleKeepAwake,
@@ -187,7 +190,7 @@ export function OverviewView({
                   <span className="text-2xs text-ink-tertiary">—</span>
                 )}
               </div>
-              <div className="flex items-baseline font-display">
+              <div className="flex items-baseline font-display font-num">
                 <span className="text-xl font-semibold text-ink-primary">
                   {memParts.whole}
                   {memParts.dec && (
@@ -235,7 +238,7 @@ export function OverviewView({
                   <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
                 </span>
               </div>
-              <div className="flex items-baseline font-display">
+              <div className="flex items-baseline font-display font-num">
                 <span className="text-xl font-semibold text-ink-primary">
                   {diskParts.whole}
                   {diskParts.dec && (
@@ -755,8 +758,12 @@ export function OverviewView({
                       `## 检查发现`,
                       ...(findLines.length > 0 ? findLines : ['- 当前未发现异常项'])
                     ].join('\n')
-                    void navigator.clipboard.writeText(report)
-                    onNotify('ok', '已复制 Markdown 健康报告')
+                    void copyPlainText(report).then((ok) => {
+                      onNotify(
+                        ok ? 'ok' : 'danger',
+                        ok ? '已复制 Markdown 健康报告' : '复制报告失败，请检查剪贴板权限'
+                      )
+                    })
                   }}
                 >
                   导出报告
@@ -908,14 +915,20 @@ export function OverviewView({
                 data-composite-row="true"
                 role="button"
                 tabIndex={0}
-                onClick={() => onNavigate('startup')}
-                onKeyDown={(e) => e.key === 'Enter' && onNavigate('startup')}
+                onClick={() => (onOpenServices ? onOpenServices() : onNavigate('startup'))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    if (onOpenServices) { onOpenServices() }
+                    else { onNavigate('startup') }
+                  }
+                }}
                 className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
-                <span className="text-ink-secondary">开机启动项</span>
-                <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
+                <span className="text-ink-secondary">服务与开机自启</span>
+                <span className="inline-flex items-center gap-1 font-medium text-ink-primary font-num">
                   <span>
-                    {overview?.startupItemCount ?? 0} 项
+                    自启 {overview?.enabledAutostartCount ?? overview?.startupItemCount ?? 0} · 运行{' '}
+                    {overview?.runningServiceCount ?? 0}
                     {(overview?.orphanStartupCount ?? 0) > 0 && (
                       <span className="ml-1.5 text-danger">
                         ({overview?.orphanStartupCount} 缺失)
@@ -969,8 +982,12 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => {
                   if (proxySummary) {
-                    void navigator.clipboard.writeText(proxySummary)
-                    onNotify('ok', `已复制代理：${proxySummary}`)
+                    void copyPlainText(proxySummary).then((ok) => {
+                      onNotify(
+                        ok ? 'ok' : 'danger',
+                        ok ? `已复制代理：${proxySummary}` : '复制代理地址失败'
+                      )
+                    })
                   } else {
                     onNavigate('network')
                   }
@@ -978,8 +995,12 @@ export function OverviewView({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     if (proxySummary) {
-                      void navigator.clipboard.writeText(proxySummary)
-                      onNotify('ok', `已复制代理：${proxySummary}`)
+                      void copyPlainText(proxySummary).then((ok) => {
+                        onNotify(
+                          ok ? 'ok' : 'danger',
+                          ok ? `已复制代理：${proxySummary}` : '复制代理地址失败'
+                        )
+                      })
                     } else {
                       onNavigate('network')
                     }

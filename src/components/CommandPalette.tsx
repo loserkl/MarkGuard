@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Radio, Search, Settings, ShieldCheck, Zap } from 'lucide-react'
+import { FolderOpen, Play, Radio, RotateCw, Search, Settings, ShieldCheck, Square, Zap } from 'lucide-react'
 import { formatBytes } from '../lib/format'
-import { formatShortcut, MOD_KEY } from '../lib/platform'
-import type { AppProcessGroup, ListeningPort, NavView, StartupItem } from '../lib/types'
+import { formatShortcut, MOD_KEY, REVEAL_IN_FM_LABEL } from '../lib/platform'
+import type {
+  AppProcessGroup,
+  ListeningPort,
+  ManagedService,
+  NavView,
+  ServiceAction,
+  StartupItem
+} from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
+import { IconButton } from '../ui/IconButton'
 import { ALL_NAV, NavIcon } from './Sidebar'
 
 export interface QuickActionDef {
@@ -42,12 +50,17 @@ interface CommandPaletteProps {
   appGroups: AppProcessGroup[]
   ports: ListeningPort[]
   startupItems: StartupItem[]
+  services?: ManagedService[]
   onOpenChange: (open: boolean) => void
   onQueryChange: (query: string) => void
   onSelectView: (view: NavView) => void
   onOpenApp: (groupId: string) => void
-  onOpenPorts: () => void
+  onOpenPorts: (portKey?: string) => void
   onOpenStartup: (itemId: string) => void
+  onRunServiceAction?: (serviceId: string, action: ServiceAction) => void
+  onStopProcess?: (pid: number, force: boolean) => void
+  onStopAppGroup?: (name: string, pids: number[]) => void
+  onRevealPath?: (path: string) => void
   onOpenSettings: () => void
   onExecuteQuickAction: (actionId: string) => void
   onDiagnoseTarget: (target: string) => void
@@ -61,12 +74,17 @@ export function CommandPalette({
   appGroups,
   ports,
   startupItems,
+  services = [],
   onOpenChange,
   onQueryChange,
   onSelectView,
   onOpenApp,
   onOpenPorts,
   onOpenStartup,
+  onRunServiceAction,
+  onStopProcess,
+  onStopAppGroup,
+  onRevealPath,
   onOpenSettings,
   onExecuteQuickAction,
   onDiagnoseTarget
@@ -90,8 +108,9 @@ export function CommandPalette({
         )
       : QUICK_ACTIONS.slice(0, 4)
     if (!q) {
-      return { nav: matchedNav, actions, apps: [], ports: [], startups: [] }
+      return { nav: matchedNav, actions, apps: [], ports: [], startups: [], matchedServices: [] }
     }
+    const portNeedle = q.startsWith(':') ? q.slice(1) : q
     const apps = appGroups
       .filter(
         (g) =>
@@ -103,18 +122,30 @@ export function CommandPalette({
     const matchedPorts = ports
       .filter(
         (p) =>
-          String(p.port).includes(q) ||
+          String(p.port).includes(portNeedle) ||
           p.processName.toLowerCase().includes(q) ||
           p.bindAddress.toLowerCase().includes(q)
       )
-      .slice(0, 4)
-    const startups = startupItems
+      .slice(0, 5)
+    const matchedServices = services
       .filter(
-        (s) => s.displayName.toLowerCase().includes(q) || s.label.toLowerCase().includes(q)
+        (s) =>
+          s.displayName.toLowerCase().includes(q) ||
+          s.label.toLowerCase().includes(q) ||
+          (s.family?.toLowerCase().includes(q) ?? false) ||
+          s.listeningPorts.some((p) => String(p).includes(portNeedle))
       )
-      .slice(0, 4)
-    return { nav: matchedNav, actions, apps, ports: matchedPorts, startups }
-  }, [query, appGroups, ports, startupItems])
+      .slice(0, 6)
+    const startups =
+      matchedServices.length > 0
+        ? []
+        : startupItems
+            .filter(
+              (s) => s.displayName.toLowerCase().includes(q) || s.label.toLowerCase().includes(q)
+            )
+            .slice(0, 4)
+    return { nav: matchedNav, actions, apps, ports: matchedPorts, startups, matchedServices }
+  }, [query, appGroups, ports, startupItems, services])
 
   const directDiagnoseCandidate = useMemo(() => {
     const raw = query.trim()
@@ -145,10 +176,14 @@ export function CommandPalette({
       items.push({ key: `app:${app.groupId}`, run: () => onOpenApp(app.groupId) })
     }
     for (const p of searchResults.ports) {
+      const rowKey = `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`
       items.push({
-        key: `port:${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`,
-        run: () => onOpenPorts()
+        key: `port:${rowKey}`,
+        run: () => onOpenPorts(rowKey)
       })
+    }
+    for (const s of searchResults.matchedServices) {
+      items.push({ key: `service:${s.id}`, run: () => onOpenStartup(s.id) })
     }
     for (const s of searchResults.startups) {
       items.push({ key: `startup:${s.id}`, run: () => onOpenStartup(s.id) })
@@ -248,8 +283,8 @@ export function CommandPalette({
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="搜索应用、端口、启动项或快捷操作…"
-              className="w-full bg-transparent text-xs text-ink-primary placeholder:text-ink-tertiary outline-none"
+              placeholder="搜索应用、服务 (redis/mysql)、端口 (:6379) 或快捷操作…"
+              className="w-full rounded-xs bg-transparent text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
             />
             <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 font-num text-2xs text-ink-tertiary">
               ESC
@@ -297,16 +332,17 @@ export function CommandPalette({
                 {searchResults.apps.map((app) => {
                   const idx = keyToIndex.get(`app:${app.groupId}`) ?? -1
                   const active = idx === activeIndex
+                  const revealTarget = app.bundlePath || app.processes[0]?.exePath
                   return (
-                  <button
+                  <div
                     key={app.groupId}
-                    type="button"
                     role="option"
                     aria-selected={active}
                     data-palette-idx={idx}
+                    data-composite-row="true"
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => onOpenApp(app.groupId)}
-                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
                       active ? 'mg-row-selected' : 'hover:bg-hover'
                     }`}
                   >
@@ -314,17 +350,42 @@ export function CommandPalette({
                       <AppGlyph
                         name={app.displayName}
                         category={app.category}
-                        iconPath={app.bundlePath || app.processes[0]?.exePath}
+                        iconPath={revealTarget}
                       />
                       <span className="truncate font-medium text-ink-primary">
                         {app.displayName}
                       </span>
                       <Badge tone="neutral">{app.category}</Badge>
                     </span>
-                    <span className="shrink-0 font-num text-2xs text-ink-secondary">
-                      {formatBytes(app.totalMemoryBytes)}
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-num text-2xs text-ink-secondary">
+                        {formatBytes(app.totalMemoryBytes)}
+                      </span>
+                      {revealTarget && onRevealPath && (
+                        <IconButton
+                          label={`${REVEAL_IN_FM_LABEL}：${app.displayName}`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onRevealPath(revealTarget)
+                          }}
+                        >
+                          <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                      {!app.isProtected && onStopAppGroup && (
+                        <IconButton
+                          label={`结束 ${app.displayName}`}
+                          tone="danger"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onStopAppGroup(app.displayName, app.pids)
+                          }}
+                        >
+                          <Square className="h-3 w-3" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
                     </span>
-                  </button>
+                  </div>
                   )
                 })}
               </div>
@@ -338,27 +399,132 @@ export function CommandPalette({
                   const idx = keyToIndex.get(`port:${rowKey}`) ?? -1
                   const active = idx === activeIndex
                   return (
-                  <button
+                  <div
                     key={rowKey}
-                    type="button"
                     role="option"
                     aria-selected={active}
                     data-palette-idx={idx}
+                    data-composite-row="true"
                     onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={onOpenPorts}
-                    className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                    onClick={() => onOpenPorts(rowKey)}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
                       active ? 'mg-row-selected' : 'hover:bg-hover'
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <Radio className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                      <span className="font-mono-code font-semibold text-ink-primary">
+                      <span className="font-mono-code font-semibold text-ink-primary tabular-nums">
                         :{p.port}
                       </span>
                       <span className="truncate text-ink-secondary">{p.processName}</span>
                     </span>
-                    <Badge tone={p.risk}>{p.exposure}</Badge>
-                  </button>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <Badge tone={p.risk}>{p.exposure}</Badge>
+                      {!p.isProtected && (
+                        p.serviceId && onRunServiceAction ? (
+                          <IconButton
+                            label={`停止托管服务以释放端口 :${p.port}`}
+                            tone="danger"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRunServiceAction(p.serviceId!, 'stop')
+                            }}
+                          >
+                            <Square className="h-3 w-3" strokeWidth={1.75} />
+                          </IconButton>
+                        ) : (
+                          onStopProcess && (
+                            <IconButton
+                              label={`释放端口 :${p.port}（结束 PID ${p.pid}）`}
+                              tone="danger"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onStopProcess(p.pid, false)
+                              }}
+                            >
+                              <Square className="h-3 w-3" strokeWidth={1.75} />
+                            </IconButton>
+                          )
+                        )
+                      )}
+                    </span>
+                  </div>
+                  )
+                })}
+              </div>
+            )}
+
+            {searchResults.matchedServices.length > 0 && (
+              <div>
+                <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">服务与自启控制</div>
+                {searchResults.matchedServices.map((svc) => {
+                  const idx = keyToIndex.get(`service:${svc.id}`) ?? -1
+                  const active = idx === activeIndex
+                  const isRunning = svc.runState === 'running'
+                  return (
+                    <div
+                      key={svc.id}
+                      role="option"
+                      aria-selected={active}
+                      data-palette-idx={idx}
+                      data-composite-row="true"
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => onOpenStartup(svc.id)}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors mg-focus ${
+                        active ? 'mg-row-selected' : 'hover:bg-hover'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-ink-tertiary" strokeWidth={1.75} />
+                        <span className="truncate font-medium text-ink-primary">
+                          {svc.displayName}
+                        </span>
+                        {svc.listeningPorts[0] !== undefined && (
+                          <span className="font-mono-code font-num text-2xs text-ink-tertiary">
+                            :{svc.listeningPorts[0]}
+                          </span>
+                        )}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <Badge tone={isRunning ? 'safe' : svc.isOrphan ? 'danger' : 'neutral'}>
+                          {isRunning ? '运行中' : svc.isOrphan ? '缺失' : '已停止'}
+                        </Badge>
+                        {onRunServiceAction && !isRunning && svc.capabilities.start && (
+                          <IconButton
+                            label={`启动 ${svc.displayName}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRunServiceAction(svc.id, 'start')
+                            }}
+                          >
+                            <Play className="h-3.5 w-3.5 text-ok" strokeWidth={1.75} />
+                          </IconButton>
+                        )}
+                        {onRunServiceAction && isRunning && svc.capabilities.stop && (
+                          <IconButton
+                            label={`停止 ${svc.displayName}`}
+                            tone="danger"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRunServiceAction(svc.id, 'stop')
+                            }}
+                          >
+                            <Square className="h-3 w-3" strokeWidth={1.75} />
+                          </IconButton>
+                        )}
+                        {onRunServiceAction && isRunning && svc.capabilities.restart && (
+                          <IconButton
+                            label={`重启 ${svc.displayName}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onRunServiceAction(svc.id, 'restart')
+                            }}
+                          >
+                            <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        )}
+                      </span>
+                    </div>
                   )
                 })}
               </div>
@@ -434,9 +600,10 @@ export function CommandPalette({
             {searchResults.nav.length > 0 && (
               <div>
                 <div className="px-2 py-1 text-2xs font-medium text-ink-tertiary">页面</div>
-                {searchResults.nav.map((item, navIdx) => {
+                {searchResults.nav.map((item) => {
                   const idx = keyToIndex.get(`nav:${item.id}`) ?? -1
                   const active = idx === activeIndex
+                  const shortcutNum = ALL_NAV.findIndex((n) => n.id === item.id) + 1
                   return (
                   <button
                     key={item.id}
@@ -458,7 +625,7 @@ export function CommandPalette({
                       {item.label}
                     </span>
                     <span className="text-2xs text-ink-tertiary font-num">
-                      {item.subtitle} · {formatShortcut(MOD_KEY, String(navIdx + 1))}
+                      {item.subtitle} · {formatShortcut(MOD_KEY, String(shortcutNum))}
                     </span>
                   </button>
                   )
@@ -495,10 +662,12 @@ export function CommandPalette({
             )}
 
             {query.trim() &&
+              !directDiagnoseCandidate &&
               searchResults.nav.length === 0 &&
               searchResults.actions.length === 0 &&
               searchResults.apps.length === 0 &&
               searchResults.ports.length === 0 &&
+              searchResults.matchedServices.length === 0 &&
               searchResults.startups.length === 0 && (
                 <div className="py-8 text-center text-xs text-ink-tertiary">
                   未找到与「{query}」匹配的结果

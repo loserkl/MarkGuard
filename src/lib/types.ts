@@ -39,6 +39,8 @@ export interface SystemOverview {
   exposedPortCount: number
   startupItemCount: number
   orphanStartupCount: number
+  runningServiceCount?: number
+  enabledAutostartCount?: number
   uploadBytesPerSec: number
   downloadBytesPerSec: number
   sleepBlockerCount: number
@@ -66,6 +68,9 @@ export interface ProcessEntry {
   elapsed: string
   isProtected: boolean
   humanDescription: string | null
+  serviceId?: string | null
+  serviceKeepAlive?: boolean | null
+  isSuspended?: boolean
 }
 
 export interface AppProcessGroup {
@@ -79,6 +84,9 @@ export interface AppProcessGroup {
   processCount: number
   isProtected: boolean
   preventsSleep: boolean
+  serviceId?: string | null
+  serviceKeepAlive?: boolean | null
+  isSuspended?: boolean
   pids: number[]
   processes: ProcessEntry[]
 }
@@ -95,6 +103,8 @@ export interface ListeningPort {
   riskReason: string
   isProtected: boolean
   serviceLabel?: string | null
+  serviceId?: string | null
+  serviceKeepAlive?: boolean | null
 }
 
 export interface SleepAssertion {
@@ -243,7 +253,7 @@ export interface RollbackRecord {
   sha256: string | null
   sizeBytes: number
   metadataJson: string
-  status: 'quarantined' | 'restored' | 'purged'
+  status: 'quarantined' | 'restored' | 'purged' | 'unknown'
   createdAt: string
   updatedAt: string
 }
@@ -264,6 +274,8 @@ export interface AppPreferences {
   globalHotkey: 'off' | 'opt_shift_g' | 'cmd_shift_m' | 'opt_space'
   clashControllerUrl?: string
   clashControllerSecret?: string
+  pinnedServiceIds?: string[]
+  serviceGroups?: ServiceGroup[]
 }
 
 export interface DailyTrafficDay {
@@ -732,6 +744,8 @@ export interface PortOwnerInsight {
   exposure: string
   risk: RiskLevel
   riskReason: string
+  serviceId?: string | null
+  serviceKeepAlive?: boolean | null
 }
 
 export interface NetXraySnapshot {
@@ -785,4 +799,140 @@ export interface NetDiagnoseReport {
   tcpProbeOk: boolean | null
   tcpProbeError: string | null
   diagnosedAt: string
+}
+
+export type ServiceKind =
+  | 'launchd_user_agent'
+  | 'launchd_system_agent'
+  | 'launchd_daemon'
+  | 'windows_service'
+  | 'windows_task'
+  | 'registry_run'
+  | 'startup_folder'
+  | 'docker'
+  | 'cron'
+  | 'login_item'
+
+export type RunState = 'running' | 'stopped' | 'starting' | 'stopping' | 'failed' | 'unknown'
+
+export type AutostartState =
+  | 'enabled'
+  | 'disabled'
+  | 'manual'
+  | 'delayed'
+  | 'on_demand'
+  | 'unknown'
+
+export type TriggerKind =
+  | 'at_load'
+  | 'keep_alive'
+  | 'interval'
+  | 'calendar'
+  | 'on_demand'
+  | 'socket'
+  | 'watch_path'
+
+export type ServiceAction =
+  | 'start'
+  | 'stop'
+  | 'restart'
+  | 'enable_autostart'
+  | 'disable_autostart'
+
+export interface ServiceCapabilities {
+  start: boolean
+  stop: boolean
+  restart: boolean
+  toggleAutostart: boolean
+  viewLogs: boolean
+  removeConfig: boolean
+}
+
+export interface ManagedService {
+  id: string
+  kind: ServiceKind
+  label: string
+  displayName: string
+  description: string | null
+  family: string | null
+  managedBy: string | null
+  runState: RunState
+  pid: number | null
+  lastExitStatus: number | null
+  runs: number | null
+  autostart: AutostartState
+  loaded: boolean
+  triggers: TriggerKind[]
+  keepAlive: boolean | null
+  runAtLoad: boolean | null
+  startIntervalSecs: number | null
+  listeningPorts: number[]
+  configPath: string
+  program: string | null
+  arguments: string[]
+  workingDir: string | null
+  stdoutPath: string | null
+  stderrPath: string | null
+  envKeys: string[]
+  runAsUser: string | null
+  requiresElevation: boolean
+  removeRequiresElevation: boolean
+  isProtected: boolean
+  isOrphan: boolean
+  isSigned: boolean | null
+  risk: RiskLevel
+  riskReason: string
+  equivalentCommands: Record<string, string>
+  capabilities: ServiceCapabilities
+}
+
+export interface ServiceActionOutcome {
+  id: string
+  action: ServiceAction
+  ok: boolean
+  before: RunState
+  after: RunState
+  autostartAfter: AutostartState
+  message: string
+  elevated: boolean
+  journalId: string | null
+  warnings: string[]
+}
+
+export interface ServiceLogChunk {
+  serviceId: string
+  stream: string
+  path: string | null
+  lines: string[]
+  truncated: boolean
+  error: string | null
+}
+
+export interface ServiceActionLogEntry {
+  id: number
+  ts: string
+  serviceId: string
+  label: string
+  action: string
+  ok: boolean
+  message: string
+  elevated: boolean
+}
+
+export interface ServiceGroup {
+  id: string
+  name: string
+  serviceIds: string[]
+}
+
+export interface ServiceTimerEntry {
+  serviceId: string
+  label: string
+  deadlineTs: string
+}
+
+export interface LoginItemEntry {
+  name: string
+  path: string | null
+  hidden: boolean
 }

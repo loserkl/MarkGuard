@@ -5,7 +5,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ALL_NAV, Sidebar } from './components/Sidebar'
 import { extractErrorMessage, guardApi } from './lib/api'
 import { formatBytes } from './lib/format'
-import { formatShortcut, MOD_KEY, readPersisted, savePersisted } from './lib/platform'
+import { copyPlainText, formatShortcut, MOD_KEY, readPersisted, savePersisted } from './lib/platform'
 import type {
   AppPreferences,
   AppResidueGroup,
@@ -20,6 +20,7 @@ import type {
   HotUpdateStatus,
   InstalledAppSummary,
   InstallerPackageItem,
+  ManagedService,
   NavView,
   NetXraySnapshot,
   NetworkEnvSnapshot,
@@ -28,6 +29,10 @@ import type {
   RollbackRecord,
   SelfDiagnostics,
   SentinelEvent,
+  ServiceAction,
+  ServiceActionLogEntry,
+  ServiceGroup,
+  ServiceTimerEntry,
   StartupItem,
   StorageInsightSnapshot,
   SystemOverview,
@@ -35,9 +40,11 @@ import type {
   WeeklyNetworkStats
 } from './lib/types'
 import { GlobalContextMenu } from './ui/ContextMenu'
-import { ToastStack, type ToastMessage } from './ui/Toast'
+import { ToastStack, type ToastAction, type ToastMessage } from './ui/Toast'
 import { TooltipProvider } from './ui/Tooltip'
 import { OverviewView } from './views/OverviewView'
+import { useServices } from './views/startup/useServices'
+import type { ServiceFilter } from './views/startup/serviceUtils'
 
 const loadProcessesView = () =>
   import('./views/ProcessesView').then((m) => ({ default: m.ProcessesView }))
@@ -130,13 +137,14 @@ export function App() {
   const [prefs, setPrefs] = useState<AppPreferences>(DEFAULT_PREFS)
 
   const [focusGroupId, setFocusGroupId] = useState<string | null>(null)
+  const [focusPortKey, setFocusPortKey] = useState<string | null>(null)
   const [focusProcessTab, setFocusProcessTab] = useState<'apps' | 'ports' | 'sleep' | null>(null)
   const [focusStartupSubTab, setFocusStartupSubTab] = useState<
     'apps' | 'startup' | 'residue' | 'profiles' | null
   >(null)
   const [focusStartupId, setFocusStartupId] = useState<string | null>(null)
   const [focusStartupFilter, setFocusStartupFilter] = useState<
-    'all' | 'running' | 'orphan' | 'user' | null
+    'all' | 'running' | 'orphan' | 'user' | ServiceFilter | null
   >(null)
   const [focusNetworkFilter, setFocusNetworkFilter] = useState<
     'all' | 'public' | 'proxy' | 'firewall' | 'env' | 'weekly' | null
@@ -182,16 +190,25 @@ export function App() {
   const [loadingHardware, setLoadingHardware] = useState(false)
   const [loadingApps, setLoadingApps] = useState(false)
   const [loadingStartup, setLoadingStartup] = useState(false)
+  const [startupError, setStartupError] = useState<string | null>(null)
   const [loadingResidue, setLoadingResidue] = useState(false)
   const [loadingNetwork, setLoadingNetwork] = useState(false)
   const [runningCheckup, setRunningCheckup] = useState(false)
   const [windowFocused, setWindowFocused] = useState(true)
 
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+  const [serviceTimers, setServiceTimers] = useState<ServiceTimerEntry[]>([])
+  const [serviceHistory, setServiceHistory] = useState<ServiceActionLogEntry[]>([])
   const toastSeq = useRef(1)
+  const toastTimersRef = useRef<Map<number, number>>(new Map())
   const inFlightPollRef = useRef(false)
+  const overviewRef = useRef<SystemOverview | null>(null)
+  const loadedViewsRef = useRef<Partial<Record<NavView, boolean>>>({})
   const reqSeqRef = useRef({
+    overview: 0,
     processes: 0,
+    battery: 0,
+    startup: 0,
     storage: 0,
     dir: 0,
     dev: 0,
@@ -207,13 +224,75 @@ export function App() {
     })
   }, [])
 
-  const notify = useCallback((tone: ToastMessage['tone'], text: string) => {
-    const id = toastSeq.current++
-    setToasts((prev) => [...prev.slice(-3), { id, tone, text }])
-    window.setTimeout(() => {
+  const scheduleToastDismiss = useCallback((id: number, durationMs: number) => {
+    const existing = toastTimersRef.current.get(id)
+    if (existing !== undefined) {
+      window.clearTimeout(existing)
+    }
+    const handle = window.setTimeout(() => {
+      toastTimersRef.current.delete(id)
       setToasts((prev) => prev.filter((item) => item.id !== id))
-    }, 4000)
+    }, durationMs)
+    toastTimersRef.current.set(id, handle)
   }, [])
+
+  const dismissToast = useCallback((id: number) => {
+    const existing = toastTimersRef.current.get(id)
+    if (existing !== undefined) {
+      window.clearTimeout(existing)
+      toastTimersRef.current.delete(id)
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id))
+  }, [])
+
+  const handleToastHoverChange = useCallback(
+    (id: number, hovering: boolean) => {
+      if (hovering) {
+        const existing = toastTimersRef.current.get(id)
+        if (existing !== undefined) {
+          window.clearTimeout(existing)
+          toastTimersRef.current.delete(id)
+        }
+      } else {
+        scheduleToastDismiss(id, 3000)
+      }
+    },
+    [scheduleToastDismiss]
+  )
+
+  useEffect(() => {
+    const timers = toastTimersRef.current
+    return () => {
+      for (const t of timers.values()) {
+        window.clearTimeout(t)
+      }
+      timers.clear()
+    }
+  }, [])
+
+  const notify = useCallback(
+    (tone: ToastMessage['tone'], text: string, action?: ToastAction) => {
+      const id = toastSeq.current++
+      setToasts((prev) => [...prev.slice(-3), { id, tone, text, action }])
+      const durationMs = tone === 'danger' ? 8000 : action ? 7000 : 4000
+      scheduleToastDismiss(id, durationMs)
+    },
+    [scheduleToastDismiss]
+  )
+
+  const afterServiceMutateRef = useRef<() => void>(() => {})
+  const {
+    services,
+    loading: loadingServices,
+    error: servicesError,
+    busyIds: serviceBusyIds,
+    loadServices,
+    runAction: handleRunServiceAction,
+    runBatchAction: handleRunBatchServiceAction
+  } = useServices({
+    onNotify: notify,
+    onAfterMutate: () => afterServiceMutateRef.current()
+  })
 
   const pushTelemetryPoint = useCallback(
     (ov: SystemOverview, upBps?: number, downBps?: number) => {
@@ -332,12 +411,16 @@ export function App() {
 
   const loadOverview = useCallback(
     async (includeNet = false) => {
+      const seq = ++reqSeqRef.current.overview
       try {
         const [ov, evs, net] = await Promise.all([
           guardApi.getOverview(),
           guardApi.getSentinelEvents(),
           includeNet ? guardApi.getNetworkRadar().catch(() => null) : Promise.resolve(null)
         ])
+        if (seq !== reqSeqRef.current.overview) {
+          return
+        }
         const enrichedOv = net
           ? {
               ...ov,
@@ -345,6 +428,7 @@ export function App() {
               downloadBytesPerSec: net.totalDownloadBytesPerSec
             }
           : ov
+        overviewRef.current = enrichedOv
         setOverview(enrichedOv)
         setEvents(evs)
         if (net) { setNetworkSnap(net) }
@@ -376,7 +460,7 @@ export function App() {
           notify('danger', extractErrorMessage(err))
         }
       } finally {
-        if (!silent && seq === reqSeqRef.current.processes) {
+        if (seq === reqSeqRef.current.processes) {
           setLoadingProcesses(false)
         }
       }
@@ -386,9 +470,11 @@ export function App() {
 
   const loadBattery = useCallback(
     async (silent = false) => {
+      const seq = ++reqSeqRef.current.battery
       if (!silent) { setLoadingBattery(true) }
       try {
         const snap = await guardApi.getBatteryPower()
+        if (seq !== reqSeqRef.current.battery) { return }
         setBatterySnap(snap)
         if (snap.present) {
           setPowerHistory((prev) => [
@@ -401,9 +487,13 @@ export function App() {
           ])
         }
       } catch (err) {
-        if (!silent) { notify('danger', extractErrorMessage(err)) }
+        if (!silent && seq === reqSeqRef.current.battery) {
+          notify('danger', extractErrorMessage(err))
+        }
       } finally {
-        if (!silent) { setLoadingBattery(false) }
+        if (seq === reqSeqRef.current.battery) {
+          setLoadingBattery(false)
+        }
       }
     },
     [notify]
@@ -552,14 +642,23 @@ export function App() {
   }, [notify])
 
   const loadStartup = useCallback(async () => {
+    const seq = ++reqSeqRef.current.startup
     setLoadingStartup(true)
+    setStartupError(null)
     try {
       const list = await guardApi.getStartupItems()
+      if (seq !== reqSeqRef.current.startup) { return }
       setStartupItems(list)
     } catch (err) {
-      notify('danger', extractErrorMessage(err))
+      if (seq === reqSeqRef.current.startup) {
+        const msg = extractErrorMessage(err)
+        setStartupError(msg)
+        notify('danger', msg)
+      }
     } finally {
-      setLoadingStartup(false)
+      if (seq === reqSeqRef.current.startup) {
+        setLoadingStartup(false)
+      }
     }
   }, [notify])
 
@@ -643,24 +742,23 @@ export function App() {
           return
         }
         setNetworkSnap(snap)
-        setOverview((prev) => {
-          if (!prev) {
-            return prev
-          }
+        const currentOv = overviewRef.current
+        if (currentOv) {
           const next = {
-            ...prev,
+            ...currentOv,
             uploadBytesPerSec: snap.totalUploadBytesPerSec,
             downloadBytesPerSec: snap.totalDownloadBytesPerSec
           }
+          overviewRef.current = next
+          setOverview(next)
           pushTelemetryPoint(next, snap.totalUploadBytesPerSec, snap.totalDownloadBytesPerSec)
-          return next
-        })
+        }
       } catch (err) {
         if (!silent && seq === reqSeqRef.current.network) {
           notify('danger', extractErrorMessage(err))
         }
       } finally {
-        if (!silent && seq === reqSeqRef.current.network) {
+        if (seq === reqSeqRef.current.network) {
           setLoadingNetwork(false)
         }
       }
@@ -668,16 +766,27 @@ export function App() {
     [notify, pushTelemetryPoint]
   )
 
+  const loadServiceTimers = useCallback(async () => {
+    try {
+      const list = await guardApi.listServiceTimers()
+      setServiceTimers(list)
+    } catch {
+      // Non-fatal
+    }
+  }, [])
+
   const loadAudit = useCallback(async () => {
     try {
-      const [recs, evs, diag] = await Promise.all([
+      const [recs, evs, diag, hist] = await Promise.all([
         guardApi.getRollbackJournal(),
         guardApi.getSentinelEvents(),
-        guardApi.getSelfDiagnostics()
+        guardApi.getSelfDiagnostics(),
+        guardApi.getServiceHistory(undefined, 60).catch(() => [] as ServiceActionLogEntry[])
       ])
       setRollbackRecords(recs)
       setEvents(evs)
       setDiagnostics(diag)
+      setServiceHistory(hist)
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -700,11 +809,12 @@ export function App() {
     guardApi
       .getPrefs()
       .then(setPrefs)
-      .catch(() => {})
+      .catch((err) => console.warn('[MarkGuard] failed to load preferences:', err))
     void loadOverview(true)
     void loadProcesses(true)
     const deferredInit = window.setTimeout(() => {
       void loadStartup()
+      void loadServices(false, true)
       void handleRunCheckup()
     }, 350)
     const quickSecondSample = window.setTimeout(() => {
@@ -736,42 +846,51 @@ export function App() {
         window.clearTimeout(preloadTimer)
       }
     }
-  }, [loadOverview, loadProcesses, loadStartup, handleRunCheckup])
+  }, [loadOverview, loadProcesses, loadStartup, loadServices, handleRunCheckup])
 
+  // Load per-view data once on first entry; never re-trigger on live poll state updates
+  // (avoids repeating weekly/firewall probes every tick and prevents error toast storms).
   useEffect(() => {
+    if (view === 'audit') {
+      void loadAudit()
+      return
+    }
+    if (loadedViewsRef.current[view]) {
+      return
+    }
+    loadedViewsRef.current[view] = true
     if (view === 'processes') {
-      if (!processesSnap) { void loadProcesses(false) }
-      if (!netXray) { void loadNetXray(false) }
-    } else if (view === 'battery' && !batterySnap) { void loadBattery(false) }
-    else if (view === 'storage' && !storageSnap) { void loadStorage() }
-    else if (view === 'toolbox' && !hardwareProfile) { void loadHardware() }
-    else if (view === 'startup') {
-      if (installedApps.length === 0) { void loadInstalledApps() }
-      if (startupItems.length === 0) { void loadStartup() }
+      void loadProcesses(false)
+      void loadNetXray(false)
+    } else if (view === 'battery') {
+      void loadBattery(false)
+    } else if (view === 'storage') {
+      void loadStorage()
+    } else if (view === 'toolbox') {
+      void loadHardware()
+      void loadProcesses(true)
+    } else if (view === 'startup') {
+      void loadInstalledApps()
+      void loadStartup()
+      void loadServices(false)
+      void loadServiceTimers()
     } else if (view === 'network') {
-      if (!networkSnap) { void loadNetwork(false) }
-      if (!networkEnv) { void loadNetworkEnv() }
-      if (!netXray) { void loadNetXray(false) }
+      void loadNetwork(false)
+      void loadNetworkEnv()
+      void loadNetXray(false)
       void loadWeeklyNetStats()
       void loadFirewallApps()
-    } else if (view === 'audit') { void loadAudit() }
+    }
   }, [
     view,
-    processesSnap,
-    batterySnap,
-    storageSnap,
-    hardwareProfile,
-    installedApps.length,
-    startupItems.length,
-    networkSnap,
-    networkEnv,
-    netXray,
     loadProcesses,
     loadBattery,
     loadStorage,
     loadHardware,
     loadInstalledApps,
     loadStartup,
+    loadServices,
+    loadServiceTimers,
     loadNetwork,
     loadNetworkEnv,
     loadNetXray,
@@ -806,7 +925,16 @@ export function App() {
     const timer = window.setInterval(() => {
       void tick()
     }, intervalMs)
-    return () => window.clearInterval(timer)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void tick()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [
     view,
     prefs.pollIntervalSec,
@@ -835,8 +963,9 @@ export function App() {
     appName: string,
     pids: number[],
     force: boolean,
-    silent = false
-  ) => {
+    silent = false,
+    skipRefresh = false
+  ): Promise<{ ok: boolean; stopped: number; skipped: number; error?: string }> => {
     try {
       const [stopped, skipped] = await guardApi.stopAppGroup(pids, force)
       if (!silent) {
@@ -847,8 +976,105 @@ export function App() {
             : `已退出「${appName}」的全部 ${stopped} 个进程`
         )
       }
+      if (!skipRefresh) {
+        await loadProcesses(true)
+        if (view === 'overview') { await loadOverview(false) }
+      }
+      return { ok: true, stopped, skipped }
+    } catch (err) {
+      const msg = extractErrorMessage(err)
+      if (!silent) {
+        notify('danger', msg)
+      }
+      return { ok: false, stopped: 0, skipped: 0, error: msg }
+    }
+  }
+
+  const handleSuspendAppGroup = async (appName: string, pids: number[], suspend: boolean) => {
+    try {
+      const [affected, skipped] = await guardApi.suspendAppGroup(pids, suspend)
+      notify(
+        'ok',
+        suspend
+          ? skipped > 0
+            ? `已冻结「${appName}」的 ${affected} 个进程（跳过 ${skipped} 个受保护进程）`
+            : `已冻结「${appName}」（${affected} 个进程已暂停 CPU 占用）`
+          : `已恢复「${appName}」运行（${affected} 个进程）`
+      )
       await loadProcesses(true)
-      if (view === 'overview') { await loadOverview(false) }
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleScheduleServiceStop = async (service: ManagedService, minutes: number) => {
+    try {
+      await guardApi.scheduleServiceStop(service.id, minutes)
+      await Promise.all([loadServiceTimers(), loadServices(true, true)])
+      notify(
+        'ok',
+        `已为「${service.displayName}」设置 ${minutes} 分钟后自动停止（哨兵约 ±60 秒精度）`
+      )
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleCancelServiceTimer = async (serviceId: string) => {
+    try {
+      await guardApi.cancelServiceTimer(serviceId)
+      await loadServiceTimers()
+      notify('info', '已取消服务的定时停止计划')
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+    }
+  }
+
+  const handleSaveHostsEntries = async (
+    entries: { ip: string; hostnames: string[] }[]
+  ): Promise<boolean> => {
+    try {
+      const rec = await guardApi.saveHostsEntries(entries)
+      await Promise.all([loadNetworkEnv(), loadNetXray(true)])
+      notify('ok', `已保存 Hosts 配置（${entries.length} 条映射），旧版本已备份至隔离箱`, {
+        label: '撤销修改',
+        onClick: () => void handleRollback(rec.id)
+      })
+      return true
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+      return false
+    }
+  }
+
+  const handleRegisterProcessAsService = async (params: {
+    name: string
+    program: string
+    args: string[]
+    workingDir: string | null
+    runAtLoad: boolean
+    keepAlive: boolean
+  }): Promise<boolean> => {
+    try {
+      const created = await guardApi.registerProcessAsService(params)
+      await Promise.all([loadServices(true, true), loadStartup(), loadOverview(true)])
+      notify('ok', `已注册后台服务「${created.label}」，可在服务与自启中随时管理`)
+      jumpToStartup(created.id, 'all', 'startup')
+      return true
+    } catch (err) {
+      notify('danger', extractErrorMessage(err))
+      return false
+    }
+  }
+
+  const handleExportDiagnosticReport = async () => {
+    try {
+      const md = await guardApi.exportDiagnosticReport()
+      const ok = await copyPlainText(md)
+      notify(
+        ok ? 'ok' : 'danger',
+        ok ? '已复制脱敏诊断报告（已自动隐藏用户名与主目录路径）' : '复制诊断报告失败，请检查剪贴板权限'
+      )
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -1003,13 +1229,26 @@ export function App() {
         fn()
       }
     })
+    void listen('markguard://services-changed', () => {
+      if (active) {
+        void loadServices(true, true)
+        void loadServiceTimers()
+        void loadOverview(true)
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisteners.push(fn)
+      } else {
+        fn()
+      }
+    })
     return () => {
       active = false
       for (const fn of unlisteners) {
         fn()
       }
     }
-  }, [jumpToNetXray, handleDiagnoseClipboardAction])
+  }, [jumpToNetXray, handleDiagnoseClipboardAction, loadServices, loadServiceTimers, loadOverview])
 
   const handleExecuteQuickAction = async (actionId: string) => {
     if (actionId === 'open_net_xray') {
@@ -1064,9 +1303,8 @@ export function App() {
   const handleDisableStartup = async (itemId: string): Promise<boolean> => {
     try {
       const rec = await guardApi.disableStartupItem(itemId)
-      notify('ok', `已禁用「${rec.targetLabel}」并备份至隔离箱`)
-      await loadStartup()
-      await loadOverview()
+      notify('ok', `已移除「${rec.targetLabel}」配置并备份至隔离箱`)
+      await Promise.all([loadStartup(), loadServices(true, true), loadOverview()])
       return true
     } catch (err) {
       notify('danger', extractErrorMessage(err))
@@ -1089,26 +1327,23 @@ export function App() {
 
   const handleDisableOrphanStartups = async (itemIds: string[]) => {
     let okCount = 0
-    let failCount = 0
+    const errors: string[] = []
     for (const id of itemIds) {
       try {
         await guardApi.disableStartupItem(id)
         okCount += 1
-      } catch {
-        failCount += 1
+      } catch (err) {
+        errors.push(extractErrorMessage(err))
       }
     }
-    await loadStartup()
-    await loadOverview()
-    if (okCount > 0) {
-      notify(
-        failCount > 0 ? 'info' : 'ok',
-        failCount > 0
-          ? `已禁用并备份 ${okCount} 个失效启动项（${failCount} 项跳过）`
-          : `已全部禁用并备份 ${okCount} 个失效启动项至隔离箱`
-      )
+    await Promise.all([loadStartup(), loadServices(true, true), loadOverview()])
+    const failCount = errors.length
+    if (okCount > 0 && failCount === 0) {
+      notify('ok', `已全部移除并备份 ${okCount} 个失效启动项至隔离箱`)
+    } else if (okCount > 0 && failCount > 0) {
+      notify('info', `已处理 ${okCount} 个失效启动项，${failCount} 项失败：${errors[0]}`)
     } else if (failCount > 0) {
-      notify('danger', '未能禁用失效启动项，可能需要管理员授权')
+      notify('danger', `移除失效启动项失败（${failCount} 项）：${errors[0]}`)
     }
   }
 
@@ -1161,12 +1396,31 @@ export function App() {
     notify('ok', '已恢复默认设置')
   }
 
+  const refreshAfterRollbackTypes = async (actionTypes: Set<string>) => {
+    const tasks: Promise<unknown>[] = [loadAudit(), loadOverview()]
+    if (actionTypes.has('edit_hosts')) {
+      tasks.push(loadNetworkEnv(), loadNetXray(true))
+    }
+    if (
+      actionTypes.has('service_autostart') ||
+      actionTypes.has('create_service') ||
+      actionTypes.has('disable_startup')
+    ) {
+      tasks.push(loadServices(true, true), loadStartup())
+    }
+    if (actionTypes.has('quarantine_residue') || actionTypes.has('uninstall_app')) {
+      if (loadedViewsRef.current.startup) {
+        tasks.push(loadInstalledApps(), loadResidues())
+      }
+    }
+    await Promise.all(tasks)
+  }
+
   const handleRollback = async (recordId: string) => {
     try {
       const rec = await guardApi.rollbackAction(recordId)
       notify('ok', `已将「${rec.targetLabel}」恢复原位`)
-      await loadAudit()
-      await loadOverview()
+      await refreshAfterRollbackTypes(new Set([rec.actionType]))
     } catch (err) {
       notify('danger', extractErrorMessage(err))
     }
@@ -1184,16 +1438,17 @@ export function App() {
 
   const handleBatchRollback = async (recordIds: string[]) => {
     let okCount = 0
+    const rolledBackTypes = new Set<string>()
     for (const id of recordIds) {
       try {
-        await guardApi.rollbackAction(id)
+        const rec = await guardApi.rollbackAction(id)
+        rolledBackTypes.add(rec.actionType)
         okCount += 1
       } catch {
         // Continue remaining items
       }
     }
-    await loadAudit()
-    await loadOverview()
+    await refreshAfterRollbackTypes(rolledBackTypes)
     if (okCount > 0) { notify('ok', `已批量恢复 ${okCount} 项至原位`) }
     else { notify('danger', '批量恢复失败，请重试') }
   }
@@ -1240,20 +1495,23 @@ export function App() {
   const handleDismissAllEvents = async () => {
     const unread = events.filter((e) => !e.dismissed)
     if (unread.length === 0) { return }
-    let okCount = 0
+    const dismissedIds = new Set<string>()
     for (const ev of unread) {
       try {
         await guardApi.dismissSentinelEvent(ev.id)
-        okCount += 1
+        dismissedIds.add(ev.id)
       } catch {
         // Continue dismissing remaining items
       }
     }
-    setEvents((prev) => prev.map((e) => ({ ...e, dismissed: true })))
+    const okCount = dismissedIds.size
+    setEvents((prev) =>
+      prev.map((e) => (dismissedIds.has(e.id) ? { ...e, dismissed: true } : e))
+    )
     setOverview((prev) =>
       prev ? { ...prev, unreadAlertCount: Math.max(0, prev.unreadAlertCount - okCount) } : prev
     )
-    notify('ok', `已将 ${okCount} 条提醒标记为已读`)
+    notify(okCount > 0 ? 'ok' : 'danger', okCount > 0 ? `已将 ${okCount} 条提醒标记为已读` : '标记已读失败')
   }
 
   const handleToggleOverviewKeepAwake = async () => {
@@ -1261,14 +1519,24 @@ export function App() {
     await handleSetKeepAwake(!currentlyActive, currentlyActive ? null : 60, 'display')
   }
 
-  const handleSavePrefs = async (next: AppPreferences) => {
-    setPrefs(next)
-    try {
-      await guardApi.savePrefs(next)
-    } catch (err) {
-      notify('danger', extractErrorMessage(err))
-    }
-  }
+  const handleSavePrefs = useCallback(
+    async (next: AppPreferences) => {
+      let previous: AppPreferences | null = null
+      setPrefs((cur) => {
+        previous = cur
+        return next
+      })
+      try {
+        await guardApi.savePrefs(next)
+      } catch (err) {
+        if (previous) {
+          setPrefs(previous)
+        }
+        notify('danger', extractErrorMessage(err))
+      }
+    },
+    [notify]
+  )
 
   const handleRevealPath = async (path: string) => {
     try {
@@ -1284,6 +1552,7 @@ export function App() {
       void loadProcesses(true)
     } else if (view === 'processes') {
       void loadProcesses(false)
+      void loadNetXray(true)
     } else if (view === 'battery') {
       void loadBattery(false)
       void loadProcesses(true)
@@ -1291,9 +1560,12 @@ export function App() {
       void loadStorage()
     } else if (view === 'toolbox') {
       void loadHardware()
+      void loadProcesses(true)
     } else if (view === 'startup') {
       void loadInstalledApps()
       void loadStartup()
+      void loadServices(true)
+      void loadServiceTimers()
     } else if (view === 'network') {
       void loadNetwork(false)
       void loadNetworkEnv()
@@ -1318,15 +1590,16 @@ export function App() {
     setPaletteOpen(false)
   }
 
-  const jumpToPorts = () => {
+  const jumpToPorts = (portKey?: string) => {
     setFocusProcessTab('ports')
+    if (portKey) { setFocusPortKey(portKey) }
     navigateTo('processes')
     setPaletteOpen(false)
   }
 
   const jumpToStartup = (
     itemId?: string,
-    filter?: 'all' | 'running' | 'orphan' | 'user',
+    filter?: 'all' | 'running' | 'orphan' | 'user' | ServiceFilter,
     subTab?: 'apps' | 'startup' | 'residue' | 'profiles'
   ) => {
     setFocusStartupSubTab(subTab ?? 'startup')
@@ -1334,6 +1607,51 @@ export function App() {
     if (filter) { setFocusStartupFilter(filter) }
     navigateTo('startup')
     setPaletteOpen(false)
+  }
+
+  const handleTogglePinService = useCallback(
+    (serviceId: string) => {
+      const current = prefs.pinnedServiceIds ?? []
+      const exists = current.includes(serviceId)
+      const nextIds = exists
+        ? current.filter((id) => id !== serviceId)
+        : [...current, serviceId]
+      void handleSavePrefs({ ...prefs, pinnedServiceIds: nextIds })
+    },
+    [prefs, handleSavePrefs]
+  )
+
+  const handleSaveServiceGroups = useCallback(
+    (groups: ServiceGroup[]) => {
+      void handleSavePrefs({ ...prefs, serviceGroups: groups })
+    },
+    [prefs, handleSavePrefs]
+  )
+
+  const handleRunServiceActionById = useCallback(
+    async (serviceId: string, action: ServiceAction) => {
+      let target = services.find((s) => s.id === serviceId)
+      if (!target) {
+        try {
+          const fresh = await guardApi.listServices(true)
+          target = fresh.find((s) => s.id === serviceId)
+        } catch {
+          // ignore
+        }
+      }
+      if (!target) {
+        notify('danger', `未找到服务 ${serviceId}`)
+        return
+      }
+      await handleRunServiceAction(target, action)
+    },
+    [services, handleRunServiceAction, notify]
+  )
+
+  afterServiceMutateRef.current = () => {
+    void loadProcesses(true)
+    void loadOverview(false)
+    void loadStartup()
   }
 
   const unreadAlerts = overview?.unreadAlertCount ?? 0
@@ -1345,7 +1663,7 @@ export function App() {
     (view === 'storage' &&
       (loadingStorage || loadingDir || loadingDev || loadingInstallers || loadingDup)) ||
     (view === 'toolbox' && loadingHardware) ||
-    (view === 'startup' && (loadingApps || loadingStartup || loadingResidue)) ||
+    (view === 'startup' && (loadingApps || loadingStartup || loadingServices || loadingResidue)) ||
     (view === 'network' && (loadingNetwork || loadingNetworkEnv || loadingXray))
 
   const statusText = livePaused
@@ -1415,8 +1733,7 @@ export function App() {
               <div className="mg-btn-group divide-x divide-line-hairline">
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={false}
+                  data-composite-row="true"
                   title={`刷新当前页 (${formatShortcut(MOD_KEY, 'R')})`}
                   onClick={handleManualRefreshCurrent}
                   className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-ink-primary transition-colors hover:bg-hover mg-focus"
@@ -1429,8 +1746,8 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={livePaused}
+                  data-composite-row="true"
+                  aria-pressed={livePaused}
                   aria-label={livePaused ? '继续自动刷新' : '暂停自动刷新'}
                   title={livePaused ? '继续自动刷新' : '暂停自动刷新'}
                   onClick={() => setLivePaused((v) => !v)}
@@ -1448,8 +1765,8 @@ export function App() {
                 <div className="relative">
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={view === 'audit'}
+                    data-composite-row="true"
+                    aria-pressed={view === 'audit'}
                     aria-label="变更记录与隔离箱"
                     title="变更记录与隔离箱"
                     onClick={() => navigateTo('audit')}
@@ -1464,8 +1781,7 @@ export function App() {
 
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={false}
+                  data-composite-row="true"
                   aria-label={`外观主题（当前：${prefs.theme === 'light' ? '浅色' : prefs.theme === 'dark' ? '深色' : '跟随系统'}）`}
                   title={`外观主题（当前：${prefs.theme === 'light' ? '浅色' : prefs.theme === 'dark' ? '深色' : '跟随系统'}）`}
                   onClick={cycleTheme}
@@ -1506,6 +1822,7 @@ export function App() {
                 onNavigate={navigateTo}
                 onOpenApp={jumpToApp}
                 onOpenPorts={jumpToPorts}
+                onOpenServices={() => jumpToStartup(undefined, 'all', 'startup')}
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
                 onOpenSystemPane={handleOpenSystemPane}
                 onToggleKeepAwake={handleToggleOverviewKeepAwake}
@@ -1520,9 +1837,11 @@ export function App() {
                 loading={loadingProcesses}
                 livePaused={livePaused}
                 initialGroupId={focusGroupId}
+                initialPortKey={focusPortKey}
                 initialTab={focusProcessTab}
                 onClearInitialFocus={() => {
                   setFocusGroupId(null)
+                  setFocusPortKey(null)
                   setFocusProcessTab(null)
                 }}
                 onToggleLivePaused={() => setLivePaused((v) => !v)}
@@ -1532,8 +1851,12 @@ export function App() {
                 }}
                 onStopProcess={handleStopProcess}
                 onStopAppGroup={handleStopAppGroup}
+                onSuspendAppGroup={handleSuspendAppGroup}
+                onRegisterAsService={handleRegisterProcessAsService}
                 onOpenLocalPort={handleOpenLocalPort}
                 onDiagnosePort={(port) => jumpToNetXray(`http://localhost:${port}`)}
+                onOpenService={(serviceId) => jumpToStartup(serviceId, 'all', 'startup')}
+                onRunServiceAction={handleRunServiceActionById}
                 onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
@@ -1584,10 +1907,15 @@ export function App() {
             {view === 'toolbox' && (
               <ToolboxView
                 profile={hardwareProfile}
+                listeningPorts={processesSnap?.ports ?? []}
                 loading={loadingHardware}
-                onRefresh={() => void loadHardware()}
+                onRefresh={() => {
+                  void loadHardware()
+                  void loadProcesses(true)
+                }}
                 onRunTool={handleRunLaptopTool}
                 onSetKeepAwake={handleSetKeepAwake}
+                onOpenPorts={jumpToPorts}
                 onNotify={notify}
               />
             )}
@@ -1596,10 +1924,18 @@ export function App() {
                 installedApps={installedApps}
                 runningAppGroups={processesSnap?.groups ?? []}
                 startupItems={startupItems}
+                services={services}
+                loadingServices={loadingServices}
+                servicesError={servicesError}
+                serviceBusyIds={serviceBusyIds}
+                pinnedServiceIds={prefs.pinnedServiceIds ?? []}
+                serviceGroups={prefs.serviceGroups ?? []}
+                serviceTimers={serviceTimers}
                 residueGroups={residueGroups}
                 trustedLabels={prefs.trustedLabels}
                 loadingApps={loadingApps}
                 loadingStartup={loadingStartup}
+                startupError={startupError}
                 loadingResidue={loadingResidue}
                 initialSubTab={focusStartupSubTab}
                 initialStartupId={focusStartupId}
@@ -1611,6 +1947,14 @@ export function App() {
                 }}
                 onRefreshApps={loadInstalledApps}
                 onRefreshStartup={loadStartup}
+                onRefreshServices={() => void loadServices(true)}
+                onRunServiceAction={handleRunServiceAction}
+                onRunBatchServiceAction={handleRunBatchServiceAction}
+                onTogglePinService={handleTogglePinService}
+                onSaveServiceGroups={handleSaveServiceGroups}
+                onScheduleStop={handleScheduleServiceStop}
+                onCancelTimer={handleCancelServiceTimer}
+                onOpenLocalPort={handleOpenLocalPort}
                 onScanResidues={loadResidues}
                 onDisableStartup={handleDisableStartup}
                 onDisableOrphanStartups={handleDisableOrphanStartups}
@@ -1658,8 +2002,11 @@ export function App() {
                 onOpenLocalPort={handleOpenLocalPort}
                 onOpenSettings={openSettingsModal}
                 onFlushDns={() => void handleRunLaptopTool('flush_dns')}
+                onSaveHostsEntries={handleSaveHostsEntries}
                 onRevealPath={handleRevealPath}
                 onStopProcess={handleStopProcess}
+                onOpenService={(serviceId) => jumpToStartup(serviceId, 'all', 'startup')}
+                onRunServiceAction={handleRunServiceActionById}
                 onBlockFirewall={handleBlockFirewall}
                 onUnblockFirewall={handleUnblockFirewall}
                 onOpenSystemPane={handleOpenSystemPane}
@@ -1670,6 +2017,7 @@ export function App() {
               <AuditSettingsView
                 records={rollbackRecords}
                 events={events}
+                serviceHistory={serviceHistory}
                 diagnostics={diagnostics}
                 onRollback={handleRollback}
                 onBatchRollback={handleBatchRollback}
@@ -1678,6 +2026,7 @@ export function App() {
                 onPurgeAll={handlePurgeAllQuarantined}
                 onDismissEvent={handleDismissEvent}
                 onDismissAllEvents={handleDismissAllEvents}
+                onExportDiagnosticReport={handleExportDiagnosticReport}
                 onRevealPath={handleRevealPath}
                 onOpenSettings={openSettingsModal}
                 onNavigate={navigateTo}
@@ -1697,12 +2046,29 @@ export function App() {
           appGroups={processesSnap?.groups ?? []}
           ports={processesSnap?.ports ?? []}
           startupItems={startupItems}
+          services={services}
           onOpenChange={setPaletteOpen}
           onQueryChange={setPaletteQuery}
           onSelectView={navigateTo}
           onOpenApp={jumpToApp}
           onOpenPorts={jumpToPorts}
-          onOpenStartup={(id) => jumpToStartup(id)}
+          onOpenStartup={(id) => jumpToStartup(id, 'all', 'startup')}
+          onRunServiceAction={(id, action) => {
+            setPaletteOpen(false)
+            void handleRunServiceActionById(id, action)
+          }}
+          onStopProcess={(pid, force) => {
+            setPaletteOpen(false)
+            void handleStopProcess(pid, force)
+          }}
+          onStopAppGroup={(name, pids) => {
+            setPaletteOpen(false)
+            void handleStopAppGroup(name, pids, false)
+          }}
+          onRevealPath={(path) => {
+            setPaletteOpen(false)
+            void handleRevealPath(path)
+          }}
           onOpenSettings={openSettingsModal}
           onExecuteQuickAction={(actionId) => void handleExecuteQuickAction(actionId)}
           onDiagnoseTarget={(target) => jumpToNetXray(target)}
@@ -1743,7 +2109,8 @@ export function App() {
         )}
         <ToastStack
           items={toasts}
-          onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
+          onDismiss={dismissToast}
+          onHoverChange={handleToastHoverChange}
         />
         <GlobalContextMenu onRevealPath={handleRevealPath} onNotify={notify} />
       </div>

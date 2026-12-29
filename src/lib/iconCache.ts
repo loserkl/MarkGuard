@@ -1,31 +1,73 @@
 import { useEffect, useState } from 'react'
 import { guardApi } from './api'
 
-const MAX_CACHE_ENTRIES = 160
-const iconCache = new Map<string, string | null>()
+const MAX_CACHE_ENTRIES = 600
+const MISS_TTL_MS = 30_000
+
+interface IconCacheEntry {
+  value: string | null
+  expiresAt: number | null
+}
+
+const iconCache = new Map<string, IconCacheEntry>()
 const pendingPaths = new Set<string>()
 const keyListeners = new Map<string, Set<() => void>>()
 let flushTimer: number | null = null
 
-function cacheGet(key: string): string | null | undefined {
-  if (!iconCache.has(key)) { return undefined }
-  const value = iconCache.get(key)
-  // Refresh LRU recency
-  iconCache.delete(key)
-  iconCache.set(key, value ?? null)
-  return value ?? null
+function isFreshEntry(entry: IconCacheEntry | undefined): entry is IconCacheEntry {
+  if (!entry) { return false }
+  if (entry.expiresAt !== null && Date.now() >= entry.expiresAt) {
+    return false
+  }
+  return true
 }
 
-function cacheSet(key: string, value: string | null) {
+/** Pure read during render: never mutates the LRU map. */
+function cachePeek(key: string): string | null | undefined {
+  const entry = iconCache.get(key)
+  if (!isFreshEntry(entry)) {
+    return undefined
+  }
+  return entry.value
+}
+
+/** Called from effects only to refresh LRU order safely. */
+function cacheTouch(key: string): boolean {
+  const entry = iconCache.get(key)
+  if (!isFreshEntry(entry)) {
+    if (entry) {
+      iconCache.delete(key)
+    }
+    return false
+  }
+  iconCache.delete(key)
+  iconCache.set(key, entry)
+  return true
+}
+
+function cacheSet(key: string, value: string | null, ttlMs: number | null = null) {
   if (iconCache.has(key)) {
     iconCache.delete(key)
   } else if (iconCache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = iconCache.keys().next().value
-    if (oldest !== undefined) {
-      iconCache.delete(oldest)
+    // Prefer evicting an unmounted key first so visible rows never lose their icons
+    let evictKey: string | undefined
+    for (const candidate of iconCache.keys()) {
+      if (!keyListeners.has(candidate)) {
+        evictKey = candidate
+        break
+      }
+    }
+    if (evictKey === undefined) {
+      evictKey = iconCache.keys().next().value
+    }
+    if (evictKey !== undefined) {
+      iconCache.delete(evictKey)
     }
   }
-  iconCache.set(key, value)
+  iconCache.set(key, {
+    value,
+    expiresAt: ttlMs !== null ? Date.now() + ttlMs : null
+  })
 }
 
 function normalizeBundleKey(rawPath?: string | null): string | null {
@@ -70,14 +112,17 @@ async function flushQueue() {
   try {
     const resolved = await guardApi.getAppIcons(batch)
     for (const p of batch) {
-      cacheSet(p, resolved[p] ?? null)
+      const icon = resolved[p] ?? null
+      cacheSet(p, icon, icon === null ? MISS_TTL_MS : null)
       updatedKeys.push(p)
     }
-  } catch {
-    // Running outside Tauri or transient error: cache null to avoid tight retries
+  } catch (err) {
+    console.warn('[MarkGuard] app icon batch fetch failed:', err)
+    // Transient failure: cache null with short TTL so icons recover automatically later
     for (const p of batch) {
-      if (!iconCache.has(p)) {
-        cacheSet(p, null)
+      const existing = iconCache.get(p)
+      if (!isFreshEntry(existing)) {
+        cacheSet(p, null, MISS_TTL_MS)
         updatedKeys.push(p)
       }
     }
@@ -86,7 +131,7 @@ async function flushQueue() {
 }
 
 function enqueue(bundleKey: string) {
-  if (iconCache.has(bundleKey) || pendingPaths.has(bundleKey)) { return }
+  if (isFreshEntry(iconCache.get(bundleKey)) || pendingPaths.has(bundleKey)) { return }
   pendingPaths.add(bundleKey)
   if (flushTimer === null) {
     flushTimer = window.setTimeout(() => {
@@ -98,11 +143,15 @@ function enqueue(bundleKey: string) {
 export function useAppIcon(iconPath?: string | null): string | null {
   const bundleKey = normalizeBundleKey(iconPath)
   const [, setTick] = useState(0)
+  const renderedIcon = bundleKey ? (cachePeek(bundleKey) ?? null) : null
 
   useEffect(() => {
     if (!bundleKey) { return }
-    if (!iconCache.has(bundleKey)) {
+    const hit = cacheTouch(bundleKey)
+    if (!hit) {
       enqueue(bundleKey)
+    } else if ((cachePeek(bundleKey) ?? null) !== renderedIcon) {
+      setTick((t) => t + 1)
     }
     const onUpdate = () => setTick((t) => t + 1)
     let set = keyListeners.get(bundleKey)
@@ -119,8 +168,7 @@ export function useAppIcon(iconPath?: string | null): string | null {
         keyListeners.delete(bundleKey)
       }
     }
-  }, [bundleKey])
+  }, [bundleKey, renderedIcon])
 
-  if (!bundleKey) { return null }
-  return cacheGet(bundleKey) ?? null
+  return renderedIcon
 }

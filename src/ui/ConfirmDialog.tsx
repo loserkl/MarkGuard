@@ -9,9 +9,11 @@ interface ConfirmDialogProps {
   description: string
   detailCode?: string
   confirmLabel: string
+  secondaryLabel?: string
   danger?: boolean
   busy?: boolean
   onConfirm: () => void
+  onSecondary?: () => void
   onCancel: () => void
 }
 
@@ -21,9 +23,11 @@ export function ConfirmDialog({
   description,
   detailCode,
   confirmLabel,
+  secondaryLabel,
   danger = false,
   busy = false,
   onConfirm,
+  onSecondary,
   onCancel
 }: ConfirmDialogProps) {
   return (
@@ -66,10 +70,15 @@ export function ConfirmDialog({
             </pre>
           )}
 
-          <div className="-mx-4 -mb-4 mt-4 flex items-center justify-end gap-2 rounded-b-xl border-t border-line-hairline bg-chrome px-4 py-2.5">
-            <Button variant="secondary" onClick={onCancel} disabled={busy}>
+          <div className="-mx-4 -mb-4 mt-4 flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-line-hairline bg-chrome px-4 py-2.5">
+            <Button variant="ghost" onClick={onCancel} disabled={busy}>
               取消
             </Button>
+            {secondaryLabel && onSecondary && (
+              <Button variant="secondary" onClick={onSecondary} disabled={busy}>
+                {secondaryLabel}
+              </Button>
+            )}
             <Button
               variant={danger ? 'danger' : 'primary'}
               onClick={onConfirm}

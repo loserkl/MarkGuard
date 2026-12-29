@@ -16,6 +16,8 @@ import type {
   InstalledAppSummary,
   InstallerPackageItem,
   LaptopToolResult,
+  LoginItemEntry,
+  ManagedService,
   NetDiagnoseReport,
   NetXraySnapshot,
   NetworkEnvSnapshot,
@@ -26,6 +28,11 @@ import type {
   RollbackRecord,
   SelfDiagnostics,
   SentinelEvent,
+  ServiceAction,
+  ServiceActionLogEntry,
+  ServiceActionOutcome,
+  ServiceLogChunk,
+  ServiceTimerEntry,
   StartupItem,
   StorageInsightSnapshot,
   SystemOverview,
@@ -120,5 +127,50 @@ export const guardApi = {
     invoke<NetXraySnapshot>('get_net_xray', { forceRefresh }),
   diagnoseNetTarget: (target: string, activeProbe = true) =>
     invoke<NetDiagnoseReport>('diagnose_net_target', { target, activeProbe }),
-  inspectPortOwner: (port: number) => invoke<PortOwnerInsight[]>('inspect_port_owner', { port })
+  inspectPortOwner: (port: number) => invoke<PortOwnerInsight[]>('inspect_port_owner', { port }),
+  listServices: (forceRefresh = false) =>
+    invoke<ManagedService[]>('list_services', { forceRefresh }),
+  serviceAction: (
+    id: string,
+    action: ServiceAction,
+    opts?: { startNow?: boolean; stopNow?: boolean }
+  ) =>
+    invoke<ServiceActionOutcome>('service_action', {
+      id,
+      action,
+      startNow: opts?.startNow ?? false,
+      stopNow: opts?.stopNow ?? false
+    }),
+  serviceActionBatch: (ids: string[], action: ServiceAction) =>
+    invoke<ServiceActionOutcome[]>('service_action_batch', { ids, action }),
+  getServiceState: (id: string) => invoke<ManagedService>('get_service_state', { id }),
+  getServiceLogs: (id: string, stream: 'out' | 'err' = 'out', maxLines = 200) =>
+    invoke<ServiceLogChunk>('get_service_logs', { id, stream, maxLines }),
+  getServiceHistory: (serviceId?: string, limit = 50) =>
+    invoke<ServiceActionLogEntry[]>('get_service_history', {
+      serviceId: serviceId ?? null,
+      limit
+    }),
+  probePortReady: (port: number) => invoke<boolean>('probe_port_ready', { port }),
+  suspendProcess: (pid: number, suspend: boolean) =>
+    invoke<void>('suspend_process', { pid, suspend }),
+  suspendAppGroup: (pids: number[], suspend: boolean) =>
+    invoke<[number, number]>('suspend_app_group', { pids, suspend }),
+  scheduleServiceStop: (id: string, minutes: number) =>
+    invoke<ServiceTimerEntry>('schedule_service_stop', { id, minutes }),
+  cancelServiceTimer: (id: string) => invoke<void>('cancel_service_timer', { id }),
+  listServiceTimers: () => invoke<ServiceTimerEntry[]>('list_service_timers'),
+  saveHostsEntries: (entries: { ip: string; hostnames: string[] }[]) =>
+    invoke<RollbackRecord>('save_hosts_entries', { entries }),
+  listLoginItems: () => invoke<LoginItemEntry[]>('list_login_items'),
+  removeLoginItem: (name: string) => invoke<void>('remove_login_item', { name }),
+  registerProcessAsService: (params: {
+    name: string
+    program: string
+    args: string[]
+    workingDir: string | null
+    runAtLoad: boolean
+    keepAlive: boolean
+  }) => invoke<ManagedService>('register_process_as_service', params),
+  exportDiagnosticReport: () => invoke<string>('export_diagnostic_report')
 }

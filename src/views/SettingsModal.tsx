@@ -389,7 +389,7 @@ export function SettingsModal({
                           value={clashUrlDraft}
                           onChange={(e) => setClashUrlDraft(e.target.value)}
                           placeholder="http://127.0.0.1:9090（留空自动探测）"
-                          className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                          className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus focus:border-accent"
                         />
                         <div className="flex items-center gap-1">
                           <input
@@ -397,7 +397,7 @@ export function SettingsModal({
                             value={clashSecretDraft}
                             onChange={(e) => setClashSecretDraft(e.target.value)}
                             placeholder="本机 Secret（如无鉴权可留空）"
-                            className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                            className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus focus:border-accent"
                           />
                           <IconButton
                             label={showClashSecret ? '隐藏密钥' : '显示密钥'}

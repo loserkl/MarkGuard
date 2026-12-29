@@ -78,7 +78,11 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
             label: '剪切',
             icon: 'cut',
             onSelect: () => {
-              void navigator.clipboard.writeText(selected).catch(() => {})
+              void copyPlainText(selected, { preserveWhitespace: true }).then((ok) => {
+                if (!ok) {
+                  onNotify('danger', '写入剪贴板失败')
+                }
+              })
               const next = inputEl.value.slice(0, start) + inputEl.value.slice(end)
               setNativeInputValue(inputEl, next, start, start)
               inputEl.focus()
@@ -91,10 +95,8 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
             label: '复制',
             icon: 'copy',
             onSelect: () => {
-              void copyPlainText(selected).then((ok) => {
-                if (ok) {
-                  onNotify('ok', '已复制到剪贴板')
-                }
+              void copyPlainText(selected, { preserveWhitespace: true }).then((ok) => {
+                onNotify(ok ? 'ok' : 'danger', ok ? '已复制到剪贴板' : '复制失败，请检查剪贴板权限')
               })
             }
           })
@@ -133,6 +135,8 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
       } else {
         const selectedText = window.getSelection()?.toString().trim() ?? ''
         const copyHost = target.closest<HTMLElement>('[data-ctx-copy]')
+        const pidHost = target.closest<HTMLElement>('[data-ctx-pid]')
+        const portHost = target.closest<HTMLElement>('[data-ctx-port]')
         const pathHost = target.closest<HTMLElement>('[data-ctx-path]')
         const selectableHost = target.closest<HTMLElement>('.select-all, .select-text, pre, code')
 
@@ -143,9 +147,7 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
             icon: 'copy',
             onSelect: () => {
               void copyPlainText(selectedText).then((ok) => {
-                if (ok) {
-                  onNotify('ok', '已复制选中内容')
-                }
+                onNotify(ok ? 'ok' : 'danger', ok ? '已复制选中内容' : '复制失败，请检查剪贴板权限')
               })
             }
           })
@@ -158,9 +160,7 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
             icon: 'copy',
             onSelect: () => {
               void copyPlainText(val).then((ok) => {
-                if (ok) {
-                  onNotify('ok', `已${label}`)
-                }
+                onNotify(ok ? 'ok' : 'danger', ok ? `已${label}` : '复制失败，请检查剪贴板权限')
               })
             }
           })
@@ -173,13 +173,39 @@ export function GlobalContextMenu({ onRevealPath, onNotify }: GlobalContextMenuP
               icon: 'copy',
               onSelect: () => {
                 void copyPlainText(text).then((ok) => {
-                  if (ok) {
-                    onNotify('ok', '已复制到剪贴板')
-                  }
+                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制到剪贴板' : '复制失败，请检查剪贴板权限')
                 })
               }
             })
           }
+        }
+
+        const ctxPid = pidHost?.dataset.ctxPid
+        if (ctxPid) {
+          items.push({
+            id: 'copy-pid',
+            label: `复制 PID ${ctxPid}`,
+            icon: 'copy',
+            onSelect: () => {
+              void copyPlainText(ctxPid).then((ok) => {
+                onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${ctxPid}` : '复制失败')
+              })
+            }
+          })
+        }
+
+        const ctxPort = portHost?.dataset.ctxPort
+        if (ctxPort) {
+          items.push({
+            id: 'copy-port',
+            label: `复制端口 ${ctxPort}`,
+            icon: 'copy',
+            onSelect: () => {
+              void copyPlainText(ctxPort).then((ok) => {
+                onNotify(ok ? 'ok' : 'danger', ok ? `已复制端口 ${ctxPort}` : '复制失败')
+              })
+            }
+          })
         }
 
         const revealPath = pathHost?.dataset.ctxPath

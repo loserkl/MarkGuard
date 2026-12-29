@@ -91,15 +91,20 @@ export function savePersisted<T>(key: string, value: T): void {
   }
 }
 
-export async function copyPlainText(raw: string): Promise<boolean> {
-  const cleaned = raw.replace(ZERO_WIDTH_RE, '').trim()
+export async function copyPlainText(
+  raw: string,
+  options?: { preserveWhitespace?: boolean }
+): Promise<boolean> {
+  const withoutZeroWidth = raw.replace(ZERO_WIDTH_RE, '')
+  const cleaned = options?.preserveWhitespace ? withoutZeroWidth : withoutZeroWidth.trim()
   if (!cleaned) {
     return false
   }
   try {
     await navigator.clipboard.writeText(cleaned)
     return true
-  } catch {
+  } catch (err) {
+    console.warn('[MarkGuard] clipboard write failed:', err)
     return false
   }
 }

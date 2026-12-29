@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
 import {
   Activity,
   Check,
@@ -10,8 +11,14 @@ import {
   Layers,
   Lock,
   Moon,
+  Pause,
+  Play,
+  PlusCircle,
   Radio,
+  RefreshCw,
+  RotateCw,
   Search,
+  Snowflake,
   Square,
   Tag
 } from 'lucide-react'
@@ -25,6 +32,7 @@ import { formatBytes, formatPercent } from '../lib/format'
 import {
   buildPidToGroupMap,
   copyPlainText,
+  IS_MAC,
   readPersisted,
   REVEAL_IN_FM_LABEL,
   REVEAL_SHORT_LABEL,
@@ -35,7 +43,8 @@ import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   PortOwnerInsight,
   ProcessInspectDetails,
-  ProcessesAndPortsSnapshot
+  ProcessesAndPortsSnapshot,
+  ServiceAction
 } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
@@ -46,11 +55,14 @@ import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
+import { Switch } from '../ui/Switch'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'ports' | 'sleep'
 type BucketFilter = 'all' | 'heavy' | ProcessBucketKey
 type PortFilter = 'all' | 'exposed' | 'local'
+type PortProtoFilter = 'all' | 'tcp' | 'udp'
+type PortSortBy = 'port' | 'pid' | 'risk'
 type SortBy = 'memory' | 'cpu' | 'name'
 type DrawerTab = 'about' | 'children'
 
@@ -60,14 +72,32 @@ interface ProcessesViewProps {
   loading: boolean
   livePaused: boolean
   initialGroupId?: string | null
+  initialPortKey?: string | null
   initialTab?: SubTab | null
   onClearInitialFocus?: () => void
   onToggleLivePaused: () => void
   onRefresh: () => void
   onStopProcess: (pid: number, force: boolean) => Promise<void>
-  onStopAppGroup: (appName: string, pids: number[], force: boolean) => Promise<void>
+  onStopAppGroup: (
+    appName: string,
+    pids: number[],
+    force: boolean,
+    silent?: boolean,
+    skipRefresh?: boolean
+  ) => Promise<{ ok: boolean; stopped: number; skipped: number; error?: string } | void>
+  onSuspendAppGroup?: (appName: string, pids: number[], suspend: boolean) => Promise<void>
+  onRegisterAsService?: (params: {
+    name: string
+    program: string
+    args: string[]
+    workingDir: string | null
+    runAtLoad: boolean
+    keepAlive: boolean
+  }) => Promise<boolean>
   onOpenLocalPort: (port: number) => Promise<void>
   onDiagnosePort?: (port: number) => void
+  onOpenService?: (serviceId: string) => void
+  onRunServiceAction?: (serviceId: string, action: ServiceAction) => Promise<void>
   onOpenAppBundle: (appPath: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -76,13 +106,22 @@ interface ProcessesViewProps {
 export function ProcessesView({
   snapshot,
   netXrayPorts,
+  loading,
+  livePaused,
   initialGroupId,
+  initialPortKey,
   initialTab,
   onClearInitialFocus,
+  onToggleLivePaused,
+  onRefresh,
   onStopProcess,
   onStopAppGroup,
+  onSuspendAppGroup,
+  onRegisterAsService,
   onOpenLocalPort,
   onDiagnosePort,
+  onOpenService,
+  onRunServiceAction,
   onOpenAppBundle,
   onRevealPath,
   onNotify
@@ -90,6 +129,9 @@ export function ProcessesView({
   const [tab, setTab] = useState<SubTab>('apps')
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all')
   const [portFilter, setPortFilter] = useState<PortFilter>('all')
+  const [portProto, setPortProto] = useState<PortProtoFilter>('all')
+  const [portSort, setPortSort] = useState<PortSortBy>('port')
+  const [expandedAppSections, setExpandedAppSections] = useState<Record<string, boolean>>({})
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [sortBy, setSortBy] = useState<SortBy>(() =>
     readPersisted<SortBy>(
@@ -123,19 +165,36 @@ export function ProcessesView({
     pids?: number[]
     name: string
     force: boolean
+    serviceId?: string | null
+    serviceKeepAlive?: boolean | null
   } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
+  const [busySuspend, setBusySuspend] = useState(false)
+  const [registerDraft, setRegisterDraft] = useState<{
+    name: string
+    program: string
+    argsText: string
+    workingDir: string
+    runAtLoad: boolean
+    keepAlive: boolean
+  } | null>(null)
+  const [busyRegister, setBusyRegister] = useState(false)
 
   useEffect(() => {
-    if (!initialTab && !initialGroupId) { return }
+    if (!initialTab && !initialGroupId && !initialPortKey) { return }
     if (initialTab) { setTab(initialTab) }
     if (initialGroupId) {
       setTab('apps')
       setBucketFilter('all')
       setSelectedGroupId(initialGroupId)
     }
+    if (initialPortKey) {
+      setTab('ports')
+      setPortFilter('all')
+      setSelectedPortKey(initialPortKey)
+    }
     onClearInitialFocus?.()
-  }, [initialTab, initialGroupId, onClearInitialFocus])
+  }, [initialTab, initialGroupId, initialPortKey, onClearInitialFocus])
 
   const frozenOrderRef = useRef<Map<string, number>>(new Map())
   const groupHistoryRef = useRef<Map<string, { label: string; memMb: number; cpu: number }[]>>(
@@ -200,7 +259,7 @@ export function ProcessesView({
       )
     })
 
-    const sorted = [...filtered].sort((a, b) => {
+    return [...filtered].sort((a, b) => {
       if (hoveringList && frozenOrderRef.current.size > 0) {
         const ia = frozenOrderRef.current.get(a.groupId)
         const ib = frozenOrderRef.current.get(b.groupId)
@@ -210,14 +269,15 @@ export function ProcessesView({
       if (sortBy === 'name') { return a.displayName.localeCompare(b.displayName) }
       return b.totalMemoryBytes - a.totalMemoryBytes
     })
+  }, [allGroups, bucketFilter, q, sortBy, hoveringList])
 
+  useEffect(() => {
     if (!hoveringList) {
       const map = new Map<string, number>()
-      sorted.forEach((g, idx) => map.set(g.groupId, idx))
+      filteredGroups.forEach((g, idx) => map.set(g.groupId, idx))
       frozenOrderRef.current = map
     }
-    return sorted
-  }, [allGroups, bucketFilter, q, sortBy, hoveringList])
+  }, [filteredGroups, hoveringList])
 
   const sections = useMemo(() => buildProcessSections(filteredGroups), [filteredGroups])
   const maxGroupMem = useMemo(
@@ -251,40 +311,63 @@ export function ProcessesView({
 
   const filteredPorts = useMemo(() => {
     const list = snapshot?.ports ?? []
-    return list.filter((p) => {
-      if (portFilter === 'exposed' && p.risk !== 'warn' && p.risk !== 'danger') { return false }
-      if (portFilter === 'local' && p.risk !== 'safe') { return false }
-      if (!q) { return true }
-      return (
-        String(p.port).includes(q) ||
-        p.processName.toLowerCase().includes(q) ||
-        p.bindAddress.toLowerCase().includes(q) ||
-        String(p.pid).includes(q)
-      )
-    })
-  }, [snapshot, portFilter, q])
+    const riskWeight = (r: string) =>
+      r === 'danger' ? 3 : r === 'warn' ? 2 : r === 'info' ? 1 : 0
+    return list
+      .filter((p) => {
+        if (portFilter === 'exposed' && p.risk !== 'warn' && p.risk !== 'danger') { return false }
+        if (portFilter === 'local' && p.risk !== 'safe') { return false }
+        if (portProto !== 'all' && !p.protocol.toLowerCase().includes(portProto)) { return false }
+        if (!q) { return true }
+        return (
+          String(p.port).includes(q) ||
+          p.processName.toLowerCase().includes(q) ||
+          p.bindAddress.toLowerCase().includes(q) ||
+          String(p.pid).includes(q)
+        )
+      })
+      .sort((a, b) => {
+        if (portSort === 'pid') { return a.pid - b.pid || a.port - b.port }
+        if (portSort === 'risk') { return riskWeight(b.risk) - riskWeight(a.risk) || a.port - b.port }
+        return a.port - b.port || a.pid - b.pid
+      })
+  }, [snapshot, portFilter, portProto, portSort, q])
 
   const portSections = useMemo(() => buildPortSections(filteredPorts), [filteredPorts])
+  const visiblePortsFlat = useMemo(
+    () => portSections.flatMap((s) => s.ports),
+    [portSections]
+  )
 
   const activePort = useMemo(() => {
-    if (filteredPorts.length === 0) { return null }
+    if (visiblePortsFlat.length === 0) { return null }
     return (
-      filteredPorts.find(
+      visiblePortsFlat.find(
         (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === selectedPortKey
-      ) ?? filteredPorts[0]
+      ) ?? visiblePortsFlat[0]
     )
-  }, [filteredPorts, selectedPortKey])
+  }, [visiblePortsFlat, selectedPortKey])
 
-  const sleepList = snapshot?.sleepAssertions ?? []
+  const sleepList = useMemo(() => {
+    const raw = snapshot?.sleepAssertions ?? []
+    if (!q) { return raw }
+    return raw.filter(
+      (s) =>
+        s.processName.toLowerCase().includes(q) ||
+        s.reason.toLowerCase().includes(q) ||
+        s.assertionType.toLowerCase().includes(q) ||
+        String(s.pid).includes(q)
+    )
+  }, [snapshot, q])
 
   const activePid = activeGroup?.processes[0]?.pid ?? 0
   useEffect(() => {
+    setProcDetails(null)
     if (tab !== 'apps' || !activePid) {
-      setProcDetails(null)
       return
     }
     let cancelled = false
-    const timer = window.setTimeout(() => {
+    const fetchOnce = () => {
       void guardApi
         .inspectProcessDetails(activePid)
         .then((d) => {
@@ -293,16 +376,33 @@ export function ProcessesView({
         .catch(() => {
           if (!cancelled) { setProcDetails(null) }
         })
-    }, 120)
+    }
+    const timer = window.setTimeout(fetchOnce, 120)
+    const refreshInterval = window.setInterval(fetchOnce, 8000)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      window.clearInterval(refreshInterval)
     }
   }, [tab, activePid])
 
+  const isSectionCollapsed = useMemo(
+    () => (key: string, defaultCollapsed: boolean) => {
+      if (q || bucketFilter !== 'all') { return false }
+      return key in collapsedSections ? collapsedSections[key] : defaultCollapsed
+    },
+    [q, bucketFilter, collapsedSections]
+  )
+
   const visibleAppsFlat = useMemo(
-    () => sections.flatMap((s) => s.groups.slice(0, 80)),
-    [sections]
+    () =>
+      sections.flatMap((s) => {
+        if (isSectionCollapsed(s.key, s.defaultCollapsed)) {
+          return []
+        }
+        return expandedAppSections[s.key] ? s.groups : s.groups.slice(0, 80)
+      }),
+    [sections, isSectionCollapsed, expandedAppSections]
   )
 
   useListKeyboardNav({
@@ -314,7 +414,7 @@ export function ProcessesView({
   })
 
   useListKeyboardNav({
-    items: filteredPorts,
+    items: visiblePortsFlat,
     activeId: activePort
       ? `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
       : null,
@@ -346,11 +446,6 @@ export function ProcessesView({
     } finally {
       setBusyStop(false)
     }
-  }
-
-  const isSectionCollapsed = (key: string, defaultCollapsed: boolean) => {
-    if (q || bucketFilter !== 'all') { return false }
-    return key in collapsedSections ? collapsedSections[key] : defaultCollapsed
   }
 
   const toggleSection = (key: string, current: boolean) => {
@@ -393,8 +488,8 @@ export function ProcessesView({
                 }
               ]}
             />
-            {tab === 'apps' && (
-              <div className="pb-1.5">
+            <div className="flex items-center gap-1.5 pb-1.5">
+              {tab === 'apps' && (
                 <DropdownSelect
                   ariaLabel="排序方式"
                   value={sortBy}
@@ -409,8 +504,42 @@ export function ProcessesView({
                     savePersisted('processes.sortBy', next)
                   }}
                 />
-              </div>
-            )}
+              )}
+              {tab === 'ports' && (
+                <DropdownSelect
+                  ariaLabel="端口排序方式"
+                  value={portSort}
+                  options={[
+                    { value: 'port', label: '按端口号 ↑' },
+                    { value: 'risk', label: '按暴露面优先' },
+                    { value: 'pid', label: '按 PID ↑' }
+                  ]}
+                  onChange={setPortSort}
+                />
+              )}
+              <IconButton
+                surface="subtle"
+                label={livePaused ? '恢复实时刷新' : '暂停实时刷新'}
+                onClick={onToggleLivePaused}
+              >
+                {livePaused ? (
+                  <Play className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                ) : (
+                  <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+              </IconButton>
+              <IconButton
+                surface="subtle"
+                label="立即刷新进程与端口"
+                disabled={loading}
+                onClick={onRefresh}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
+              </IconButton>
+            </div>
           </div>
 
           <div className="flex min-h-10 flex-wrap items-center gap-2 py-1.5">
@@ -474,38 +603,68 @@ export function ProcessesView({
             )}
 
             {tab === 'ports' && (
-              <div
-                role="tablist"
-                aria-label="筛选端口范围"
-                className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
-              >
-                {(
-                  [
-                    ['all', '全部端口', portCounts.all],
-                    ['exposed', '对外暴露', portCounts.exposed],
-                    ['local', '仅本机', portCounts.local]
-                  ] as const
-                ).map(([key, label, count]) => {
-                  const active = portFilter === key
-                  return (
+              <>
+                <div
+                  role="tablist"
+                  aria-label="筛选端口范围"
+                  className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+                >
+                  {(
+                    [
+                      ['all', '全部端口', portCounts.all],
+                      ['exposed', '对外暴露', portCounts.exposed],
+                      ['local', '仅本机', portCounts.local]
+                    ] as const
+                  ).map(([key, label, count]) => {
+                    const active = portFilter === key
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setPortFilter(key)}
+                        className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
+                          active
+                            ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                            : 'text-ink-secondary hover:text-ink-primary'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        <span className="font-num text-ink-tertiary">{count}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div
+                  role="tablist"
+                  aria-label="筛选传输协议"
+                  className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+                >
+                  {(
+                    [
+                      ['all', '全部'],
+                      ['tcp', 'TCP'],
+                      ['udp', 'UDP']
+                    ] as const
+                  ).map(([key, label]) => (
                     <button
                       key={key}
                       type="button"
                       role="tab"
-                      aria-selected={active}
-                      onClick={() => setPortFilter(key)}
-                      className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
-                        active
+                      aria-selected={portProto === key}
+                      onClick={() => setPortProto(key)}
+                      className={`inline-flex h-6 items-center rounded-xs px-2 text-2xs transition-colors mg-focus ${
+                        portProto === key
                           ? 'bg-segActive font-medium text-ink-primary shadow-sm'
                           : 'text-ink-secondary hover:text-ink-primary'
                       }`}
                     >
-                      <span>{label}</span>
-                      <span className="font-num text-ink-tertiary">{count}</span>
+                      {label}
                     </button>
-                  )
-                })}
-              </div>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -590,12 +749,18 @@ export function ProcessesView({
                       />
                       {!collapsed && (
                         <div className="divide-y divide-line-hairline border-b border-line-hairline">
-                          {section.groups.slice(0, 80).map((group) => {
+                          {(expandedAppSections[section.key]
+                            ? section.groups
+                            : section.groups.slice(0, 80)
+                          ).map((group) => {
                             const selected = activeGroup?.groupId === group.groupId
                             const relPct = (group.totalMemoryBytes / maxGroupMem) * 100
                             return (
                               <div
                                 key={group.groupId}
+                                data-row-id={group.groupId}
+                                data-ctx-pid={String(group.pids[0] ?? '')}
+                                data-ctx-path={group.bundlePath || group.processes[0]?.exePath || ''}
                                 data-composite-row="true"
                                 onClick={() => setSelectedGroupId(group.groupId)}
                                 className={`mg-grid-proc h-9 cursor-pointer px-2.5 transition-colors ${
@@ -612,6 +777,9 @@ export function ProcessesView({
                                     <span className="truncate text-xs font-medium text-ink-primary">
                                       {group.displayName}
                                     </span>
+                                    {group.isSuspended && (
+                                      <Badge tone="info">已冻结</Badge>
+                                    )}
                                     {group.totalCpuPercent >= 35 && (
                                       <Badge tone="warn">高负载</Badge>
                                     )}
@@ -653,6 +821,22 @@ export function ProcessesView({
                               </div>
                             )
                           })}
+                          {!expandedAppSections[section.key] && section.groups.length > 80 && (
+                            <div className="flex justify-center py-2">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setExpandedAppSections((prev) => ({
+                                    ...prev,
+                                    [section.key]: true
+                                  }))
+                                }
+                              >
+                                显示更多（剩余 {section.groups.length - 80} 项）
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -699,6 +883,10 @@ export function ProcessesView({
                         return (
                           <div
                             key={key}
+                            data-row-id={key}
+                            data-ctx-pid={String(item.pid)}
+                            data-ctx-port={String(item.port)}
+                            data-ctx-path={item.exePath || ''}
                             data-composite-row="true"
                             onClick={() => setSelectedPortKey(key)}
                             className={`mg-grid-port h-9 cursor-pointer px-2.5 text-xs transition-colors ${
@@ -809,19 +997,34 @@ export function ProcessesView({
                           </Button>
                         )}
                         {!isProt && (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() =>
-                              setConfirmTarget({
-                                pid: s.pid,
-                                name: s.processName,
-                                force: false
-                              })
-                            }
-                          >
-                            退出
-                          </Button>
+                          <>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() =>
+                                setConfirmTarget({
+                                  pid: s.pid,
+                                  name: s.processName,
+                                  force: false
+                                })
+                              }
+                            >
+                              退出
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() =>
+                                setConfirmTarget({
+                                  pid: s.pid,
+                                  name: s.processName,
+                                  force: true
+                                })
+                              }
+                            >
+                              强制
+                            </Button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -1030,7 +1233,7 @@ export function ProcessesView({
                                     )}
                                   </IconButton>
                                   <IconButton
-                                    label="在访达中打开工作目录"
+                                    label={`${REVEAL_IN_FM_LABEL}（工作目录）`}
                                     onClick={() =>
                                       procDetails.workingDir &&
                                       onRevealPath(procDetails.workingDir)
@@ -1087,6 +1290,60 @@ export function ProcessesView({
                         )
                       })()}
 
+                      {activeGroup.serviceId && (
+                        <div className="mg-inset-card border-l-2 border-l-accent p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-ink-primary">
+                              由系统后台服务托管
+                            </span>
+                            {activeGroup.serviceKeepAlive && (
+                              <Badge tone="warn">KeepAlive 常驻</Badge>
+                            )}
+                          </div>
+                          <div className="font-mono-code text-2xs text-ink-secondary break-all">
+                            {activeGroup.serviceId}
+                          </div>
+                          {activeGroup.serviceKeepAlive && (
+                            <p className="text-2xs leading-relaxed text-ink-tertiary">
+                              直接结束进程会被系统自动拉起；请使用下方「停止服务」彻底卸载作业。
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {onRunServiceAction && !activeGroup.isProtected && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={() =>
+                                    void onRunServiceAction(activeGroup.serviceId!, 'stop')
+                                  }
+                                >
+                                  停止服务
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() =>
+                                    void onRunServiceAction(activeGroup.serviceId!, 'restart')
+                                  }
+                                >
+                                  重启服务
+                                </Button>
+                              </>
+                            )}
+                            {onOpenService && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => onOpenService(activeGroup.serviceId!)}
+                              >
+                                前往服务管理
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                       {(activeGroup.bundlePath || activeGroup.processes[0]?.exePath) && (
                         <div className="mg-inset-card p-3 space-y-1.5">
                           <div className="flex items-center justify-between">
@@ -1125,6 +1382,51 @@ export function ProcessesView({
                         </div>
                       )}
 
+                      {IS_MAC &&
+                        onRegisterAsService &&
+                        !activeGroup.serviceId &&
+                        !activeGroup.isProtected &&
+                        activeGroup.processes[0]?.exePath && (
+                          <div className="mg-inset-card flex items-center justify-between gap-2 p-2.5 text-2xs">
+                            <div className="min-w-0">
+                              <div className="font-medium text-ink-primary">手动运行的后台进程</div>
+                              <div className="text-ink-tertiary truncate">
+                                可一键注册为用户常驻服务，支持开机自启与启停管理
+                              </div>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                const main = activeGroup.processes[0]
+                                const sanitizedName = activeGroup.displayName
+                                  .toLowerCase()
+                                  .replace(/[^a-z0-9._-]+/g, '-')
+                                  .replace(/^-+|-+$/g, '') || 'custom-service'
+                                const rawCmd = (main.command ?? '').trim()
+                                let extraArgs = ''
+                                if (main.exePath && rawCmd.startsWith(main.exePath)) {
+                                  extraArgs = rawCmd.slice(main.exePath.length).trim()
+                                } else {
+                                  const parts = rawCmd ? rawCmd.split(/\s+/) : []
+                                  extraArgs = parts.length > 1 ? parts.slice(1).join(' ') : ''
+                                }
+                                setRegisterDraft({
+                                  name: sanitizedName.slice(0, 48),
+                                  program: main.exePath,
+                                  argsText: extraArgs,
+                                  workingDir: procDetails?.workingDir ?? '',
+                                  runAtLoad: true,
+                                  keepAlive: true
+                                })
+                              }}
+                            >
+                              <PlusCircle className="h-3 w-3" strokeWidth={1.75} />
+                              注册为服务
+                            </Button>
+                          </div>
+                        )}
+
                       {activeGroup.processes[0]?.command && (
                         <div className="mg-inset-card p-3 space-y-1.5">
                           <div className="flex items-center justify-between">
@@ -1159,8 +1461,14 @@ export function ProcessesView({
                           variant="ghost"
                           onClick={() => {
                             const pidText = activeGroup.pids.join(', ')
-                            void navigator.clipboard.writeText(pidText)
-                            onNotify('ok', `已复制全部 PID（${activeGroup.pids.length} 个）`)
+                            void copyPlainText(pidText).then((ok) => {
+                              onNotify(
+                                ok ? 'ok' : 'danger',
+                                ok
+                                  ? `已复制全部 PID（${activeGroup.pids.length} 个）`
+                                  : '复制 PID 失败'
+                              )
+                            })
                           }}
                         >
                           <Copy className="h-3 w-3" strokeWidth={1.75} />
@@ -1178,8 +1486,7 @@ export function ProcessesView({
                               <div className="flex items-center gap-2 min-w-0">
                                 <button
                                   type="button"
-                                  role="option"
-                                  aria-selected={false}
+                                  data-composite-row="true"
                                   title="点击复制 PID"
                                   onClick={() => void copyValue(`pid-${proc.pid}`, String(proc.pid))}
                                   className="rounded-xs bg-subtle px-1.5 py-0.5 font-mono-code font-medium text-ink-primary hover:bg-selected transition-colors tabular-nums mg-focus"
@@ -1202,7 +1509,10 @@ export function ProcessesView({
                                       setConfirmTarget({
                                         pid: proc.pid,
                                         name: `${proc.name} (PID ${proc.pid})`,
-                                        force: false
+                                        force: false,
+                                        serviceId: proc.serviceId ?? activeGroup.serviceId,
+                                        serviceKeepAlive:
+                                          proc.serviceKeepAlive ?? activeGroup.serviceKeepAlive
                                       })
                                     }
                                   >
@@ -1241,13 +1551,50 @@ export function ProcessesView({
                       >
                         {REVEAL_SHORT_LABEL}
                       </Button>
+                      {IS_MAC && onSuspendAppGroup && (
+                        <Button
+                          size="md"
+                          variant="secondary"
+                          disabled={busySuspend}
+                          onClick={async () => {
+                            setBusySuspend(true)
+                            try {
+                              await onSuspendAppGroup(
+                                activeGroup.displayName,
+                                activeGroup.pids,
+                                !activeGroup.isSuspended
+                              )
+                            } finally {
+                              setBusySuspend(false)
+                            }
+                          }}
+                        >
+                          <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          {activeGroup.isSuspended ? '恢复运行' : '冻结暂停'}
+                        </Button>
+                      )}
                       {activeGroup.bundlePath && activeGroup.bundlePath.endsWith('.app') && (
                         <Button
                           size="md"
                           variant="secondary"
-                          onClick={() => onOpenAppBundle(activeGroup.bundlePath ?? '')}
+                          onClick={async () => {
+                            const bundle = activeGroup.bundlePath ?? ''
+                            const res = await onStopAppGroup(
+                              activeGroup.displayName,
+                              activeGroup.pids,
+                              false,
+                              true
+                            )
+                            if (!res || res.ok) {
+                              window.setTimeout(() => onOpenAppBundle(bundle), 650)
+                              onNotify('ok', `正在重启「${activeGroup.displayName}」…`)
+                            } else {
+                              onNotify('danger', res.error ?? '退出应用失败，无法重启')
+                            }
+                          }}
                         >
-                          启动应用
+                          <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          重启应用
                         </Button>
                       )}
                       <Button
@@ -1258,7 +1605,9 @@ export function ProcessesView({
                             pid: activeGroup.processes[0]?.pid ?? 0,
                             pids: activeGroup.pids,
                             name: activeGroup.displayName,
-                            force: true
+                            force: true,
+                            serviceId: activeGroup.serviceId,
+                            serviceKeepAlive: activeGroup.serviceKeepAlive
                           })
                         }
                       >
@@ -1272,7 +1621,9 @@ export function ProcessesView({
                             pid: activeGroup.processes[0]?.pid ?? 0,
                             pids: activeGroup.pids,
                             name: activeGroup.displayName,
-                            force: false
+                            force: false,
+                            serviceId: activeGroup.serviceId,
+                            serviceKeepAlive: activeGroup.serviceKeepAlive
                           })
                         }
                       >
@@ -1302,19 +1653,19 @@ export function ProcessesView({
                     size="md"
                   />
                   <InspectorPager
-                    index={filteredPorts.findIndex(
+                    index={visiblePortsFlat.findIndex(
                       (p) =>
                         `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` ===
                         `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
                     )}
-                    total={filteredPorts.length}
+                    total={visiblePortsFlat.length}
                     onPrev={() => {
                       const curKey = `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
-                      const idx = filteredPorts.findIndex(
+                      const idx = visiblePortsFlat.findIndex(
                         (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === curKey
                       )
                       if (idx > 0) {
-                        const prevPort = filteredPorts[idx - 1]
+                        const prevPort = visiblePortsFlat[idx - 1]
                         setSelectedPortKey(
                           `${prevPort.protocol}-${prevPort.bindAddress}-${prevPort.port}-${prevPort.pid}`
                         )
@@ -1322,11 +1673,11 @@ export function ProcessesView({
                     }}
                     onNext={() => {
                       const curKey = `${activePort.protocol}-${activePort.bindAddress}-${activePort.port}-${activePort.pid}`
-                      const idx = filteredPorts.findIndex(
+                      const idx = visiblePortsFlat.findIndex(
                         (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}` === curKey
                       )
-                      if (idx >= 0 && idx < filteredPorts.length - 1) {
-                        const nextPort = filteredPorts[idx + 1]
+                      if (idx >= 0 && idx < visiblePortsFlat.length - 1) {
+                        const nextPort = visiblePortsFlat[idx + 1]
                         setSelectedPortKey(
                           `${nextPort.protocol}-${nextPort.bindAddress}-${nextPort.port}-${nextPort.pid}`
                         )
@@ -1407,6 +1758,49 @@ export function ProcessesView({
                   </div>
                 </div>
 
+                {activePort.serviceId && (
+                  <div className="mg-inset-card border-l-2 border-l-accent p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-ink-primary">所属托管服务</h3>
+                      {activePort.serviceKeepAlive && <Badge tone="warn">KeepAlive 常驻</Badge>}
+                    </div>
+                    <div className="font-mono-code text-2xs text-ink-secondary break-all">
+                      {activePort.serviceId}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onRunServiceAction && !activePort.isProtected && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => void onRunServiceAction(activePort.serviceId!, 'stop')}
+                          >
+                            停止服务
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              void onRunServiceAction(activePort.serviceId!, 'restart')
+                            }
+                          >
+                            重启服务
+                          </Button>
+                        </>
+                      )}
+                      {onOpenService && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onOpenService(activePort.serviceId!)}
+                        >
+                          前往服务管理
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="mg-inset-card p-3">
                   <h3 className="mb-1 text-xs font-semibold text-ink-primary">访问说明</h3>
                   <p className="leading-relaxed text-ink-secondary">{activePort.riskReason}</p>
@@ -1449,12 +1843,29 @@ export function ProcessesView({
                     </Button>
                     <Button
                       size="md"
+                      variant="danger"
+                      onClick={() =>
+                        setConfirmTarget({
+                          pid: activePort.pid,
+                          name: `${activePort.processName} (:${activePort.port})`,
+                          force: true,
+                          serviceId: activePort.serviceId,
+                          serviceKeepAlive: activePort.serviceKeepAlive
+                        })
+                      }
+                    >
+                      强制释放
+                    </Button>
+                    <Button
+                      size="md"
                       variant="primary"
                       onClick={() =>
                         setConfirmTarget({
                           pid: activePort.pid,
                           name: `${activePort.processName} (:${activePort.port})`,
-                          force: false
+                          force: false,
+                          serviceId: activePort.serviceId,
+                          serviceKeepAlive: activePort.serviceKeepAlive
                         })
                       }
                     >
@@ -1476,22 +1887,197 @@ export function ProcessesView({
 
       <ConfirmDialog
         open={!!confirmTarget}
-        title={confirmTarget?.force ? '确认强制结束进程' : '确认退出进程'}
-        description={
-          confirmTarget?.pids && confirmTarget.pids.length > 1
-            ? confirmTarget.force
-              ? `将强制终止「${confirmTarget.name}」的全部 ${confirmTarget.pids.length} 个进程（SIGKILL），未保存内容将丢失。`
-              : `将向「${confirmTarget.name}」的全部 ${confirmTarget.pids.length} 个进程发送常规退出信号（SIGTERM），请确认没有未保存的内容。`
+        title={
+          confirmTarget?.serviceKeepAlive && confirmTarget.serviceId
+            ? `「${confirmTarget.name}」由常驻服务托管`
             : confirmTarget?.force
-              ? `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送强制终止信号（SIGKILL），适合软件彻底卡死无响应时使用，未保存内容将丢失。`
-              : `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM）。请确认其中没有未保存的内容。`
+              ? '确认强制结束进程'
+              : '确认退出进程'
         }
-        confirmLabel={confirmTarget?.force ? '强制结束' : '退出进程'}
+        description={
+          confirmTarget?.serviceKeepAlive && confirmTarget.serviceId
+            ? `该进程归属于 KeepAlive 服务（${confirmTarget.serviceId}）。仅结束进程会被系统在几秒内自动重新拉起；推荐选择「停止服务」彻底卸载运行态（保留配置文件）。`
+            : confirmTarget?.pids && confirmTarget.pids.length > 1
+              ? confirmTarget.force
+                ? `将强制终止「${confirmTarget.name}」的全部 ${confirmTarget.pids.length} 个进程（SIGKILL），未保存内容将丢失。`
+                : `将向「${confirmTarget.name}」的全部 ${confirmTarget.pids.length} 个进程发送常规退出信号（SIGTERM），请确认没有未保存的内容。`
+              : confirmTarget?.force
+                ? `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送强制终止信号（SIGKILL），适合软件彻底卡死无响应时使用，未保存内容将丢失。`
+                : `将向「${confirmTarget?.name ?? ''}」(PID ${confirmTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM）。请确认其中没有未保存的内容。`
+        }
+        confirmLabel={
+          confirmTarget?.serviceKeepAlive && confirmTarget.serviceId && onRunServiceAction
+            ? '停止服务（推荐）'
+            : confirmTarget?.force
+              ? '强制结束'
+              : '退出进程'
+        }
+        secondaryLabel={
+          confirmTarget?.serviceKeepAlive && confirmTarget.serviceId && onRunServiceAction
+            ? '仅结束进程（将被拉起）'
+            : undefined
+        }
         danger
         busy={busyStop}
-        onConfirm={handleConfirmStop}
+        onSecondary={
+          confirmTarget?.serviceKeepAlive && confirmTarget.serviceId && onRunServiceAction
+            ? handleConfirmStop
+            : undefined
+        }
+        onConfirm={async () => {
+          if (confirmTarget?.serviceKeepAlive && confirmTarget.serviceId && onRunServiceAction) {
+            const sid = confirmTarget.serviceId
+            setBusyStop(true)
+            try {
+              await onRunServiceAction(sid, 'stop')
+              setConfirmTarget(null)
+            } finally {
+              setBusyStop(false)
+            }
+            return
+          }
+          await handleConfirmStop()
+        }}
         onCancel={() => setConfirmTarget(null)}
       />
+
+      {/* M4 N11: Register Running Process as User LaunchAgent Wizard */}
+      <Dialog.Root
+        open={registerDraft !== null}
+        onOpenChange={(open) => {
+          if (!open && !busyRegister) { setRegisterDraft(null) }
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-backdrop mg-backdrop mg-anim-fade" />
+          <Dialog.Content className="mg-surface-modal fixed left-1/2 top-1/2 z-confirm w-full max-w-lg -translate-x-1/2 -translate-y-1/2 p-4 space-y-3 mg-anim-dialog">
+            <Dialog.Title className="text-sm font-semibold text-ink-primary">
+              注册为本机后台服务（LaunchAgent）
+            </Dialog.Title>
+            <Dialog.Description className="text-2xs text-ink-tertiary">
+              将在用户目录生成配置文件并加载到会话域，随时可在「隔离箱」一键撤销或停用。
+            </Dialog.Description>
+            {registerDraft && (
+              <div className="space-y-2.5 text-xs">
+                <label className="block space-y-1">
+                  <span className="text-2xs text-ink-secondary">
+                    服务短名称（将生成 local.markguard.{registerDraft.name || 'name'}）
+                  </span>
+                  <input
+                    type="text"
+                    value={registerDraft.name}
+                    onChange={(e) =>
+                      setRegisterDraft((d) => (d ? { ...d, name: e.target.value } : d))
+                    }
+                    className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary mg-focus"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-2xs text-ink-secondary">可执行程序路径</span>
+                  <input
+                    type="text"
+                    value={registerDraft.program}
+                    onChange={(e) =>
+                      setRegisterDraft((d) => (d ? { ...d, program: e.target.value } : d))
+                    }
+                    className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary mg-focus"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-2xs text-ink-secondary">启动参数（空格分隔，可选）</span>
+                  <input
+                    type="text"
+                    value={registerDraft.argsText}
+                    onChange={(e) =>
+                      setRegisterDraft((d) => (d ? { ...d, argsText: e.target.value } : d))
+                    }
+                    className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary mg-focus"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-2xs text-ink-secondary">工作目录（可选）</span>
+                  <input
+                    type="text"
+                    value={registerDraft.workingDir}
+                    onChange={(e) =>
+                      setRegisterDraft((d) => (d ? { ...d, workingDir: e.target.value } : d))
+                    }
+                    className="h-7 w-full rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary mg-focus"
+                  />
+                </label>
+                <div className="flex items-center justify-between rounded-sm border border-line-hairline bg-subtle px-2.5 py-2">
+                  <div>
+                    <div className="font-medium text-ink-primary">登录时自动启动（RunAtLoad）</div>
+                    <div className="text-2xs text-ink-tertiary">登录桌面后自动拉起该服务</div>
+                  </div>
+                  <Switch
+                    label="切换 RunAtLoad"
+                    checked={registerDraft.runAtLoad}
+                    onChange={(v) =>
+                      setRegisterDraft((d) => (d ? { ...d, runAtLoad: v } : d))
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-sm border border-line-hairline bg-subtle px-2.5 py-2">
+                  <div>
+                    <div className="font-medium text-ink-primary">异常退出自动拉起（KeepAlive）</div>
+                    <div className="text-2xs text-ink-tertiary">服务意外崩溃后由系统自动重启</div>
+                  </div>
+                  <Switch
+                    label="切换 KeepAlive"
+                    checked={registerDraft.keepAlive}
+                    onChange={(v) =>
+                      setRegisterDraft((d) => (d ? { ...d, keepAlive: v } : d))
+                    }
+                  />
+                </div>
+                <div className="rounded-sm border border-line-hairline bg-subtle px-2.5 py-1.5 font-mono-code text-2xs text-ink-tertiary break-all">
+                  配置文件：~/Library/LaunchAgents/local.markguard.
+                  {registerDraft.name || 'name'}.plist
+                </div>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyRegister}
+                onClick={() => setRegisterDraft(null)}
+              >
+                取消
+              </Button>
+              <Button
+                size="sm"
+                variant="accent"
+                disabled={busyRegister || !registerDraft?.name.trim() || !registerDraft?.program.trim()}
+                onClick={async () => {
+                  if (!registerDraft || !onRegisterAsService) { return }
+                  setBusyRegister(true)
+                  try {
+                    const args = registerDraft.argsText
+                      .trim()
+                      .split(/\s+/)
+                      .filter(Boolean)
+                    const ok = await onRegisterAsService({
+                      name: registerDraft.name.trim(),
+                      program: registerDraft.program.trim(),
+                      args,
+                      workingDir: registerDraft.workingDir.trim() || null,
+                      runAtLoad: registerDraft.runAtLoad,
+                      keepAlive: registerDraft.keepAlive
+                    })
+                    if (ok) { setRegisterDraft(null) }
+                  } finally {
+                    setBusyRegister(false)
+                  }
+                }}
+              >
+                {busyRegister ? '注册中…' : '确认注册并加载'}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   )
 }

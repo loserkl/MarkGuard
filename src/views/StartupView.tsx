@@ -3,24 +3,14 @@ import {
   Archive,
   Check,
   Copy,
-  FileCode2,
-  Fingerprint,
   FolderOpen,
   HardDrive,
-  Hash,
-  Info,
-  KeyRound,
-  Layers,
   Package,
   Play,
-  PowerOff,
   Search,
-  ShieldAlert,
-  ShieldCheck,
   Zap
 } from 'lucide-react'
-import { buildStartupSections } from '../lib/classify'
-import { formatBytes, residueKindLabel, startupScopeLabel } from '../lib/format'
+import { formatBytes, residueKindLabel } from '../lib/format'
 import {
   buildGroupIndexMaps,
   copyPlainText,
@@ -34,8 +24,14 @@ import type {
   AppProcessGroup,
   AppResidueGroup,
   InstalledAppSummary,
+  ManagedService,
+  ServiceAction,
+  ServiceGroup,
+  ServiceTimerEntry,
   StartupItem
 } from '../lib/types'
+import { ServicesTab } from './startup/ServicesTab'
+import type { ServiceFilter } from './startup/serviceUtils'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -44,7 +40,6 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
-import { SectionHeader } from '../ui/SectionHeader'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'startup' | 'residue' | 'profiles'
@@ -52,7 +47,6 @@ type ProfileMode = 'purge' | 'launch'
 type StartupFilter = 'all' | 'running' | 'orphan' | 'user'
 type AppFilter = 'all' | 'running' | 'with_data'
 type AppSort = 'size' | 'name' | 'running'
-type DrawerTab = 'about' | 'files'
 
 interface PinnedLaunchApp {
   name: string
@@ -63,17 +57,37 @@ interface StartupViewProps {
   installedApps: InstalledAppSummary[]
   runningAppGroups: AppProcessGroup[]
   startupItems: StartupItem[]
+  services: ManagedService[]
+  loadingServices: boolean
+  servicesError?: string | null
+  serviceBusyIds: Record<string, ServiceAction | 'batch'>
+  pinnedServiceIds: string[]
+  serviceGroups: ServiceGroup[]
+  serviceTimers?: ServiceTimerEntry[]
   residueGroups: AppResidueGroup[]
   trustedLabels: string[]
   loadingApps: boolean
   loadingStartup: boolean
+  startupError?: string | null
   loadingResidue: boolean
   initialSubTab?: SubTab | null
   initialStartupId?: string | null
-  initialFilter?: StartupFilter | null
+  initialFilter?: StartupFilter | ServiceFilter | null
   onClearInitialFocus?: () => void
   onRefreshApps: () => void
   onRefreshStartup: () => void
+  onRefreshServices: () => void
+  onRunServiceAction: (
+    service: ManagedService,
+    action: ServiceAction,
+    opts?: { startNow?: boolean; stopNow?: boolean }
+  ) => Promise<unknown>
+  onRunBatchServiceAction: (ids: string[], action: ServiceAction) => Promise<unknown>
+  onTogglePinService: (serviceId: string) => void
+  onSaveServiceGroups?: (groups: ServiceGroup[]) => void
+  onScheduleStop?: (service: ManagedService, minutes: number) => void
+  onCancelTimer?: (serviceId: string) => void
+  onOpenLocalPort: (port: number) => void
   onScanResidues: () => void
   onDisableStartup: (itemId: string) => Promise<boolean>
   onDisableOrphanStartups: (itemIds: string[]) => Promise<void>
@@ -83,8 +97,9 @@ interface StartupViewProps {
     appName: string,
     pids: number[],
     force: boolean,
-    silent?: boolean
-  ) => Promise<void>
+    silent?: boolean,
+    skipRefresh?: boolean
+  ) => Promise<{ ok: boolean; stopped: number; skipped: number; error?: string } | void>
   onOpenAppBundle: (appPath: string, silent?: boolean) => Promise<boolean> | void
   onOpenSystemPane: (pane: string) => void
   onRevealPath: (path: string) => void
@@ -95,15 +110,33 @@ export function StartupView({
   installedApps,
   runningAppGroups,
   startupItems,
+  services,
+  loadingServices,
+  servicesError,
+  serviceBusyIds,
+  pinnedServiceIds,
+  serviceGroups,
+  serviceTimers = [],
   residueGroups,
   trustedLabels,
   loadingApps,
+  loadingStartup,
+  startupError,
   loadingResidue,
   initialSubTab,
   initialStartupId,
   initialFilter,
   onClearInitialFocus,
   onRefreshApps,
+  onRefreshStartup,
+  onRefreshServices,
+  onRunServiceAction,
+  onRunBatchServiceAction,
+  onTogglePinService,
+  onSaveServiceGroups,
+  onScheduleStop,
+  onCancelTimer,
+  onOpenLocalPort,
   onScanResidues,
   onDisableStartup,
   onDisableOrphanStartups,
@@ -116,7 +149,6 @@ export function StartupView({
   onNotify
 }: StartupViewProps) {
   const [tab, setTab] = useState<SubTab>('apps')
-  const [filter, setFilter] = useState<StartupFilter>('all')
   const [appFilter, setAppFilter] = useState<AppFilter>('all')
   const [residueOrphanOnly, setResidueOrphanOnly] = useState(false)
   const [appSort, setAppSort] = useState<AppSort>(() =>
@@ -153,15 +185,11 @@ export function StartupView({
   const [launchPinnedOnly, setLaunchPinnedOnly] = useState(false)
   const [confirmBatchPurge, setConfirmBatchPurge] = useState(false)
   const [busyBatchLaunch, setBusyBatchLaunch] = useState(false)
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
   const [query, setQuery] = useState('')
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null)
-  const [selectedStartupId, setSelectedStartupId] = useState<string | null>(null)
   const [selectedResidueId, setSelectedResidueId] = useState<string | null>(null)
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
-  const [confirmStartup, setConfirmStartup] = useState<StartupItem | null>(null)
   const [confirmCleanOrphans, setConfirmCleanOrphans] = useState(false)
   const [confirmCleanOrphanResidues, setConfirmCleanOrphanResidues] = useState(false)
   const [confirmQuarantine, setConfirmQuarantine] = useState<{
@@ -186,12 +214,12 @@ export function StartupView({
     } else if (initialStartupId || initialFilter) {
       setTab('startup')
     }
-    if (initialFilter) { setFilter(initialFilter) }
-    if (initialStartupId) {
-      setFilter('all')
-      setSelectedStartupId(initialStartupId)
+    if (
+      (initialSubTab !== 'startup' && !initialStartupId && !initialFilter) ||
+      (initialSubTab === 'startup' && !initialStartupId && (!initialFilter || initialFilter === 'user'))
+    ) {
+      onClearInitialFocus?.()
     }
-    onClearInitialFocus?.()
   }, [
     initialSubTab,
     initialStartupId,
@@ -250,10 +278,12 @@ export function StartupView({
     [orphanResidueGroups]
   )
 
-  const orphanIds = useMemo(
-    () => startupItems.filter((i) => i.isOrphan).map((i) => i.id),
-    [startupItems]
-  )
+  const orphanIds = useMemo(() => {
+    if (services.length > 0) {
+      return services.filter((s) => s.isOrphan && !s.isProtected).map((s) => s.id)
+    }
+    return startupItems.filter((i) => i.isOrphan).map((i) => i.id)
+  }, [services, startupItems])
 
   const activeInstalledApp = useMemo(() => {
     if (filteredApps.length === 0) { return null }
@@ -262,31 +292,10 @@ export function StartupView({
 
   const counts = useMemo(
     () => ({
-      all: startupItems.length,
-      running: startupItems.filter((i) => i.running).length,
-      orphan: startupItems.filter((i) => i.isOrphan).length,
-      user: startupItems.filter((i) => !i.requiresElevation).length
+      all: services.length || startupItems.length,
+      orphan: orphanIds.length
     }),
-    [startupItems]
-  )
-
-  const filteredStartups = useMemo(() => {
-    return startupItems.filter((item) => {
-      if (filter === 'running' && !item.running) { return false }
-      if (filter === 'orphan' && !item.isOrphan) { return false }
-      if (filter === 'user' && item.requiresElevation) { return false }
-      if (!q) { return true }
-      return (
-        item.displayName.toLowerCase().includes(q) ||
-        item.label.toLowerCase().includes(q) ||
-        item.plistOrSourcePath.toLowerCase().includes(q)
-      )
-    })
-  }, [startupItems, filter, q])
-
-  const startupSections = useMemo(
-    () => buildStartupSections(filteredStartups),
-    [filteredStartups]
+    [services.length, startupItems.length, orphanIds.length]
   )
 
   useListKeyboardNav({
@@ -297,24 +306,29 @@ export function StartupView({
     enabled: tab === 'apps'
   })
 
-  useListKeyboardNav({
-    items: filteredStartups,
-    activeId: selectedStartupId,
-    getId: (s) => s.id,
-    onSelect: (s) => setSelectedStartupId(s.id),
-    enabled: tab === 'startup'
-  })
+  const [residueSort, setResidueSort] = useState<'size' | 'name' | 'count'>('size')
+  const [showAllResidues, setShowAllResidues] = useState(false)
 
   const filteredResidues = useMemo(() => {
-    return residueGroups.filter((g) => {
-      if ((filter === 'orphan' || residueOrphanOnly) && !g.isOrphan) { return false }
+    const base = residueGroups.filter((g) => {
+      if (residueOrphanOnly && !g.isOrphan) { return false }
       if (!q) { return true }
       return (
         g.appName.toLowerCase().includes(q) ||
         (g.bundleId?.toLowerCase().includes(q) ?? false)
       )
     })
-  }, [residueGroups, filter, residueOrphanOnly, q])
+    return [...base].sort((a, b) => {
+      if (residueSort === 'name') { return a.appName.localeCompare(b.appName) }
+      if (residueSort === 'count') { return b.entries.length - a.entries.length || b.totalSizeBytes - a.totalSizeBytes }
+      return b.totalSizeBytes - a.totalSizeBytes
+    })
+  }, [residueGroups, residueOrphanOnly, q, residueSort])
+
+  const visibleResidues = useMemo(
+    () => (showAllResidues ? filteredResidues : filteredResidues.slice(0, 100)),
+    [filteredResidues, showAllResidues]
+  )
 
   const runningGroupMaps = useMemo(
     () => buildGroupIndexMaps(runningAppGroups),
@@ -414,15 +428,35 @@ export function StartupView({
     }
     setBusy(true)
     try {
-      for (const g of selectedPurgeGroups) {
-        await onStopAppGroup(g.displayName, g.pids, false, true)
+      let okCount = 0
+      const errors: string[] = []
+      let releasedBytes = 0
+      for (let i = 0; i < selectedPurgeGroups.length; i += 1) {
+        const g = selectedPurgeGroups[i]
+        const isLast = i === selectedPurgeGroups.length - 1
+        const res = await onStopAppGroup(g.displayName, g.pids, false, true, !isLast)
+        if (!res || res.ok) {
+          okCount += 1
+          releasedBytes += g.totalMemoryBytes
+        } else {
+          errors.push(`${g.displayName}：${res.error ?? '退出失败'}`)
+        }
       }
       setPurgeSelection({})
       setConfirmBatchPurge(false)
-      onNotify(
-        'ok',
-        `已完成清场，温和退出 ${selectedPurgeGroups.length} 款应用（约释放 ${formatBytes(selectedPurgeBytes)}）`
-      )
+      if (errors.length === 0) {
+        onNotify(
+          'ok',
+          `已完成清场，温和退出 ${okCount} 款应用（约释放 ${formatBytes(releasedBytes)}）`
+        )
+      } else if (okCount > 0) {
+        onNotify(
+          'info',
+          `已退出 ${okCount} 款应用（约释放 ${formatBytes(releasedBytes)}），${errors.length} 款失败：${errors[0]}`
+        )
+      } else {
+        onNotify('danger', `批量清场失败（${errors.length} 款）：${errors[0]}`)
+      }
     } finally {
       setBusy(false)
     }
@@ -451,13 +485,6 @@ export function StartupView({
     }
   }
 
-  const activeStartup = useMemo(() => {
-    if (filteredStartups.length === 0) {
-      return null
-    }
-    return filteredStartups.find((i) => i.id === selectedStartupId) ?? filteredStartups[0]
-  }, [filteredStartups, selectedStartupId])
-
   const activeResidue = useMemo(() => {
     if (filteredResidues.length === 0) {
       return null
@@ -466,7 +493,7 @@ export function StartupView({
   }, [filteredResidues, selectedResidueId])
 
   useListKeyboardNav({
-    items: filteredResidues,
+    items: visibleResidues,
     activeId: activeResidue?.id ?? null,
     getId: (g) => g.id,
     onSelect: (g) => setSelectedResidueId(g.id),
@@ -494,23 +521,13 @@ export function StartupView({
   const copyText = async (key: string, text: string, toastText?: string) => {
     const ok = await copyPlainText(text)
     if (!ok) {
+      onNotify('danger', '复制失败，请检查剪贴板权限')
       return
     }
     setCopiedKey(key)
     window.setTimeout(() => setCopiedKey(null), 1600)
     if (toastText) {
       onNotify('ok', toastText)
-    }
-  }
-
-  const handleConfirmDisableStartup = async () => {
-    if (!confirmStartup) { return }
-    setBusy(true)
-    try {
-      const ok = await onDisableStartup(confirmStartup.id)
-      if (ok) { setConfirmStartup(null) }
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -537,12 +554,16 @@ export function StartupView({
           <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
             <UnderlineTabs
               className="border-b-0"
-              ariaLabel="切换应用卸载、开机启动、卸载残留与场景启停"
+              ariaLabel="切换应用卸载、服务与自启、卸载残留与场景启停"
               value={tab}
               onChange={(next) => {
                 setTab(next)
+                setQuery('')
                 if ((next === 'apps' || next === 'profiles') && installedApps.length === 0) {
                   onRefreshApps()
+                }
+                if (next === 'startup' && services.length === 0) {
+                  onRefreshServices()
                 }
                 if (next === 'residue' && residueGroups.length === 0) {
                   onScanResidues()
@@ -557,8 +578,8 @@ export function StartupView({
                 },
                 {
                   value: 'startup',
-                  label: '开机启动',
-                  count: startupItems.length,
+                  label: '服务与自启',
+                  count: services.length || startupItems.length,
                   icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
@@ -577,6 +598,7 @@ export function StartupView({
             />
           </div>
 
+          {tab !== 'startup' && (
           <div className="flex min-h-10 flex-wrap items-center gap-1.5 py-1.5">
             <div className="relative">
               <Search
@@ -674,62 +696,6 @@ export function StartupView({
               </>
             )}
 
-            {tab === 'startup' && (
-              <>
-                <div
-                  role="tablist"
-                  aria-label="筛选启动项状态"
-                  className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
-                >
-                  {(
-                    [
-                      ['all', '全部', counts.all],
-                      ['orphan', '文件缺失', counts.orphan],
-                      ['user', '当前用户', counts.user],
-                      ['running', '运行中', counts.running]
-                    ] as const
-                  ).map(([key, label, count]) => {
-                    const active = filter === key
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setFilter(key)}
-                        className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
-                          active
-                            ? 'bg-segActive font-medium text-ink-primary shadow-sm'
-                            : 'text-ink-secondary hover:text-ink-primary'
-                        }`}
-                      >
-                        <span>{label}</span>
-                        <span className="font-num text-ink-tertiary">{count}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="ml-auto flex items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onOpenSystemPane('login_items')}
-                  >
-                    系统登录项
-                  </Button>
-                  {counts.orphan > 0 && (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() => setConfirmCleanOrphans(true)}
-                    >
-                      清理失效项 ({counts.orphan})
-                    </Button>
-                  )}
-                </div>
-              </>
-            )}
-
             {tab === 'residue' && (
               <>
                 <button
@@ -748,6 +714,16 @@ export function StartupView({
                     {orphanResidueGroups.length}
                   </span>
                 </button>
+                <DropdownSelect
+                  ariaLabel="残留排序方式"
+                  value={residueSort}
+                  options={[
+                    { value: 'size', label: '按占用大小 ↓' },
+                    { value: 'count', label: '按项目数 ↓' },
+                    { value: 'name', label: '按名称 A-Z' }
+                  ]}
+                  onChange={setResidueSort}
+                />
                 {orphanResiduePaths.length > 0 && (
                   <Button
                     size="sm"
@@ -844,6 +820,7 @@ export function StartupView({
               </>
             )}
           </div>
+          )}
 
           <div className="-mx-2.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
             <button
@@ -867,14 +844,18 @@ export function StartupView({
               type="button"
               role="tab"
               aria-selected={tab === 'startup'}
-              onClick={() => setTab('startup')}
+              onClick={() => {
+                setTab('startup')
+                setQuery('')
+                if (services.length === 0) { onRefreshServices() }
+              }}
               className={`flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus ${
                 tab === 'startup' ? 'bg-selected' : ''
               }`}
             >
-              <span className="text-ink-tertiary">开机启动</span>
+              <span className="text-ink-tertiary">服务与自启</span>
               <span className="font-semibold text-ink-primary">
-                {counts.all}
+                {services.length || counts.all}
                 {counts.orphan > 0 && (
                   <span className="ml-1 text-danger">({counts.orphan} 失效)</span>
                 )}
@@ -946,6 +927,7 @@ export function StartupView({
                   return (
                     <div
                       key={app.id}
+                      data-row-id={app.id}
                       data-composite-row="true"
                       data-ctx-copy={app.name}
                       data-ctx-label="应用名称"
@@ -989,91 +971,40 @@ export function StartupView({
           </div>
         )}
 
-        {/* Tab 2: Startup Table */}
+        {/* Tab 2: Services & Autostart Manager */}
         {tab === 'startup' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-startup h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-              <div>启动项名称</div>
-              <div>位置</div>
-              <div className="text-right">状态</div>
-            </div>
-
-            <div className="mg-scroll-pane flex-1">
-              {startupSections.length === 0 ? (
-                <EmptyState
-                  icon={<ShieldAlert className="h-5 w-5" strokeWidth={1.75} />}
-                  title="没有匹配的第三方启动项"
-                  description="系统内置组件已自动过滤，避免误操作。"
-                />
-              ) : (
-                startupSections.map((sec) => {
-                  const isCol = !!collapsed[sec.key]
-                  return (
-                    <div key={sec.key}>
-                      <SectionHeader
-                        title={sec.title}
-                        count={sec.items.length}
-                        tone={sec.key === 'attention' ? 'warn' : 'default'}
-                        collapsed={isCol}
-                        onToggle={() =>
-                          setCollapsed((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }))
-                        }
-                      />
-                      {!isCol && (
-                        <div className="divide-y divide-line-hairline border-b border-line-hairline">
-                          {sec.items.map((item) => {
-                            const selected = activeStartup?.id === item.id
-                            return (
-                              <div
-                                key={item.id}
-                                data-composite-row="true"
-                                data-ctx-copy={item.label}
-                                data-ctx-label="服务标识"
-                                data-ctx-path={item.plistOrSourcePath}
-                                onClick={() => setSelectedStartupId(item.id)}
-                                className={`mg-grid-startup h-9 cursor-pointer px-2.5 transition-colors ${
-                                  selected ? 'mg-row-selected' : 'hover:bg-hover'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <AppGlyph
-                                    name={item.displayName}
-                                    category={item.isOrphan ? '系统' : '服务'}
-                                    iconPath={item.targetBinary}
-                                    size="sm"
-                                  />
-                                  <span className="truncate text-xs font-medium text-ink-primary">
-                                    {item.displayName}
-                                  </span>
-                                </div>
-
-                                <div className="truncate text-xs text-ink-secondary">
-                                  {startupScopeLabel(item.scope)}
-                                </div>
-
-                                <div className="flex justify-end gap-1">
-                                  {item.isOrphan ? (
-                                    <Badge tone="danger">文件缺失</Badge>
-                                  ) : item.running ? (
-                                    <Badge tone="safe">运行中</Badge>
-                                  ) : (
-                                    <Badge tone="neutral">未运行</Badge>
-                                  )}
-                                  {item.isSigned === false && !item.isOrphan && (
-                                    <Badge tone="warn">未签名</Badge>
-                                  )}
-                                </div>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })
-              )}
-            </div>
-          </div>
+          <ServicesTab
+            services={services}
+            loading={loadingServices || loadingStartup}
+            error={servicesError ?? startupError ?? null}
+            busyIds={serviceBusyIds}
+            pinnedServiceIds={pinnedServiceIds}
+            serviceGroups={serviceGroups}
+            serviceTimers={serviceTimers}
+            trustedLabels={trustedLabels}
+            initialServiceId={initialStartupId}
+            initialFilter={
+              initialFilter && initialFilter !== 'user' ? (initialFilter as ServiceFilter) : null
+            }
+            onClearInitialFocus={onClearInitialFocus}
+            onRefresh={() => {
+              onRefreshServices()
+              onRefreshStartup()
+            }}
+            onRunAction={onRunServiceAction}
+            onRunBatchAction={onRunBatchServiceAction}
+            onTogglePin={onTogglePinService}
+            onToggleTrustedLabel={onToggleTrustedLabel}
+            onCleanOrphans={orphanIds.length > 0 ? () => setConfirmCleanOrphans(true) : undefined}
+            onSaveServiceGroups={onSaveServiceGroups}
+            onScheduleStop={onScheduleStop}
+            onCancelTimer={onCancelTimer}
+            onRemoveConfig={onDisableStartup}
+            onOpenSystemPane={onOpenSystemPane}
+            onRevealPath={onRevealPath}
+            onOpenLocalPort={onOpenLocalPort}
+            onNotify={onNotify}
+          />
         )}
 
         {/* Tab 3: App Residues */}
@@ -1096,11 +1027,12 @@ export function StartupView({
               />
             ) : (
               <div className="divide-y divide-line-hairline">
-                {filteredResidues.slice(0, 100).map((group) => {
+                {visibleResidues.map((group) => {
                   const selected = activeResidue?.id === group.id
                   return (
                     <div
                       key={group.id}
+                      data-row-id={group.id}
                       data-composite-row="true"
                       onClick={() => setSelectedResidueId(group.id)}
                       className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
@@ -1130,6 +1062,17 @@ export function StartupView({
                     </div>
                   )
                 })}
+                {!showAllResidues && filteredResidues.length > 100 && (
+                  <div className="flex justify-center py-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setShowAllResidues(true)}
+                    >
+                      显示更多（剩余 {filteredResidues.length - 100} 项）
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
             </div>
@@ -1253,7 +1196,8 @@ export function StartupView({
         )}
       </div>
 
-      {/* Pure-White Right Detail Drawer */}
+      {/* Pure-White Right Detail Drawer (hidden on 'startup' tab which renders its own ServiceDrawer) */}
+      {tab !== 'startup' && (
       <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
         {tab === 'profiles' ? (
           profileMode === 'purge' ? (
@@ -1666,340 +1610,6 @@ export function StartupView({
               description="查看应用本体与散落在资源库中的关联配置、缓存文件，一键完整卸载至隔离箱。"
             />
           )
-        ) : tab === 'startup' ? (
-          activeStartup ? (
-            <>
-              <div className="border-b border-line bg-card px-3.5 pt-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <AppGlyph
-                    name={activeStartup.displayName}
-                    category={activeStartup.isOrphan ? '系统' : '服务'}
-                    iconPath={activeStartup.targetBinary}
-                    size="md"
-                  />
-                  <InspectorPager
-                    index={filteredStartups.findIndex((s) => s.id === activeStartup.id)}
-                    total={filteredStartups.length}
-                    onPrev={() => {
-                      const idx = filteredStartups.findIndex((s) => s.id === activeStartup.id)
-                      if (idx > 0) {
-                        setSelectedStartupId(filteredStartups[idx - 1].id)
-                      }
-                    }}
-                    onNext={() => {
-                      const idx = filteredStartups.findIndex((s) => s.id === activeStartup.id)
-                      if (idx >= 0 && idx < filteredStartups.length - 1) {
-                        setSelectedStartupId(filteredStartups[idx + 1].id)
-                      }
-                    }}
-                  />
-                </div>
-                <h2 className="font-display mt-2.5 text-lg font-semibold text-ink-primary truncate">
-                  {activeStartup.displayName}
-                </h2>
-                <div className="mt-0.5 flex items-center gap-1">
-                  <span className="truncate font-mono-code text-2xs text-ink-tertiary">
-                    {activeStartup.label}
-                  </span>
-                  <IconButton
-                    label="复制服务标识"
-                    onClick={() => void copyText('label', activeStartup.label, '已复制服务标识')}
-                  >
-                    {copiedKey === 'label' ? (
-                      <Check className="h-3 w-3 text-ok" strokeWidth={2} />
-                    ) : (
-                      <Copy className="h-3 w-3" strokeWidth={1.75} />
-                    )}
-                  </IconButton>
-                </div>
-
-                <UnderlineTabs
-                  className="mt-3 border-b-0"
-                  ariaLabel="切换启动项详情页签"
-                  value={drawerTab}
-                  onChange={setDrawerTab}
-                  options={[
-                    {
-                      value: 'about',
-                      label: '基本信息',
-                      icon: <Info className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    },
-                    {
-                      value: 'files',
-                      label: '文件路径',
-                      icon: <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    }
-                  ]}
-                />
-              </div>
-
-              <div className="mg-scroll-pane flex-1 p-3">
-                {drawerTab === 'about' ? (
-                  <div className="space-y-2.5">
-                    <div className="mg-inset-card p-3">
-                      <h3 className="mb-2 text-xs font-semibold text-ink-primary">属性</h3>
-                      <div className="space-y-2 text-xs">
-                        <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-                          <span className="flex items-center gap-1.5 text-ink-tertiary">
-                            <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            状态
-                          </span>
-                          <div>
-                            {activeStartup.isOrphan ? (
-                              <Badge tone="danger">文件缺失</Badge>
-                            ) : activeStartup.running ? (
-                              <Badge tone="safe">运行中</Badge>
-                            ) : (
-                              <Badge tone="neutral">未运行</Badge>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-                          <span className="flex items-center gap-1.5 text-ink-tertiary">
-                            <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            权限范围
-                          </span>
-                          <span className="font-medium text-ink-primary">
-                            {activeStartup.requiresElevation ? '系统级（需管理员）' : '当前用户'}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-                          <span className="flex items-center gap-1.5 text-ink-tertiary">
-                            <Fingerprint className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            代码签名
-                          </span>
-                          <span
-                            className={`font-medium ${
-                              activeStartup.isOrphan || activeStartup.isSigned === false
-                                ? 'text-warn'
-                                : activeStartup.isSigned === true
-                                  ? 'text-ok'
-                                  : 'text-ink-secondary'
-                            }`}
-                          >
-                            {activeStartup.isOrphan
-                              ? '目标程序不存在'
-                              : activeStartup.isSigned === true
-                                ? '已签名'
-                                : activeStartup.isSigned === false
-                                  ? '未通过校验'
-                                  : '无独立可执行文件'}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-                          <span className="flex items-center gap-1.5 text-ink-tertiary">
-                            <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            启动位置
-                          </span>
-                          <span className="text-ink-primary">
-                            {startupScopeLabel(activeStartup.scope)}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-[84px_1fr] items-center gap-2">
-                          <span className="flex items-center gap-1.5 text-ink-tertiary">
-                            <Hash className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            文件校验
-                          </span>
-                          <span className="font-mono-code text-2xs text-ink-secondary tabular-nums">
-                            {activeStartup.contentHash.slice(0, 16)}…
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mg-inset-card p-3 space-y-2">
-                      <div>
-                        <h3 className="mb-1 text-xs font-semibold text-ink-primary">说明</h3>
-                        <p className="text-xs leading-relaxed text-ink-secondary">
-                          {activeStartup.riskReason}
-                        </p>
-                      </div>
-
-                      {activeStartup.requiresElevation && (
-                        <div className="mg-subtile px-2.5 py-2 text-2xs leading-relaxed text-ink-secondary">
-                          该启动项属于系统级配置，禁用并移入隔离箱时会弹出 macOS 触控 ID / 密码授权，后续可随时在「隔离箱」恢复原位。
-                        </div>
-                      )}
-
-                      {activeStartup.isSigned === false && !activeStartup.isOrphan && (
-                        <div className="mg-subtile flex items-center justify-between gap-2 px-2.5 py-2 text-2xs">
-                          <span className="text-ink-secondary">
-                            {trustedLabels.includes(activeStartup.label)
-                              ? '已加入信任名单，体检不再提醒'
-                              : '若为本人自用脚本，可加入信任名单'}
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => void onToggleTrustedLabel(activeStartup.label)}
-                          >
-                            {trustedLabels.includes(activeStartup.label) ? '移出信任' : '加入信任'}
-                          </Button>
-                        </div>
-                      )}
-
-                      {(activeStartup.runAtLoad !== undefined ||
-                        activeStartup.keepAlive !== undefined ||
-                        activeStartup.startIntervalSecs !== undefined ||
-                        (activeStartup.programArguments?.length ?? 0) > 0) && (
-                        <div className="mg-inset-card p-3 space-y-2 text-2xs">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-ink-primary">
-                              启动配置透视
-                            </span>
-                            {(activeStartup.programArguments?.length ?? 0) > 0 && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() =>
-                                  void copyText(
-                                    'args',
-                                    (activeStartup.programArguments ?? []).join(' '),
-                                    '已复制启动参数'
-                                  )
-                                }
-                              >
-                                {copiedKey === 'args' ? '已复制' : '复制参数'}
-                              </Button>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {activeStartup.runAtLoad !== null && activeStartup.runAtLoad !== undefined && (
-                              <Badge tone={activeStartup.runAtLoad ? 'info' : 'neutral'}>
-                                开机自启：{activeStartup.runAtLoad ? '是' : '否'}
-                              </Badge>
-                            )}
-                            {activeStartup.keepAlive !== null && activeStartup.keepAlive !== undefined && (
-                              <Badge tone={activeStartup.keepAlive ? 'warn' : 'neutral'}>
-                                自动重启守护：{activeStartup.keepAlive ? '是' : '否'}
-                              </Badge>
-                            )}
-                            {activeStartup.startIntervalSecs !== null && activeStartup.startIntervalSecs !== undefined && (
-                              <Badge tone="neutral">
-                                定时周期：每 {activeStartup.startIntervalSecs} 秒
-                              </Badge>
-                            )}
-                          </div>
-                          {(activeStartup.programArguments?.length ?? 0) > 0 && (
-                            <div className="mg-subtile p-2 font-mono-code text-ink-secondary break-all select-all">
-                              {(activeStartup.programArguments ?? []).join(' ')}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div className="mg-inset-card p-3 space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-semibold text-ink-primary">
-                        <span>配置文件 (plist)</span>
-                        <div className="flex items-center gap-0.5">
-                          <IconButton
-                            label="复制路径"
-                            onClick={() =>
-                              void copyText(
-                                'plist',
-                                activeStartup.plistOrSourcePath,
-                                '已复制配置文件路径'
-                              )
-                            }
-                          >
-                            {copiedKey === 'plist' ? (
-                              <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                            )}
-                          </IconButton>
-                          <IconButton
-                            label={REVEAL_IN_FM_LABEL}
-                            onClick={() => onRevealPath(activeStartup.plistOrSourcePath)}
-                          >
-                            <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </IconButton>
-                        </div>
-                      </div>
-                      <div className="mg-subtile p-2.5 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
-                        {activeStartup.plistOrSourcePath}
-                      </div>
-                    </div>
-
-                    <div className="mg-inset-card p-3 space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-semibold text-ink-primary">
-                        <span className="flex items-center gap-2">
-                          指向程序
-                          {activeStartup.targetBinary && (
-                            <Badge tone={activeStartup.isOrphan ? 'danger' : 'safe'}>
-                              {activeStartup.isOrphan ? '不存在' : '正常'}
-                            </Badge>
-                          )}
-                        </span>
-                        {activeStartup.targetBinary && (
-                          <div className="flex items-center gap-0.5">
-                            <IconButton
-                              label="复制路径"
-                              onClick={() =>
-                                void copyText(
-                                  'bin',
-                                  activeStartup.targetBinary ?? '',
-                                  '已复制程序路径'
-                                )
-                              }
-                            >
-                              {copiedKey === 'bin' ? (
-                                <Check className="h-3.5 w-3.5 text-ok" strokeWidth={2} />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              )}
-                            </IconButton>
-                            {!activeStartup.isOrphan && (
-                              <IconButton
-                                label={REVEAL_IN_FM_LABEL}
-                                onClick={() => onRevealPath(activeStartup.targetBinary ?? '')}
-                              >
-                                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                              </IconButton>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      <div className="mg-subtile p-2.5 font-mono-code text-2xs leading-relaxed text-ink-secondary break-all select-all">
-                        {activeStartup.targetBinary ?? '未显式指定程序路径'}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
-                <Button
-                  size="md"
-                  variant="ghost"
-                  onClick={() => onRevealPath(activeStartup.plistOrSourcePath)}
-                >
-                  {REVEAL_SHORT_LABEL}
-                </Button>
-                <Button
-                  size="md"
-                  variant="primary"
-                  onClick={() => setConfirmStartup(activeStartup)}
-                >
-                  <PowerOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  {activeStartup.requiresElevation ? '授权禁用并备份' : '禁用并备份'}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <EmptyState
-              icon={<ShieldAlert className="h-5 w-5" strokeWidth={1.75} />}
-              title="选择左侧启动项"
-              description="查看属性、文件路径与禁用选项。"
-            />
-          )
         ) : activeResidue ? (
           (() => {
             const checkedEntries = activeResidue.entries.filter((e) =>
@@ -2041,6 +1651,38 @@ export function StartupView({
                   </div>
                   <div className="mt-0.5 truncate font-mono-code text-2xs text-ink-tertiary">
                     {activeResidue.bundleId ?? activeResidue.appPath ?? '—'}
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setSelectedPaths((prev) => {
+                          const next = { ...prev }
+                          for (const e of activeResidue.entries) {
+                            next[e.path] = true
+                          }
+                          return next
+                        })
+                      }}
+                    >
+                      全选
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setSelectedPaths((prev) => {
+                          const next = { ...prev }
+                          for (const e of activeResidue.entries) {
+                            next[e.path] = false
+                          }
+                          return next
+                        })
+                      }}
+                    >
+                      全不选
+                    </Button>
                   </div>
                 </div>
 
@@ -2103,6 +1745,7 @@ export function StartupView({
           />
         )}
       </aside>
+      )}
 
       <ConfirmDialog
         open={confirmBatchPurge}
@@ -2113,18 +1756,6 @@ export function StartupView({
         busy={busy}
         onConfirm={() => void handleConfirmBatchPurge()}
         onCancel={() => setConfirmBatchPurge(false)}
-      />
-
-      <ConfirmDialog
-        open={!!confirmStartup}
-        title="确认禁用启动项"
-        description={`将停止「${confirmStartup?.displayName ?? ''}」并把配置文件移入隔离箱，之后可随时在「隔离箱与设置」中恢复原位。`}
-        detailCode={confirmStartup?.plistOrSourcePath}
-        confirmLabel="禁用并备份"
-        danger
-        busy={busy}
-        onConfirm={handleConfirmDisableStartup}
-        onCancel={() => setConfirmStartup(null)}
       />
 
       <ConfirmDialog

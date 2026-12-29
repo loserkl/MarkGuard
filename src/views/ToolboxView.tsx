@@ -26,7 +26,8 @@ import {
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs } from '../lib/format'
-import type { HardwareProfile } from '../lib/types'
+import { copyPlainText } from '../lib/platform'
+import type { HardwareProfile, ListeningPort } from '../lib/types'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { TwoToneBar } from '../ui/Charts'
@@ -36,6 +37,7 @@ import { Switch } from '../ui/Switch'
 
 interface ToolboxViewProps {
   profile: HardwareProfile | null
+  listeningPorts?: ListeningPort[]
   loading: boolean
   onRefresh: () => void
   onRunTool: (action: string, flag?: boolean, value?: string) => Promise<void>
@@ -44,15 +46,29 @@ interface ToolboxViewProps {
     durationMinutes: number | null,
     mode: 'display' | 'system'
   ) => Promise<void>
+  onOpenPorts?: (portKey?: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
+const COMMON_DEV_PORTS: { port: number; label: string }[] = [
+  { port: 3000, label: 'Web / Node' },
+  { port: 5173, label: 'Vite' },
+  { port: 8080, label: 'HTTP / Java' },
+  { port: 6379, label: 'Redis' },
+  { port: 3306, label: 'MySQL' },
+  { port: 5432, label: 'Postgres' },
+  { port: 27017, label: 'MongoDB' },
+  { port: 7890, label: '代理端口' }
+]
+
 export function ToolboxView({
   profile,
+  listeningPorts = [],
   loading,
   onRefresh,
   onRunTool,
   onSetKeepAwake,
+  onOpenPorts,
   onNotify
 }: ToolboxViewProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -115,16 +131,23 @@ export function ToolboxView({
       `- 局域网 IP：${profile.localIp}${profile.proxySummary ? ` · 系统代理：${profile.proxySummary}` : ''}`,
       `- 连续运行：${formatDurationSecs(profile.uptimeSecs)}`
     ]
-    await navigator.clipboard.writeText(lines.join('\n'))
-    setCopiedSpec(true)
-    window.setTimeout(() => setCopiedSpec(false), 1600)
-    onNotify('ok', '已复制本机配置摘要')
+    const ok = await copyPlainText(lines.join('\n'))
+    if (ok) {
+      setCopiedSpec(true)
+      window.setTimeout(() => setCopiedSpec(false), 1600)
+      onNotify('ok', '已复制本机配置摘要')
+    } else {
+      onNotify('danger', '复制配置摘要失败，请检查剪贴板权限')
+    }
   }
 
   const copyLocalIp = async () => {
     if (!profile?.localIp || profile.localIp === '—') { return }
-    await navigator.clipboard.writeText(profile.localIp)
-    onNotify('ok', `已复制局域网 IP：${profile.localIp}`)
+    const ok = await copyPlainText(profile.localIp)
+    onNotify(
+      ok ? 'ok' : 'danger',
+      ok ? `已复制局域网 IP：${profile.localIp}` : '复制局域网 IP 失败'
+    )
   }
 
   const hasPeripherals = (profile?.peripherals.length ?? 0) > 0
@@ -217,8 +240,7 @@ export function ToolboxView({
               <div className="text-2xs text-ink-tertiary">局域网 IP</div>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 onClick={() => void copyLocalIp()}
                 title="点击复制 IP"
                 className="mt-0.5 inline-flex items-center gap-1 rounded-xs font-mono-code text-xs font-medium text-ink-primary hover:text-accent-ink transition-colors mg-focus"
@@ -234,12 +256,15 @@ export function ToolboxView({
               {profile?.proxySummary ? (
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={false}
+                  data-composite-row="true"
                   title="点击复制代理地址"
                   onClick={() => {
-                    void navigator.clipboard.writeText(profile.proxySummary ?? '')
-                    onNotify('ok', `已复制代理：${profile.proxySummary}`)
+                    void copyPlainText(profile.proxySummary ?? '').then((ok) => {
+                      onNotify(
+                        ok ? 'ok' : 'danger',
+                        ok ? `已复制代理：${profile.proxySummary}` : '复制代理地址失败'
+                      )
+                    })
                   }}
                   className="mt-0.5 inline-flex max-w-full items-center gap-1 rounded-xs text-xs font-medium text-ink-primary hover:text-accent-ink transition-colors mg-focus"
                 >
@@ -760,8 +785,9 @@ export function ToolboxView({
                       ? `IP: ${profile.localIp} | 代理: ${profile.proxySummary}`
                       : profile?.localIp ?? ''
                     if (addr) {
-                      void navigator.clipboard.writeText(addr)
-                      onNotify('ok', `已复制：${addr}`)
+                      void copyPlainText(addr).then((ok) => {
+                        onNotify(ok ? 'ok' : 'danger', ok ? `已复制：${addr}` : '复制网络地址失败')
+                      })
                     }
                   }}
                 >
@@ -819,6 +845,74 @@ export function ToolboxView({
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* M4 N13: Local LAN IP & Common Dev Ports Quick Reference (zero network calls) */}
+        <section className="mg-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-3 py-2">
+            <div className="flex items-center gap-2">
+              <Globe className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />
+              <h3 className="text-xs font-semibold text-ink-primary">本机 IP 与常用开发端口速查</h3>
+              <span className="text-2xs text-ink-tertiary">纯本地端口缓存，零外联</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {profile?.localIp && profile.localIp !== '—' && (
+                <Button size="sm" variant="secondary" onClick={() => void copyLocalIp()}>
+                  <Copy className="h-3 w-3" strokeWidth={1.75} />
+                  复制 IP ({profile.localIp})
+                </Button>
+              )}
+              {onOpenPorts && (
+                <Button size="sm" variant="ghost" onClick={() => onOpenPorts()}>
+                  全部端口
+                </Button>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4">
+            {COMMON_DEV_PORTS.map((slot) => {
+              const hit = listeningPorts.find((p) => p.port === slot.port)
+              const rowKey = hit
+                ? `${hit.protocol}-${hit.bindAddress}-${hit.port}-${hit.pid}`
+                : undefined
+              return (
+                <button
+                  key={slot.port}
+                  type="button"
+                  data-composite-row="true"
+                  onClick={() => {
+                    if (hit && onOpenPorts) {
+                      onOpenPorts(rowKey)
+                    } else {
+                      void copyPlainText(`127.0.0.1:${slot.port}`).then((ok) => {
+                        if (ok) {
+                          onNotify('ok', `已复制 127.0.0.1:${slot.port}`)
+                        }
+                      })
+                    }
+                  }}
+                  className="flex items-center justify-between gap-2 rounded-sm border border-line-hairline bg-window px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-hover mg-focus"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          hit ? 'bg-ok-dot' : 'bg-line-strong'
+                        }`}
+                      />
+                      <span className="font-mono-code text-xs font-semibold text-ink-primary tabular-nums">
+                        :{slot.port}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-2xs text-ink-tertiary">
+                      {hit ? hit.processName : slot.label}
+                    </div>
+                  </div>
+                  <Badge tone={hit ? 'safe' : 'neutral'}>{hit ? '监听中' : '空闲'}</Badge>
+                </button>
+              )
+            })}
           </div>
         </section>
       </div>

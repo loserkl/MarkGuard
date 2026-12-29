@@ -13,13 +13,17 @@ import {
   Globe,
   Info,
   Layers,
+  Pencil,
+  Plus,
   Radio,
   RefreshCw,
   Route,
+  Save,
   Search,
   Server,
   Shield,
   Terminal,
+  Trash2,
   XCircle
 } from 'lucide-react'
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
@@ -40,6 +44,7 @@ import type {
   NetworkEnvSnapshot,
   NetworkRadarSnapshot,
   PortOwnerInsight,
+  ServiceAction,
   TelemetrySample,
   WeeklyNetworkStats
 } from '../lib/types'
@@ -93,8 +98,11 @@ interface NetworkViewProps {
   onOpenLocalPort: (port: number) => Promise<void>
   onOpenSettings: () => void
   onFlushDns: () => void
+  onSaveHostsEntries?: (entries: { ip: string; hostnames: string[] }[]) => Promise<boolean>
   onRevealPath: (path: string) => void
   onStopProcess: (pid: number, force: boolean) => Promise<void>
+  onOpenService?: (serviceId: string) => void
+  onRunServiceAction?: (serviceId: string, action: ServiceAction) => Promise<void>
   onBlockFirewall: (appName: string, exePath: string) => Promise<boolean>
   onUnblockFirewall: (appName: string, exePath: string) => Promise<boolean>
   onOpenSystemPane: (pane: string) => void
@@ -120,8 +128,11 @@ export function NetworkView({
   onOpenLocalPort,
   onOpenSettings,
   onFlushDns,
+  onSaveHostsEntries,
   onRevealPath,
   onStopProcess,
+  onOpenService,
+  onRunServiceAction,
   onBlockFirewall,
   onUnblockFirewall,
   onOpenSystemPane,
@@ -144,19 +155,35 @@ export function NetworkView({
   )
   const [unblockTarget, setUnblockTarget] = useState<FirewallBlockedApp | null>(null)
   const [busyFirewall, setBusyFirewall] = useState(false)
-  const [stopTarget, setStopTarget] = useState<{ pid: number; name: string } | null>(null)
+  const [stopTarget, setStopTarget] = useState<{
+    pid: number
+    name: string
+    force?: boolean
+    serviceId?: string | null
+    serviceKeepAlive?: boolean | null
+  } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
   const [xraySubTab, setXraySubTab] = useState<XraySubTab>('ports')
   const [devPortsOnly, setDevPortsOnly] = useState(true)
   const [portQuery, setPortQuery] = useState('')
   const [selectedXrayPortKey, setSelectedXrayPortKey] = useState<string | null>(null)
   const [portDetailCache, setPortDetailCache] = useState<Record<string, PortOwnerInsight>>({})
+  const [expandedAppSections, setExpandedAppSections] = useState<Record<string, boolean>>({})
+  const [expandedClusters, setExpandedClusters] = useState<Record<string, boolean>>({})
+  const [hostsEditOpen, setHostsEditOpen] = useState(false)
+  const [hostsDraft, setHostsDraft] = useState<{ ip: string; hostsText: string }[]>([])
+  const [savingHosts, setSavingHosts] = useState(false)
   const [diagInput, setDiagInput] = useState('')
   const [activeTcpProbe, setActiveTcpProbe] = useState(true)
   const [diagnosing, setDiagnosing] = useState(false)
   const [diagReport, setDiagReport] = useState<NetDiagnoseReport | null>(null)
   const diagSeqRef = useRef(0)
   const frozenOrderRef = useRef<Map<string, number>>(new Map())
+
+  // Invalidate cached per-port deep details whenever fresh xray snapshot arrives (F9)
+  useEffect(() => {
+    setPortDetailCache({})
+  }, [netXray])
 
   const runDiagnosis = useCallback(
     async (rawTarget: string) => {
@@ -289,7 +316,7 @@ export function NetworkView({
       )
     })
 
-    const sorted = [...base].sort((a, b) => {
+    return [...base].sort((a, b) => {
       if (hoveringList && frozenOrderRef.current.size > 0) {
         const ia = frozenOrderRef.current.get(a.appKey)
         const ib = frozenOrderRef.current.get(b.appKey)
@@ -308,28 +335,45 @@ export function NetworkView({
       const totA = a.bytesOutTotal + a.bytesInTotal
       return totB - totA || a.displayName.localeCompare(b.displayName)
     })
+  }, [snapshot, filter, q, hoveringList, sortBy])
 
+  useEffect(() => {
     if (!hoveringList) {
       const map = new Map<string, number>()
-      sorted.forEach((a, idx) => map.set(a.appKey, idx))
+      filteredApps.forEach((a, idx) => map.set(a.appKey, idx))
       frozenOrderRef.current = map
     }
-    return sorted
-  }, [snapshot, filter, q, hoveringList, sortBy])
+  }, [filteredApps, hoveringList])
 
   const sections = useMemo(() => buildNetworkSections(filteredApps), [filteredApps])
 
+  const visibleAppsFlat = useMemo(
+    () =>
+      sections.flatMap((sec) =>
+        expandedAppSections[sec.key] ? sec.apps : sec.apps.slice(0, 60)
+      ),
+    [sections, expandedAppSections]
+  )
+
   const activeApp = useMemo(() => {
-    if (filteredApps.length === 0) { return null }
-    return filteredApps.find((a) => a.appKey === selectedKey) ?? filteredApps[0]
-  }, [filteredApps, selectedKey])
+    if (visibleAppsFlat.length === 0) { return null }
+    return visibleAppsFlat.find((a) => a.appKey === selectedKey) ?? visibleAppsFlat[0]
+  }, [visibleAppsFlat, selectedKey])
 
   useListKeyboardNav({
-    items: filteredApps,
+    items: visibleAppsFlat,
     activeId: activeApp?.appKey ?? null,
     getId: (a) => a.appKey,
     onSelect: (a) => setSelectedKey(a.appKey),
     enabled: filter === 'all' || filter === 'public' || filter === 'proxy'
+  })
+
+  useListKeyboardNav({
+    items: xrayPorts,
+    activeId: selectedXrayPortKey,
+    getId: (p) => `${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`,
+    onSelect: (p) => void handleSelectXrayPort(p),
+    enabled: filter === 'env' && xraySubTab === 'ports'
   })
 
   const providerClusters = useMemo(
@@ -351,9 +395,15 @@ export function NetworkView({
 
   const isActiveAppBlocked = useMemo(() => {
     if (!activeApp?.exePath) { return false }
-    return blockedFirewallApps.some(
-      (f) => activeApp.exePath.startsWith(f.path) || f.path.startsWith(activeApp.exePath)
-    )
+    const normExe = activeApp.exePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    if (!normExe) { return false }
+    return blockedFirewallApps.some((f) => {
+      const normBlocked = f.path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+      if (!normBlocked) { return false }
+      if (normExe === normBlocked) { return true }
+      // Match binaries inside a blocked `.app` bundle without substring prefix false positives
+      return normBlocked.endsWith('.app') && normExe.startsWith(`${normBlocked}/`)
+    })
   }, [activeApp, blockedFirewallApps])
 
   const confirmBlockFirewall = async () => {
@@ -382,7 +432,7 @@ export function NetworkView({
     if (!stopTarget) { return }
     setBusyStop(true)
     try {
-      await onStopProcess(stopTarget.pid, false)
+      await onStopProcess(stopTarget.pid, !!stopTarget.force)
       setStopTarget(null)
       if (filter === 'env') {
         setSelectedXrayPortKey(null)
@@ -455,6 +505,7 @@ export function NetworkView({
             </div>
           </div>
 
+          {filter !== 'env' && filter !== 'weekly' && (
           <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 py-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
@@ -477,7 +528,7 @@ export function NetworkView({
                   className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
                 />
               </div>
-              {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && (
+              {filter !== 'firewall' && (
                 <DropdownSelect
                   ariaLabel="联网排序方式"
                   value={sortBy}
@@ -495,7 +546,7 @@ export function NetworkView({
                 />
               )}
             </div>
-            {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && (
+            {filter !== 'firewall' && (
               <div className="flex items-center gap-3 text-2xs text-ink-tertiary">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-1.5 w-1.5 rounded-full bg-accent" />
@@ -508,6 +559,7 @@ export function NetworkView({
               </div>
             )}
           </div>
+          )}
 
           {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && snapshot && (
             <div className="-mx-2.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
@@ -531,12 +583,15 @@ export function NetworkView({
               </div>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 title="点击复制本机 IP"
                 onClick={() => {
-                  void navigator.clipboard.writeText(snapshot.localIp)
-                  onNotify('ok', `已复制本机 IP：${snapshot.localIp}`)
+                  void copyPlainText(snapshot.localIp).then((ok) => {
+                    onNotify(
+                      ok ? 'ok' : 'danger',
+                      ok ? `已复制本机 IP：${snapshot.localIp}` : '复制本机 IP 失败'
+                    )
+                  })
                 }}
                 className="flex h-7 items-center justify-between gap-1 px-3 text-2xs transition-colors hover:bg-hover mg-focus"
               >
@@ -918,7 +973,7 @@ export function NetworkView({
                     }
                   }}
                   placeholder="粘贴超时的 URL、域名或端口，如 http://localhost:8080/api、api.corp.internal:443、github.com"
-                  className="h-7 flex-1 rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                  className="h-7 flex-1 rounded-sm border border-line bg-input px-2.5 font-mono-code text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus focus:border-accent"
                 />
                 <Button
                   size="sm"
@@ -1014,10 +1069,12 @@ export function NetworkView({
                               onClick={() => {
                                 const pid = Number(diagReport.primaryVerdict.actionTarget)
                                 if (Number.isFinite(pid) && pid > 0) {
+                                  const matched = diagReport.matchedPorts.find((p) => p.pid === pid)
                                   setStopTarget({
                                     pid,
-                                    name:
-                                      diagReport.matchedPorts[0]?.processName ?? `PID ${pid}`
+                                    name: matched?.processName ?? diagReport.matchedPorts[0]?.processName ?? `PID ${pid}`,
+                                    serviceId: matched?.serviceId,
+                                    serviceKeepAlive: matched?.serviceKeepAlive
                                   })
                                 }
                               }}
@@ -1200,10 +1257,11 @@ export function NetworkView({
                   <div className="flex items-center gap-2 py-1">
                     <input
                       type="text"
+                      data-view-search="true"
                       value={portQuery}
                       onChange={(e) => setPortQuery(e.target.value)}
                       placeholder="筛选端口 / 进程 / 容器…"
-                      className="h-6 w-40 rounded-sm border border-line bg-input px-2 text-2xs text-ink-primary placeholder:text-ink-tertiary outline-none focus:border-accent"
+                      className="h-6 w-40 rounded-sm border border-line bg-input px-2 text-2xs text-ink-primary placeholder:text-ink-tertiary mg-focus focus:border-accent"
                     />
                     <div
                       role="tablist"
@@ -1255,6 +1313,10 @@ export function NetworkView({
                         return (
                           <div
                             key={rowKey}
+                            data-row-id={rowKey}
+                            data-ctx-pid={String(item.pid)}
+                            data-ctx-port={String(item.port)}
+                            data-ctx-path={item.exePath || ''}
                             data-composite-row="true"
                             onClick={() => void handleSelectXrayPort(item)}
                             className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer transition-colors ${
@@ -1330,8 +1392,12 @@ export function NetworkView({
                             role="option"
                             aria-selected={false}
                             onClick={() => {
-                              void copyPlainText(ip)
-                              onNotify('ok', `已复制 DNS：${ip}`)
+                              void copyPlainText(ip).then((ok) => {
+                                onNotify(
+                                  ok ? 'ok' : 'danger',
+                                  ok ? `已复制 DNS：${ip}` : '复制 DNS 地址失败'
+                                )
+                              })
                             }}
                             className="mg-subtile cursor-pointer px-2.5 py-1 font-mono-code text-xs font-medium text-ink-primary hover:border-line-strong hover:bg-hover transition-colors mg-focus"
                           >
@@ -1370,8 +1436,12 @@ export function NetworkView({
                                 role="option"
                                 aria-selected={false}
                                 onClick={() => {
-                                  void copyPlainText(iface.ipv4 ?? '')
-                                  onNotify('ok', `已复制 IPv4：${iface.ipv4}`)
+                                  void copyPlainText(iface.ipv4 ?? '').then((ok) => {
+                                    onNotify(
+                                      ok ? 'ok' : 'danger',
+                                      ok ? `已复制 IPv4：${iface.ipv4}` : '复制 IPv4 失败'
+                                    )
+                                  })
                                 }}
                                 className="cursor-pointer rounded-xs bg-subtle px-2 py-0.5 text-ink-primary hover:bg-selected transition-colors mg-focus"
                               >
@@ -1390,18 +1460,131 @@ export function NetworkView({
                   </div>
 
                   <div className="border-t border-line-hairline pt-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-xs font-semibold text-ink-primary">自定义 Hosts 映射</h3>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onRevealPath(networkEnv?.hostsPath || '/etc/hosts')}
-                      >
-                        <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        {OPEN_IN_FM_LABEL}
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        {onSaveHostsEntries && !hostsEditOpen && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              setHostsDraft(
+                                (networkEnv?.hostsEntries ?? []).map((e) => ({
+                                  ip: e.ip,
+                                  hostsText: e.hostnames.join(' ')
+                                }))
+                              )
+                              setHostsEditOpen(true)
+                            }}
+                          >
+                            <Pencil className="h-3 w-3" strokeWidth={1.75} />
+                            编辑 Hosts
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onRevealPath(networkEnv?.hostsPath || '/etc/hosts')}
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          {OPEN_IN_FM_LABEL}
+                        </Button>
+                      </div>
                     </div>
-                    {(networkEnv?.hostsEntries.length ?? 0) === 0 ? (
+                    {hostsEditOpen ? (
+                      <div className="rounded-sm border border-line bg-window p-2.5 space-y-2">
+                        <div className="text-2xs text-ink-tertiary">
+                          系统默认的 localhost 映射将自动保留；保存前会备份原文件到「隔离箱」，可随时一键撤销。
+                        </div>
+                        <div className="space-y-1.5">
+                          {hostsDraft.map((row, idx) => (
+                            <div key={idx} className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={row.ip}
+                                placeholder="如 192.0.2.10"
+                                onChange={(e) =>
+                                  setHostsDraft((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, ip: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                className="h-7 w-36 rounded-sm border border-line bg-input px-2 font-mono-code text-xs text-ink-primary mg-focus"
+                              />
+                              <input
+                                type="text"
+                                value={row.hostsText}
+                                placeholder="多个主机名空格分隔，如 api.dev.local web.dev.local"
+                                onChange={(e) =>
+                                  setHostsDraft((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, hostsText: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                className="h-7 flex-1 rounded-sm border border-line bg-input px-2 font-mono-code text-xs text-ink-primary mg-focus"
+                              />
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setHostsDraft((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                              >
+                                <Trash2 className="h-3 w-3 text-danger" strokeWidth={1.75} />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              setHostsDraft((prev) => [...prev, { ip: '127.0.0.1', hostsText: '' }])
+                            }
+                          >
+                            <Plus className="h-3 w-3" strokeWidth={1.75} />
+                            新增映射
+                          </Button>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={savingHosts}
+                              onClick={() => setHostsEditOpen(false)}
+                            >
+                              取消
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="accent"
+                              disabled={savingHosts}
+                              onClick={async () => {
+                                if (!onSaveHostsEntries) { return }
+                                const entries = hostsDraft
+                                  .map((r) => ({
+                                    ip: r.ip.trim(),
+                                    hostnames: r.hostsText.trim().split(/\s+/).filter(Boolean)
+                                  }))
+                                  .filter((r) => r.ip.length > 0 || r.hostnames.length > 0)
+                                setSavingHosts(true)
+                                try {
+                                  const ok = await onSaveHostsEntries(entries)
+                                  if (ok) { setHostsEditOpen(false) }
+                                } finally {
+                                  setSavingHosts(false)
+                                }
+                              }}
+                            >
+                              <Save className="h-3 w-3" strokeWidth={1.75} />
+                              {savingHosts ? '写入中…' : '保存并备份'}
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (networkEnv?.hostsEntries.length ?? 0) === 0 ? (
                       <div className="text-xs text-ink-tertiary">当前无自定义 Hosts 记录</div>
                     ) : (
                       <div className="divide-y divide-line-hairline rounded-sm border border-line-hairline">
@@ -1409,12 +1592,15 @@ export function NetworkView({
                           <button
                             key={`${entry.ip}-${idx}`}
                             type="button"
-                            role="option"
-                            aria-selected={false}
+                            data-composite-row="true"
                             onClick={() => {
                               const line = `${entry.ip} ${entry.hostnames.join(' ')}`
-                              void copyPlainText(line)
-                              onNotify('ok', `已复制：${line}`)
+                              void copyPlainText(line).then((ok) => {
+                                onNotify(
+                                  ok ? 'ok' : 'danger',
+                                  ok ? `已复制：${line}` : '复制 Hosts 记录失败'
+                                )
+                              })
                             }}
                             className="flex w-full cursor-pointer items-center justify-between gap-3 px-2.5 py-1.5 text-left text-xs hover:bg-hover transition-colors mg-focus"
                           >
@@ -1633,12 +1819,14 @@ export function NetworkView({
                     count={sec.apps.length}
                   />
                   <div className="divide-y divide-line-hairline border-b border-line-hairline">
-                    {sec.apps.slice(0, 60).map((app) => {
+                    {(expandedAppSections[sec.key] ? sec.apps : sec.apps.slice(0, 60)).map((app) => {
                       const selected = activeApp?.appKey === app.appKey
                       const pct = ((app.bytesInTotal + app.bytesOutTotal) / maxTraffic) * 100
                       return (
                         <div
                           key={app.appKey}
+                          data-row-id={app.appKey}
+                          data-ctx-path={app.exePath || ''}
                           data-composite-row="true"
                           onClick={() => setSelectedKey(app.appKey)}
                           className={`mg-grid-net h-9 cursor-pointer px-2.5 transition-colors ${
@@ -1681,6 +1869,19 @@ export function NetworkView({
                         </div>
                       )
                     })}
+                    {!expandedAppSections[sec.key] && sec.apps.length > 60 && (
+                      <div className="flex justify-center py-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setExpandedAppSections((prev) => ({ ...prev, [sec.key]: true }))
+                          }
+                        >
+                          显示更多（剩余 {sec.apps.length - 60} 项）
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))
@@ -1925,6 +2126,55 @@ export function NetworkView({
                   </div>
                 )}
 
+                {selectedXrayPort.serviceId && (
+                  <div className="mg-inset-card border-l-2 border-l-accent p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-2xs font-semibold text-ink-primary">所属托管服务</span>
+                      {selectedXrayPort.serviceKeepAlive && (
+                        <Badge tone="warn">KeepAlive 常驻</Badge>
+                      )}
+                    </div>
+                    <div className="font-mono-code text-2xs text-ink-secondary break-all">
+                      {selectedXrayPort.serviceId}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onRunServiceAction && !selectedXrayPort.isProtected && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={async () => {
+                              await onRunServiceAction(selectedXrayPort.serviceId!, 'stop')
+                              void onRefreshXray(true)
+                            }}
+                          >
+                            停止服务
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={async () => {
+                              await onRunServiceAction(selectedXrayPort.serviceId!, 'restart')
+                              void onRefreshXray(true)
+                            }}
+                          >
+                            重启服务
+                          </Button>
+                        </>
+                      )}
+                      {onOpenService && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onOpenService(selectedXrayPort.serviceId!)}
+                        >
+                          前往服务管理
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-1.5 pt-1">
                   <Button
                     size="sm"
@@ -1950,29 +2200,73 @@ export function NetworkView({
                       size="sm"
                       variant="secondary"
                       onClick={async () => {
+                        const addr = `${selectedXrayPort.bindAddress === '0.0.0.0' || selectedXrayPort.bindAddress === '*' ? '127.0.0.1' : selectedXrayPort.bindAddress}:${selectedXrayPort.port}`
+                        if (await copyPlainText(addr)) {
+                          onNotify('ok', `已复制地址：${addr}`)
+                        } else {
+                          onNotify('danger', '复制地址失败')
+                        }
+                      }}
+                    >
+                      复制地址
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
                         const cmd = buildTerminatePidCommand(selectedXrayPort.pid)
                         if (await copyPlainText(cmd)) {
                           onNotify('ok', `已复制终止命令：${cmd}`)
+                        } else {
+                          onNotify('danger', '复制命令失败')
                         }
                       }}
                     >
                       复制终止命令
                     </Button>
+                    {selectedXrayPort.exePath && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => onRevealPath(selectedXrayPort.exePath)}
+                      >
+                        定位程序
+                      </Button>
+                    )}
                   </div>
                   {!selectedXrayPort.isProtected && (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      className="w-full"
-                      onClick={() =>
-                        setStopTarget({
-                          pid: selectedXrayPort.pid,
-                          name: selectedXrayPort.processName
-                        })
-                      }
-                    >
-                      温和终止 PID {selectedXrayPort.pid}
-                    </Button>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          setStopTarget({
+                            pid: selectedXrayPort.pid,
+                            name: selectedXrayPort.processName,
+                            force: false,
+                            serviceId: selectedXrayPort.serviceId,
+                            serviceKeepAlive: selectedXrayPort.serviceKeepAlive
+                          })
+                        }
+                      >
+                        温和终止 PID {selectedXrayPort.pid}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          setStopTarget({
+                            pid: selectedXrayPort.pid,
+                            name: selectedXrayPort.processName,
+                            force: true,
+                            serviceId: selectedXrayPort.serviceId,
+                            serviceKeepAlive: selectedXrayPort.serviceKeepAlive
+                          })
+                        }
+                      >
+                        强制终止
+                      </Button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -2122,18 +2416,18 @@ export function NetworkView({
                   size="md"
                 />
                 <InspectorPager
-                  index={filteredApps.findIndex((a) => a.appKey === activeApp.appKey)}
-                  total={filteredApps.length}
+                  index={visibleAppsFlat.findIndex((a) => a.appKey === activeApp.appKey)}
+                  total={visibleAppsFlat.length}
                   onPrev={() => {
-                    const idx = filteredApps.findIndex((a) => a.appKey === activeApp.appKey)
+                    const idx = visibleAppsFlat.findIndex((a) => a.appKey === activeApp.appKey)
                     if (idx > 0) {
-                      setSelectedKey(filteredApps[idx - 1].appKey)
+                      setSelectedKey(visibleAppsFlat[idx - 1].appKey)
                     }
                   }}
                   onNext={() => {
-                    const idx = filteredApps.findIndex((a) => a.appKey === activeApp.appKey)
-                    if (idx >= 0 && idx < filteredApps.length - 1) {
-                      setSelectedKey(filteredApps[idx + 1].appKey)
+                    const idx = visibleAppsFlat.findIndex((a) => a.appKey === activeApp.appKey)
+                    if (idx >= 0 && idx < visibleAppsFlat.length - 1) {
+                      setSelectedKey(visibleAppsFlat[idx + 1].appKey)
                     }
                   }}
                 />
@@ -2186,16 +2480,22 @@ export function NetworkView({
                         </span>
                       </div>
                       <div className="divide-y divide-line-hairline border-t border-line-hairline pt-1">
-                        {cluster.connections.slice(0, 8).map((conn, idx) => (
+                        {(expandedClusters[cluster.provider]
+                          ? cluster.connections
+                          : cluster.connections.slice(0, 8)
+                        ).map((conn, idx) => (
                           <button
                             key={`${conn.localAddr}-${conn.remoteAddr}-${idx}`}
                             type="button"
-                            role="option"
-                            aria-selected={false}
+                            data-composite-row="true"
                             title="点击复制远程地址"
                             onClick={() => {
-                              void navigator.clipboard.writeText(conn.remoteAddr)
-                              onNotify('ok', `已复制地址：${conn.remoteAddr}`)
+                              void copyPlainText(conn.remoteAddr).then((ok) => {
+                                onNotify(
+                                  ok ? 'ok' : 'danger',
+                                  ok ? `已复制地址：${conn.remoteAddr}` : '复制地址失败'
+                                )
+                              })
                             }}
                             className="flex w-full items-center justify-between gap-2 py-1.5 text-left text-2xs hover:text-accent-ink transition-colors mg-focus"
                           >
@@ -2207,6 +2507,22 @@ export function NetworkView({
                             </span>
                           </button>
                         ))}
+                        {!expandedClusters[cluster.provider] && cluster.connections.length > 8 && (
+                          <div className="pt-1.5 text-center">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setExpandedClusters((prev) => ({
+                                  ...prev,
+                                  [cluster.provider]: true
+                                }))
+                              }
+                            >
+                              展开全部 {cluster.connections.length} 条连接
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -2312,12 +2628,55 @@ export function NetworkView({
 
       <ConfirmDialog
         open={!!stopTarget}
-        title="确认退出进程"
-        description={`将向「${stopTarget?.name ?? ''}」(PID ${stopTarget?.pid ?? 0}) 发送退出信号以中断当前连接。`}
-        confirmLabel="退出进程"
+        title={
+          stopTarget?.serviceKeepAlive && stopTarget.serviceId
+            ? `「${stopTarget.name}」由常驻服务托管`
+            : stopTarget?.force
+              ? '确认强制终止进程'
+              : '确认退出进程'
+        }
+        description={
+          stopTarget?.serviceKeepAlive && stopTarget.serviceId
+            ? `该端口归属于 KeepAlive 服务（${stopTarget.serviceId}）。仅结束进程会被自动拉起，推荐直接「停止服务」。`
+            : `将向「${stopTarget?.name ?? ''}」(PID ${stopTarget?.pid ?? 0}) 发送${stopTarget?.force ? '强制终止 (SIGKILL)' : '常规退出 (SIGTERM)'} 信号以中断当前连接。`
+        }
+        confirmLabel={
+          stopTarget?.serviceKeepAlive && stopTarget.serviceId && onRunServiceAction
+            ? '停止服务（推荐）'
+            : stopTarget?.force
+              ? '强制终止'
+              : '退出进程'
+        }
+        secondaryLabel={
+          stopTarget?.serviceKeepAlive && stopTarget.serviceId && onRunServiceAction
+            ? '仅结束进程'
+            : undefined
+        }
         danger
         busy={busyStop}
-        onConfirm={confirmStop}
+        onSecondary={
+          stopTarget?.serviceKeepAlive && stopTarget.serviceId && onRunServiceAction
+            ? confirmStop
+            : undefined
+        }
+        onConfirm={async () => {
+          if (stopTarget?.serviceKeepAlive && stopTarget.serviceId && onRunServiceAction) {
+            const sid = stopTarget.serviceId
+            setBusyStop(true)
+            try {
+              await onRunServiceAction(sid, 'stop')
+              setStopTarget(null)
+              if (filter === 'env') {
+                setSelectedXrayPortKey(null)
+                void onRefreshXray(true)
+              }
+            } finally {
+              setBusyStop(false)
+            }
+            return
+          }
+          await confirmStop()
+        }}
         onCancel={() => setStopTarget(null)}
       />
     </div>
