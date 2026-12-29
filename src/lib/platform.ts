@@ -144,8 +144,28 @@ export function buildGroupIndexMaps(groups: readonly AppProcessGroup[]): {
 }
 
 export const FIREWALL_SCOPE_DESC = IS_MAC
-  ? '使用 macOS 原生应用防火墙控制该应用或服务的入站网络连接（可随时一键启用放行或移除规则，无需安装内核驱动）。'
+  ? '使用 macOS 原生应用防火墙控制该应用或服务的入站网络连接（可随时一键启用放行或移除规则，无需安装内核驱动）。如需拦截应用主动发起的出站外连，可在联网列表右键复制 Clash/Mihomo 进程拦截规则。'
   : '使用 Windows Defender 原生防火墙同时控制该应用或服务的出站与入站全部网络连接（可随时一键启用放行或移除规则）。'
+
+export function buildClashRejectRule(
+  exePath?: string | null,
+  fallbackName?: string | null
+): string | null {
+  const norm = normalizeFsPath(exePath)
+  let procName = ''
+  if (norm && !norm.endsWith('.app')) {
+    const rawBase = (exePath ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? ''
+    procName = rawBase.trim()
+  }
+  if (!procName && fallbackName) {
+    procName = fallbackName.trim()
+  }
+  const safeName = procName.replace(/[,\r\n]/g, '').trim()
+  if (!safeName) {
+    return null
+  }
+  return `- PROCESS-NAME,${safeName},REJECT`
+}
 
 export function normalizeFsPath(raw?: string | null): string {
   if (!raw) {

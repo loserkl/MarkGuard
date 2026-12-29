@@ -34,6 +34,7 @@ import {
 } from '../lib/classify'
 import { formatBytes, formatPercent } from '../lib/format'
 import {
+  buildClashRejectRule,
   buildPidToGroupMap,
   copyPlainText,
   findFirewallRuleForTarget,
@@ -957,6 +958,25 @@ export function ProcessesView({
                                             block: !groupFwRule?.isBlocked
                                           })
                                       })
+                                    }
+                                    if (IS_MAC) {
+                                      const clashRule = buildClashRejectRule(
+                                        mainProc?.exePath,
+                                        mainProc?.name || group.displayName
+                                      )
+                                      if (clashRule) {
+                                        items.push({
+                                          id: 'copy-group-clash-reject',
+                                          label: '复制出站断网规则 (Clash/Mihomo)',
+                                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                          onSelect: () =>
+                                            void copyValue(
+                                              `ctx-clash-${group.groupId}`,
+                                              clashRule,
+                                              `出站拦截规则 (${clashRule})`
+                                            )
+                                        })
+                                      }
                                     }
                                     items.push({ type: 'separator' })
                                   }

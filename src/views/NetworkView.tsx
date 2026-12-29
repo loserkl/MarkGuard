@@ -33,6 +33,7 @@ import {
 import { buildNetworkSections, groupConnectionsByProvider } from '../lib/classify'
 import { formatBytes, formatRate } from '../lib/format'
 import {
+  buildClashRejectRule,
   buildTerminatePidCommand,
   copyPlainText,
   findFirewallRuleForTarget,
@@ -2732,6 +2733,25 @@ export function NetworkView({
                                 }
                               )
                             }
+                            if (IS_MAC && !app.isProtected) {
+                              const clashRule = buildClashRejectRule(app.exePath, app.displayName)
+                              if (clashRule) {
+                                items.push({
+                                  id: 'copy-clash-reject',
+                                  label: '复制出站断网规则 (Clash/Mihomo)',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyPlainText(clashRule).then((ok) =>
+                                      onNotify(
+                                        ok ? 'ok' : 'danger',
+                                        ok
+                                          ? `已复制出站拦截规则：${clashRule}（粘贴至 Clash/Mihomo 规则顶部即可拦截外连）`
+                                          : '复制规则失败'
+                                      )
+                                    )
+                                })
+                              }
+                            }
                             if (!app.isProtected && app.pids[0]) {
                               items.push({
                                 id: 'stop-net-app',
@@ -3559,6 +3579,40 @@ export function NetworkView({
                       </div>
                     </div>
                   )}
+                  {IS_MAC && !activeApp.isProtected && (() => {
+                    const clashRule = buildClashRejectRule(activeApp.exePath, activeApp.displayName)
+                    if (!clashRule) { return null }
+                    return (
+                      <div className="mg-inset-card p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-ink-primary">出站外连拦截提示 (macOS)</span>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              void copyPlainText(clashRule).then((ok) =>
+                                onNotify(
+                                  ok ? 'ok' : 'danger',
+                                  ok
+                                    ? `已复制出站拦截规则：${clashRule}`
+                                    : '复制规则失败'
+                                )
+                              )
+                            }
+                          >
+                            <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            复制规则
+                          </Button>
+                        </div>
+                        <p className="text-2xs leading-relaxed text-ink-tertiary">
+                          macOS 原生防火墙仅阻断入站连接；如需拦截该应用主动外连（如输入法联网），可将下方规则粘贴至本机 Clash/Mihomo 配置顶部：
+                        </p>
+                        <div className="mg-subtile p-2 font-mono-code text-2xs text-ink-secondary break-all select-all">
+                          {clashRule}
+                        </div>
+                      </div>
+                    )
+                  })()}
                 </div>
               )}
             </div>
@@ -3629,7 +3683,7 @@ export function NetworkView({
         title={`确认禁止网络访问 · ${firewallTarget?.appName ?? ''}`}
         description={
           IS_MAC
-            ? '将弹出 macOS 管理员授权，自动开启系统防火墙并禁止该应用/服务的入站网络连接；支持随时一键启用或从隔离箱撤销。'
+            ? '将弹出 macOS 管理员授权，自动开启系统防火墙并禁止该应用/服务的入站网络连接（支持随时一键启用或从隔离箱撤销）。注：macOS 原生防火墙仅管控入站连接；如需拦截主动外连，可在联网列表右键复制 Clash/Mihomo 出站断网规则。'
             : '将弹出 Windows UAC 管理员授权，在 Windows Defender 防火墙中添加出站与入站阻断规则；支持随时一键启用或移除。'
         }
         detailCode={firewallTarget?.exePath}

@@ -142,14 +142,16 @@ impl MacOsPlatform {
             return apps;
         }
 
-        // Build a fast Bundle-ID -> (display_name, app_path) index from standard macOS app dirs
+        // Build a fast Bundle-ID -> (display_name, app_path) index from standard macOS app & input-method dirs
         let mut bundle_index: HashMap<String, (String, String)> = HashMap::new();
         let mut scan_roots = vec![
             PathBuf::from("/Applications"),
             PathBuf::from("/Applications/Utilities"),
+            PathBuf::from("/Library/Input Methods"),
         ];
         if let Some(home) = dirs::home_dir() {
             scan_roots.push(home.join("Applications"));
+            scan_roots.push(home.join("Library/Input Methods"));
         }
         for root in scan_roots {
             let Ok(entries) = fs::read_dir(&root) else {
