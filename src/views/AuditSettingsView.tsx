@@ -141,6 +141,9 @@ export function AuditSettingsView({
       badge: string
       rollbackId?: string
       canUndo?: boolean
+      serviceId?: string
+      serviceLabel?: string
+      record?: RollbackRecord
     }
     const items: TimelineRow[] = [
       ...serviceHistory.map((h) => ({
@@ -150,7 +153,9 @@ export function AuditSettingsView({
         title: `${h.label} · ${serviceActionLabel(h.action)}`,
         detail: h.message,
         ok: h.ok,
-        badge: h.elevated ? '管理员服务操作' : '服务操作'
+        badge: h.elevated ? '管理员服务操作' : '服务操作',
+        serviceId: h.serviceId,
+        serviceLabel: h.label
       })),
       ...records.map((r) => ({
         id: `rb-${r.id}`,
@@ -161,7 +166,8 @@ export function AuditSettingsView({
         ok: true,
         badge: actionTypeLabel(r.actionType),
         rollbackId: r.id,
-        canUndo: r.status === 'quarantined'
+        canUndo: r.status === 'quarantined',
+        record: r
       }))
     ]
     return items.sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 80)
@@ -783,6 +789,19 @@ export function AuditSettingsView({
                                     copyValue(`ctx-orig-${rec.id}`, rec.originalPath, '已复制原始路径')
                                 })
                               }
+                              if (rec.quarantinePath) {
+                                items.push({
+                                  id: 'copy-qpath',
+                                  label: '复制隔离快照路径',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    copyValue(
+                                      `ctx-qpath-${rec.id}`,
+                                      rec.quarantinePath,
+                                      '已复制隔离快照路径'
+                                    )
+                                })
+                              }
                               if (rec.sha256) {
                                 items.push({
                                   id: 'copy-sha',
@@ -1084,29 +1103,83 @@ export function AuditSettingsView({
                           onContextMenu={(e) => {
                             const items: ContextMenuEntry[] = []
                             if (item.canUndo && item.rollbackId) {
+                              items.push({
+                                id: 'undo-act',
+                                label: '撤销并恢复原状',
+                                icon: <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'ok',
+                                disabled: busyId === item.rollbackId,
+                                onSelect: () => void handleRestore(item.rollbackId!)
+                              })
+                            }
+                            if (item.kind === 'service' && item.serviceId) {
+                              items.push({
+                                id: 'act-goto-svc',
+                                label: '定位关联服务',
+                                icon: <Package className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'accent',
+                                onSelect: () => onOpenStartupItem(item.serviceId!)
+                              })
+                            }
+                            if (item.record) {
+                              const rec = item.record
+                              items.push({
+                                id: 'act-open-rollback',
+                                label: '在隔离箱中查看详情',
+                                icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'accent',
+                                onSelect: () => {
+                                  setTab('rollback')
+                                  setStatusFilter('all')
+                                  setActiveRecordId(rec.id)
+                                }
+                              })
+                              if (rec.originalPath) {
+                                items.push({
+                                  id: 'act-reveal-orig',
+                                  label: `${REVEAL_IN_FM_LABEL}（原路径）`,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(rec.originalPath)
+                                })
+                              }
+                            }
+                            items.push(
+                              { type: 'separator' },
+                              {
+                                id: 'copy-act',
+                                label: '复制操作记录',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  copyValue(
+                                    `ctx-act-${item.id}`,
+                                    `[${formatTimeShort(item.ts)}] ${item.title} — ${item.detail}`,
+                                    '已复制操作记录'
+                                  )
+                              }
+                            )
+                            if (item.serviceLabel) {
+                              items.push({
+                                id: 'copy-act-label',
+                                label: '复制服务标识',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  copyValue(`ctx-act-lbl-${item.id}`, item.serviceLabel!, '已复制服务标识')
+                              })
+                            }
+                            if (item.record && item.record.status === 'quarantined') {
+                              const rec = item.record
                               items.push(
+                                { type: 'separator' },
                                 {
-                                  id: 'undo-act',
-                                  label: '撤销并恢复原状',
-                                  icon: <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                                  tone: 'ok',
-                                  disabled: busyId === item.rollbackId,
-                                  onSelect: () => void handleRestore(item.rollbackId!)
-                                },
-                                { type: 'separator' }
+                                  id: 'purge-act-rec',
+                                  label: '永久删除隔离文件',
+                                  icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'danger',
+                                  disabled: busyId === rec.id,
+                                  onSelect: () => setPurgeTarget(rec)
+                                }
                               )
                             }
-                            items.push({
-                              id: 'copy-act',
-                              label: '复制操作记录',
-                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                              onSelect: () =>
-                                copyValue(
-                                  `ctx-act-${item.id}`,
-                                  `[${formatTimeShort(item.ts)}] ${item.title} — ${item.detail}`,
-                                  '已复制操作记录'
-                                )
-                            })
                             openContextMenu(e, items)
                           }}
                           className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs hover:bg-hover transition-colors"
@@ -1222,7 +1295,27 @@ export function AuditSettingsView({
                         </div>
                       </div>
 
-                      <div className="mg-inset-card p-2.5 space-y-1.5">
+                      <div
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'rb-drawer-reveal-orig',
+                              label: `${REVEAL_IN_FM_LABEL}（原路径）`,
+                              icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'accent',
+                              onSelect: () => onRevealPath(activeRecord.originalPath)
+                            },
+                            {
+                              id: 'rb-drawer-copy-orig',
+                              label: '复制原始路径',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                copyValue('orig', activeRecord.originalPath, '已复制原始路径')
+                            }
+                          ])
+                        }
+                        className="mg-inset-card p-2.5 space-y-1.5"
+                      >
                         <div className="flex items-center justify-between">
                           <span className="text-2xs font-semibold text-ink-primary">原始路径</span>
                           <div className="flex items-center gap-0.5">
@@ -1255,7 +1348,54 @@ export function AuditSettingsView({
                         </div>
                       </div>
 
-                      <div className="mg-inset-card p-2.5 space-y-1.5">
+                      <div
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            ...(activeRecord.quarantinePath && activeRecord.status === 'quarantined'
+                              ? [
+                                  {
+                                    id: 'rb-drawer-reveal-q',
+                                    label: `${REVEAL_IN_FM_LABEL}（隔离快照）`,
+                                    icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'accent' as const,
+                                    onSelect: () => onRevealPath(activeRecord.quarantinePath)
+                                  }
+                                ]
+                              : []),
+                            ...(activeRecord.quarantinePath
+                              ? [
+                                  {
+                                    id: 'rb-drawer-copy-q',
+                                    label: '复制隔离快照路径',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      copyValue(
+                                        'qpath',
+                                        activeRecord.quarantinePath,
+                                        '已复制隔离快照路径'
+                                      )
+                                  }
+                                ]
+                              : []),
+                            ...(activeRecord.sha256
+                              ? [
+                                  {
+                                    id: 'rb-drawer-copy-sha',
+                                    label: '复制完整 SHA-256 校验值',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      copyValue(
+                                        'sha',
+                                        activeRecord.sha256 ?? '',
+                                        '已复制 SHA-256 校验值'
+                                      )
+                                  }
+                                ]
+                              : [])
+                          ])
+                        }
+                        className="mg-inset-card p-2.5 space-y-1.5"
+                      >
                         <div className="flex items-center justify-between">
                           <span className="text-2xs font-semibold text-ink-primary">
                             隔离快照与校验
@@ -1519,7 +1659,27 @@ export function AuditSettingsView({
         {/* Band 3: Balanced 3-Column Diagnostics & Quick Access Strip */}
         <section className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
           {/* Card 1: Local DB & Integrity */}
-          <div className="mg-card p-3 flex flex-col justify-between gap-2.5">
+          <div
+            onContextMenu={(e) => {
+              if (!diagnostics?.dbPath) { return }
+              openContextMenu(e, [
+                {
+                  id: 'diag-reveal-db',
+                  label: `在${FILE_MANAGER_LABEL}中打开数据库`,
+                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                  tone: 'accent',
+                  onSelect: () => onRevealPath(diagnostics.dbPath)
+                },
+                {
+                  id: 'diag-copy-db',
+                  label: '复制数据库路径',
+                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                  onSelect: () => copyValue('dbp', diagnostics.dbPath, '已复制数据库路径')
+                }
+              ])
+            }}
+            className="mg-card p-3 flex flex-col justify-between gap-2.5"
+          >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">
@@ -1556,7 +1716,28 @@ export function AuditSettingsView({
           </div>
 
           {/* Card 2: Quarantine Guarantee */}
-          <div className="mg-card p-3 flex flex-col justify-between gap-2.5">
+          <div
+            onContextMenu={(e) => {
+              if (!diagnostics?.quarantineDir) { return }
+              openContextMenu(e, [
+                {
+                  id: 'diag-reveal-qdir',
+                  label: `在${FILE_MANAGER_LABEL}中打开隔离箱`,
+                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                  tone: 'accent',
+                  onSelect: () => onRevealPath(diagnostics.quarantineDir)
+                },
+                {
+                  id: 'diag-copy-qdir',
+                  label: '复制隔离箱目录路径',
+                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                  onSelect: () =>
+                    copyValue('qdir', diagnostics.quarantineDir, '已复制隔离箱目录路径')
+                }
+              ])
+            }}
+            className="mg-card p-3 flex flex-col justify-between gap-2.5"
+          >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-primary">

@@ -15,6 +15,7 @@ import {
   HardDrive,
   PackageCheck,
   PieChart,
+  Play,
   RefreshCw,
   Search,
   Trash2
@@ -66,6 +67,7 @@ interface StorageViewProps {
   onScanInstallers: () => void
   onScanDuplicates: (scope?: string, minMb?: number) => void
   onQuarantinePaths: (label: string, paths: string[]) => Promise<boolean>
+  onOpenAppBundle?: (appPath: string) => void
   onRevealPath: (path: string) => void
   onNotify?: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
@@ -99,6 +101,7 @@ export function StorageView({
   onScanInstallers,
   onScanDuplicates,
   onQuarantinePaths,
+  onOpenAppBundle,
   onRevealPath,
   onNotify
 }: StorageViewProps) {
@@ -447,7 +450,39 @@ export function StorageView({
       <div className="w-full px-2 py-1.5 space-y-2">
         {/* Unified Storage Deck: Disk Summary + Attached Metric Rail + Tabs + Workspace */}
         <section className="mg-deck">
-          <div className="px-3 py-2.5 space-y-2">
+          <div
+            onContextMenu={(e) =>
+              openContextMenu(e, [
+                ...(vol
+                  ? [
+                      {
+                        id: 'vol-reveal',
+                        label: `${REVEAL_IN_FM_LABEL} (${vol.mountPoint})`,
+                        icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () => onRevealPath(vol.mountPoint)
+                      },
+                      {
+                        id: 'vol-copy',
+                        label: '复制磁盘容量摘要',
+                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () =>
+                          copyStorageField(
+                            `可用 ${formatBytes(vol.availableBytes)} / 已用 ${formatBytes(vol.usedBytes)} / 共 ${formatBytes(vol.totalBytes)} (${vol.usedPercent.toFixed(1)}%)`,
+                            '磁盘容量摘要'
+                          )
+                      }
+                    ]
+                  : []),
+                {
+                  id: 'vol-rescan',
+                  label: '立即重新扫描',
+                  icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                  onSelect: onRefresh
+                }
+              ])
+            }
+            className="px-3 py-2.5 space-y-2"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-baseline gap-2 min-w-0">
                 <span className="text-2xs font-medium text-ink-secondary">内置磁盘可用</span>
@@ -554,6 +589,34 @@ export function StorageView({
                 aria-selected={false}
                 title="在访达中打开废纸篓"
                 onClick={() => onRevealPath(snapshot.trashSummary?.path ?? '')}
+                onContextMenu={(e) => {
+                  const trashPath = snapshot.trashSummary?.path ?? ''
+                  if (!trashPath) { return }
+                  openContextMenu(e, [
+                    {
+                      id: 'trash-reveal',
+                      label: REVEAL_IN_FM_LABEL,
+                      icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () => onRevealPath(trashPath)
+                    },
+                    {
+                      id: 'trash-lens',
+                      label: '在「目录占比」中分析废纸篓',
+                      icon: <PieChart className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => {
+                        setTab('lens')
+                        onInspectDir(trashPath)
+                      }
+                    },
+                    {
+                      id: 'trash-copy',
+                      label: '复制废纸篓路径',
+                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => copyStorageField(trashPath, '废纸篓路径')
+                    }
+                  ])
+                }}
                 className="px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus"
               >
                 <div className="text-2xs text-ink-tertiary">
@@ -707,6 +770,15 @@ export function StorageView({
                               })
                             }
                             items.push(
+                              {
+                                id: 'lens-cat',
+                                label: '在「目录占比」中分析此目录',
+                                icon: <PieChart className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => {
+                                  setTab('lens')
+                                  onInspectDir(cat.path)
+                                }
+                              },
                               {
                                 id: 'reveal-cat',
                                 label: REVEAL_IN_FM_LABEL,
@@ -998,6 +1070,27 @@ export function StorageView({
                               icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
                               onSelect: () => onRevealPath(item.path)
                             },
+                            ...(item.matchedAppPath
+                              ? [
+                                  ...(onOpenAppBundle
+                                    ? [
+                                        {
+                                          id: 'launch-matched-app',
+                                          label: `启动已装应用 (${item.matchedAppName ?? '同名软件'})`,
+                                          icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                          tone: 'ok' as const,
+                                          onSelect: () => onOpenAppBundle(item.matchedAppPath!)
+                                        }
+                                      ]
+                                    : []),
+                                  {
+                                    id: 'reveal-matched-app',
+                                    label: `${REVEAL_IN_FM_LABEL}（已装应用）`,
+                                    icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => onRevealPath(item.matchedAppPath!)
+                                  }
+                                ]
+                              : []),
                             {
                               id: 'copy-installer-path',
                               label: '复制文件路径',
@@ -1152,6 +1245,29 @@ export function StorageView({
                                   role="option"
                                   aria-selected={false}
                                   onClick={() => onInspectDir(target)}
+                                  onContextMenu={(e) =>
+                                    openContextMenu(e, [
+                                      {
+                                        id: 'crumb-enter',
+                                        label: `进入目录 ${seg}`,
+                                        icon: <Folder className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'accent',
+                                        onSelect: () => onInspectDir(target)
+                                      },
+                                      {
+                                        id: 'crumb-reveal',
+                                        label: REVEAL_IN_FM_LABEL,
+                                        icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () => onRevealPath(target)
+                                      },
+                                      {
+                                        id: 'crumb-copy',
+                                        label: '复制目录路径',
+                                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () => copyStorageField(target, '目录路径')
+                                      }
+                                    ])
+                                  }
                                   className="cursor-pointer hover:text-accent-ink transition-colors mg-focus"
                                 >
                                   {seg}
@@ -1220,13 +1336,25 @@ export function StorageView({
                           onContextMenu={(e) => {
                             const items: ContextMenuEntry[] = []
                             if (entry.isDir) {
-                              items.push({
-                                id: 'enter-dir',
-                                label: '进入此目录',
-                                icon: <Folder className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                                tone: 'accent',
-                                onSelect: () => onInspectDir(entry.path)
-                              })
+                              items.push(
+                                {
+                                  id: 'enter-dir',
+                                  label: '进入此目录',
+                                  icon: <Folder className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'accent',
+                                  onSelect: () => onInspectDir(entry.path)
+                                },
+                                {
+                                  id: 'scan-dir-dev',
+                                  label: '扫描此目录开发依赖',
+                                  icon: <Code2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => {
+                                    setCustomDevRoot(entry.path)
+                                    setTab('dev')
+                                    onScanDevArtifacts(entry.path)
+                                  }
+                                }
+                              )
                             }
                             items.push(
                               {
@@ -1431,6 +1559,15 @@ export function StorageView({
                               icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
                               onSelect: () =>
                                 setCheckedDev((prev) => ({ ...prev, [item.id]: !checked }))
+                            },
+                            {
+                              id: 'lens-dev',
+                              label: '在「目录占比」中分析此目录',
+                              icon: <PieChart className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => {
+                                setTab('lens')
+                                onInspectDir(item.path)
+                              }
                             },
                             {
                               id: 'reveal-dev',
@@ -1798,7 +1935,45 @@ export function StorageView({
                     const dupPaths = grp.files.slice(1).map((f) => f.path)
                     return (
                       <div key={grp.sha256} className="px-4 py-3 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div
+                          onContextMenu={(e) =>
+                            openContextMenu(e, [
+                              {
+                                id: 'dup-grp-clean',
+                                label: `保留最新 · 清理其余 ${dupPaths.length} 份 (${formatBytes(grp.reclaimableBytes)})`,
+                                icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger',
+                                onSelect: () =>
+                                  setConfirmBatch({
+                                    title: '确认保留最新一份并清理其余副本',
+                                    label: `重复文件去重 · ${grp.files[0]?.name ?? ''}`,
+                                    description: `将保留最新修改的「${grp.files[0]?.name ?? ''}」，把其余 ${dupPaths.length} 个重复副本（共 ${formatBytes(grp.reclaimableBytes)}）移入隔离箱。`,
+                                    detailCode: dupPaths.join('\n'),
+                                    paths: dupPaths,
+                                    after: 'dup'
+                                  })
+                              },
+                              { type: 'separator' },
+                              {
+                                id: 'dup-grp-sha',
+                                label: '复制 SHA-256 校验值',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => copyStorageField(grp.sha256, 'SHA-256 校验值')
+                              },
+                              {
+                                id: 'dup-grp-all-paths',
+                                label: `复制全部副本路径 (${grp.files.length})`,
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  copyStorageField(
+                                    grp.files.map((f) => f.path).join('\n'),
+                                    '全部副本路径'
+                                  )
+                              }
+                            ])
+                          }
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
                           <div className="flex items-center gap-2 text-xs font-num">
                             <Badge tone="warn">{grp.files.length} 份完全相同</Badge>
                             <span className="font-semibold text-ink-primary">
@@ -1844,7 +2019,36 @@ export function StorageView({
                                     icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                     onSelect: () => copyStorageField(member.path, '文件路径')
                                   },
+                                  {
+                                    id: 'copy-dup-sha',
+                                    label: '复制 SHA-256 校验值',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => copyStorageField(grp.sha256, 'SHA-256 校验值')
+                                  },
                                   { type: 'separator' },
+                                  ...(grp.files.length > 1
+                                    ? [
+                                        {
+                                          id: 'keep-this-clean-others',
+                                          label: `保留此份 · 清理其余 ${grp.files.length - 1} 份`,
+                                          icon: <CopyCheck className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                          tone: 'warn' as const,
+                                          onSelect: () => {
+                                            const others = grp.files
+                                              .filter((f) => f.path !== member.path)
+                                              .map((f) => f.path)
+                                            setConfirmBatch({
+                                              title: `确认保留「${member.name}」并清理其余副本`,
+                                              label: `重复文件去重 · ${member.name}`,
+                                              description: `将保留此副本（${member.path}），把其余 ${others.length} 个重复副本（共 ${formatBytes(grp.fileSizeBytes * others.length)}）移入隔离箱。`,
+                                              detailCode: others.join('\n'),
+                                              paths: others,
+                                              after: 'dup'
+                                            })
+                                          }
+                                        }
+                                      ]
+                                    : []),
                                   {
                                     id: 'quarantine-dup-one',
                                     label: `将此副本移入隔离箱 (${formatBytes(grp.fileSizeBytes)})`,

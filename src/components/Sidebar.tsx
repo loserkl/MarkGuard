@@ -2,19 +2,33 @@ import {
   Activity,
   Archive,
   BatteryMedium,
+  CheckCheck,
+  Coffee,
+  Copy,
   Database,
   Globe,
   HardDrive,
   Home,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  Route,
+  Server,
   Settings,
+  Shield,
+  ShieldCheck,
+  Sparkles,
   Wrench
 } from 'lucide-react'
 import appIconImg from '../assets/app-icon.png'
 import { formatBytes, formatPercent } from '../lib/format'
-import { formatShortcut, MOD_KEY } from '../lib/platform'
+import { copyPlainText, formatShortcut, MOD_KEY } from '../lib/platform'
 import type { NavView, SystemOverview } from '../lib/types'
+import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { IconButton } from '../ui/IconButton'
 import { Tooltip } from '../ui/Tooltip'
 
@@ -74,9 +88,20 @@ interface SidebarProps {
   unreadAlerts: number
   statusText: string
   statusDotClass: string
+  livePaused?: boolean
   onSelectView: (view: NavView) => void
   onOpenSettings: () => void
   onToggleRail: () => void
+  onToggleLivePaused?: () => void
+  onRefreshCurrent?: () => void
+  onDismissAllEvents?: () => void
+  onCycleTheme?: () => void
+  onRunCheckup?: () => void
+  onToggleKeepAwake?: () => void
+  onJumpProcessTab?: (tab: 'apps' | 'ports' | 'sleep') => void
+  onJumpNetworkFilter?: (filter: 'all' | 'firewall' | 'env' | 'weekly') => void
+  onJumpStartupSubTab?: (tab: 'apps' | 'startup' | 'residue' | 'profiles') => void
+  onNotify?: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
 export function Sidebar({
@@ -88,10 +113,236 @@ export function Sidebar({
   unreadAlerts,
   statusText,
   statusDotClass,
+  livePaused = false,
   onSelectView,
   onOpenSettings,
-  onToggleRail
+  onToggleRail,
+  onToggleLivePaused,
+  onRefreshCurrent,
+  onDismissAllEvents,
+  onCycleTheme,
+  onRunCheckup,
+  onToggleKeepAwake,
+  onJumpProcessTab,
+  onJumpNetworkFilter,
+  onJumpStartupSubTab,
+  onNotify
 }: SidebarProps) {
+  const buildNavContextItems = (item: NavItemDef): ContextMenuEntry[] => {
+    const items: ContextMenuEntry[] = [
+      {
+        id: `nav-open-${item.id}`,
+        label: view === item.id ? `当前位于「${item.label}」` : `切换到「${item.label}」`,
+        icon: <NavIcon id={item.id} active />,
+        tone: view === item.id ? 'default' : 'accent',
+        disabled: view === item.id,
+        onSelect: () => onSelectView(item.id)
+      }
+    ]
+    if (view === item.id && onRefreshCurrent) {
+      items.push({
+        id: `nav-refresh-${item.id}`,
+        label: `立即刷新「${item.label}」`,
+        icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onRefreshCurrent
+      })
+    }
+    if (item.id === 'overview' && onRunCheckup) {
+      items.push({
+        id: 'nav-checkup',
+        label: '立即执行系统体检',
+        icon: <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () => {
+          onSelectView('overview')
+          onRunCheckup()
+        }
+      })
+    }
+    if (item.id === 'processes' && onJumpProcessTab) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'nav-proc-apps',
+          label: '直达「应用进程」',
+          icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpProcessTab('apps')
+        },
+        {
+          id: 'nav-proc-ports',
+          label: '直达「监听端口」',
+          icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpProcessTab('ports')
+        },
+        {
+          id: 'nav-proc-sleep',
+          label: '直达「阻止休眠」',
+          icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpProcessTab('sleep')
+        }
+      )
+    }
+    if (item.id === 'battery' && onToggleKeepAwake) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'nav-batt-awake',
+          label: '切换防休眠常亮',
+          icon: <Coffee className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: onToggleKeepAwake
+        }
+      )
+    }
+    if (item.id === 'network' && onJumpNetworkFilter) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'nav-net-all',
+          label: '直达「实时联网」',
+          icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpNetworkFilter('all')
+        },
+        {
+          id: 'nav-net-fw',
+          label: '直达「网络管控」',
+          icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpNetworkFilter('firewall')
+        },
+        {
+          id: 'nav-net-xray',
+          label: '直达「分流诊断」',
+          icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpNetworkFilter('env')
+        }
+      )
+    }
+    if (item.id === 'startup' && onJumpStartupSubTab) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'nav-startup-services',
+          label: '直达「服务与自启」',
+          icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpStartupSubTab('startup')
+        },
+        {
+          id: 'nav-startup-apps',
+          label: '直达「已装应用」',
+          icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpStartupSubTab('apps')
+        },
+        {
+          id: 'nav-startup-residue',
+          label: '直达「残留清理」',
+          icon: <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          onSelect: () => onJumpStartupSubTab('residue')
+        }
+      )
+    }
+    if (item.id === 'audit' && unreadAlerts > 0 && onDismissAllEvents) {
+      items.push(
+        { type: 'separator' },
+        {
+          id: 'nav-audit-read-all',
+          label: `全部标为已读 (${unreadAlerts})`,
+          icon: <CheckCheck className="h-3.5 w-3.5" strokeWidth={1.75} />,
+          tone: 'ok',
+          onSelect: onDismissAllEvents
+        }
+      )
+    }
+    items.push(
+      { type: 'separator' },
+      {
+        id: 'nav-toggle-rail',
+        label: railCollapsed ? '展开左侧导航栏' : '收起左侧导航栏',
+        icon: railCollapsed ? (
+          <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ) : (
+          <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ),
+        onSelect: onToggleRail
+      }
+    )
+    return items
+  }
+
+  const buildStatusContextItems = (): ContextMenuEntry[] => {
+    const items: ContextMenuEntry[] = []
+    if (onToggleLivePaused) {
+      items.push({
+        id: 'status-toggle-live',
+        label: livePaused ? '恢复实时采样' : '暂停实时采样',
+        icon: livePaused ? (
+          <Play className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ) : (
+          <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
+        ),
+        tone: livePaused ? 'accent' : 'default',
+        onSelect: onToggleLivePaused
+      })
+    }
+    if (onRefreshCurrent) {
+      items.push({
+        id: 'status-refresh',
+        label: '立即刷新当前页',
+        icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onRefreshCurrent
+      })
+    }
+    if (overview) {
+      const summary = `CPU ${formatPercent(overview.cpuPercent)} · 内存 ${formatBytes(overview.memoryUsedBytes)} / ${formatBytes(overview.memoryTotalBytes)}`
+      items.push({
+        id: 'status-copy-summary',
+        label: '复制本机负载摘要',
+        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () =>
+          void copyPlainText(summary).then((ok) =>
+            onNotify?.(ok ? 'ok' : 'danger', ok ? '已复制本机负载摘要' : '复制失败')
+          )
+      })
+    }
+    items.push(
+      { type: 'separator' },
+      {
+        id: 'status-open-settings',
+        label: '打开偏好设置',
+        icon: <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onOpenSettings
+      }
+    )
+    return items
+  }
+
+  const buildSettingsContextItems = (): ContextMenuEntry[] => {
+    const items: ContextMenuEntry[] = [
+      {
+        id: 'ctx-open-settings',
+        label: '打开偏好设置',
+        icon: <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        tone: 'accent',
+        onSelect: onOpenSettings
+      }
+    ]
+    if (onCycleTheme) {
+      items.push({
+        id: 'ctx-cycle-theme',
+        label: '切换外观主题（浅色/深色/自动）',
+        icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onCycleTheme
+      })
+    }
+    items.push({
+      id: 'ctx-settings-rail',
+      label: railCollapsed ? '展开左侧导航栏' : '收起左侧导航栏',
+      icon: railCollapsed ? (
+        <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+      ) : (
+        <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.75} />
+      ),
+      onSelect: onToggleRail
+    })
+    return items
+  }
   const navBadgeText = (id: NavView): string | null => {
     if (id === 'processes' && overview) { return String(overview.appGroupCount) }
     if (
@@ -129,6 +380,7 @@ export function Sidebar({
                 aria-label={item.label}
                 aria-selected={active}
                 onClick={() => onSelectView(item.id)}
+                onContextMenu={(e) => openContextMenu(e, buildNavContextItems(item))}
                 className={`relative mx-auto flex h-8 w-8 items-center justify-center rounded-sm transition-colors mg-focus ${
                   active
                     ? 'mg-nav-active text-ink-primary'
@@ -150,6 +402,7 @@ export function Sidebar({
             role="tab"
             aria-selected={active}
             onClick={() => onSelectView(item.id)}
+            onContextMenu={(e) => openContextMenu(e, buildNavContextItems(item))}
             className={`relative flex h-7 w-full items-center justify-between gap-2 rounded-sm px-2 text-xs transition-colors mg-focus ${
               active
                 ? 'mg-nav-active text-ink-primary font-semibold'
@@ -236,12 +489,18 @@ export function Sidebar({
             side="right"
             content={`${statusText} · CPU ${overview ? formatPercent(overview.cpuPercent) : '—'} · 内存 ${overview ? formatBytes(overview.memoryUsedBytes) : '—'}`}
           >
-            <div className="mg-inset-card flex h-7 w-7 items-center justify-center">
+            <div
+              onContextMenu={(e) => openContextMenu(e, buildStatusContextItems())}
+              className="mg-inset-card flex h-7 w-7 items-center justify-center"
+            >
               <span className={`h-2 w-2 rounded-full ring-2 ring-accent/15 ${statusDotClass}`} />
             </div>
           </Tooltip>
         ) : (
-          <div className="mg-inset-card px-2 py-1.5 space-y-0.5">
+          <div
+            onContextMenu={(e) => openContextMenu(e, buildStatusContextItems())}
+            className="mg-inset-card px-2 py-1.5 space-y-0.5"
+          >
             <div className="flex items-center justify-between text-2xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary truncate">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ring-2 ring-accent/10 ${statusDotClass}`} />
@@ -271,6 +530,7 @@ export function Sidebar({
                 aria-label="设置"
                 aria-selected={settingsOpen}
                 onClick={onOpenSettings}
+                onContextMenu={(e) => openContextMenu(e, buildSettingsContextItems())}
                 className={`flex h-7 w-7 items-center justify-center rounded-sm transition-colors mg-focus ${
                   settingsOpen
                     ? 'mg-nav-active text-ink-primary'
@@ -296,6 +556,7 @@ export function Sidebar({
               role="tab"
               aria-selected={settingsOpen}
               onClick={onOpenSettings}
+              onContextMenu={(e) => openContextMenu(e, buildSettingsContextItems())}
               className={`flex h-7 flex-1 items-center gap-2 rounded-sm px-2 text-xs transition-colors mg-focus ${
                 settingsOpen
                   ? 'mg-nav-active text-ink-primary font-semibold'

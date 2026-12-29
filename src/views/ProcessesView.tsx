@@ -24,7 +24,9 @@ import {
   ShieldOff,
   Snowflake,
   Square,
-  Tag
+  Tag,
+  Terminal,
+  Trash2
 } from 'lucide-react'
 import {
   buildPortSections,
@@ -36,6 +38,7 @@ import { formatBytes, formatPercent } from '../lib/format'
 import {
   buildClashRejectRule,
   buildPidToGroupMap,
+  buildTerminatePidCommand,
   copyPlainText,
   findFirewallRuleForTarget,
   FIREWALL_SCOPE_DESC,
@@ -51,6 +54,7 @@ import { guardApi } from '../lib/api'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
 import type {
   FirewallBlockedApp,
+  NavView,
   PortOwnerInsight,
   ProcessInspectDetails,
   ProcessesAndPortsSnapshot,
@@ -112,6 +116,8 @@ interface ProcessesViewProps {
   firewallApps?: FirewallBlockedApp[]
   onBlockFirewall?: (appName: string, exePath: string) => Promise<boolean>
   onUnblockFirewall?: (appName: string, exePath: string) => Promise<boolean>
+  onRemoveFirewallRule?: (appName: string, exePath: string) => Promise<boolean>
+  onNavigate?: (view: NavView) => void
   onOpenAppBundle: (appPath: string) => void
   onRevealPath: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
@@ -139,6 +145,8 @@ export function ProcessesView({
   firewallApps = [],
   onBlockFirewall,
   onUnblockFirewall,
+  onRemoveFirewallRule,
+  onNavigate,
   onOpenAppBundle,
   onRevealPath,
   onNotify
@@ -191,6 +199,7 @@ export function ProcessesView({
     name: string
     exePath: string
     block: boolean
+    remove?: boolean
   } | null>(null)
   const [busyNet, setBusyNet] = useState(false)
   const [registerDraft, setRegisterDraft] = useState<{
@@ -773,6 +782,50 @@ export function ProcessesView({
                         rightMeta={`合计 ${formatBytes(section.totalMemoryBytes)}`}
                         collapsed={collapsed}
                         onToggle={() => toggleSection(section.key, collapsed)}
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'sec-toggle',
+                              label: collapsed ? `展开「${section.title}」` : `折叠「${section.title}」`,
+                              icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => toggleSection(section.key, collapsed)
+                            },
+                            {
+                              id: 'sec-filter-only',
+                              label: `仅查看「${section.title}」`,
+                              icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'accent',
+                              onSelect: () => setBucketFilter(section.key)
+                            },
+                            {
+                              id: 'sec-expand-all',
+                              label: '展开全部分组',
+                              icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => {
+                                const next: Record<string, boolean> = {}
+                                sections.forEach((s) => { next[s.key] = false })
+                                setCollapsedSections(next)
+                                savePersisted('processes.collapsed', next)
+                              }
+                            },
+                            {
+                              id: 'sec-copy-summary',
+                              label: '复制分组占用清单',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyValue(
+                                  `sec-${section.key}`,
+                                  section.groups
+                                    .map(
+                                      (g) =>
+                                        `${g.displayName} — ${formatBytes(g.totalMemoryBytes)} · CPU ${formatPercent(g.totalCpuPercent)} (×${g.processCount})`
+                                    )
+                                    .join('\n'),
+                                  `「${section.title}」占用清单`
+                                )
+                            }
+                          ])
+                        }
                       />
                       {!collapsed && (
                         <div className="divide-y divide-line-hairline border-b border-line-hairline">
@@ -959,6 +1012,24 @@ export function ProcessesView({
                                           })
                                       })
                                     }
+                                    if (canControlGroupNet && groupFwRule && onRemoveFirewallRule) {
+                                      items.push({
+                                        id: 'remove-group-net-rule',
+                                        label: '移除防火墙规则',
+                                        icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'warn',
+                                        onSelect: () =>
+                                          setConfirmNetTarget({
+                                            name: group.displayName,
+                                            exePath: resolveControllableFirewallPath(
+                                              groupFwRule.path,
+                                              groupFwPath
+                                            ),
+                                            block: false,
+                                            remove: true
+                                          })
+                                      })
+                                    }
                                     if (IS_MAC) {
                                       const clashRule = buildClashRejectRule(
                                         mainProc?.exePath,
@@ -981,6 +1052,37 @@ export function ProcessesView({
                                     items.push({ type: 'separator' })
                                   }
 
+                                  const groupListeningPorts = (snapshot?.ports ?? []).filter((p) =>
+                                    group.pids.includes(p.pid)
+                                  )
+                                  if (groupListeningPorts.length > 0) {
+                                    const firstPort = groupListeningPorts[0]
+                                    items.push({
+                                      id: 'jump-group-ports',
+                                      label: `查看监听端口 (:${firstPort.port}${groupListeningPorts.length > 1 ? ` 等 ${groupListeningPorts.length} 个` : ''})`,
+                                      icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () => {
+                                        setQuery('')
+                                        setPortFilter('all')
+                                        setPortProto('all')
+                                        setTab('ports')
+                                        setSelectedPortKey(
+                                          `${firstPort.protocol}-${firstPort.bindAddress}-${firstPort.port}-${firstPort.pid}`
+                                        )
+                                      }
+                                    })
+                                  }
+                                  if (group.processCount > 1) {
+                                    items.push({
+                                      id: 'view-group-children',
+                                      label: `查看全部子进程 (${group.processCount})`,
+                                      icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () => {
+                                        setSelectedGroupId(group.groupId)
+                                        setDrawerTab('children')
+                                      }
+                                    })
+                                  }
                                   if (revealPath) {
                                     items.push({
                                       id: 'reveal-proc',
@@ -989,6 +1091,13 @@ export function ProcessesView({
                                       onSelect: () => onRevealPath(revealPath)
                                     })
                                   }
+                                  items.push({
+                                    id: 'copy-group-name',
+                                    label: '复制应用名称',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyValue('ctx-proc-name', group.displayName, '应用名称')
+                                  })
                                   if (mainProc) {
                                     items.push({
                                       id: 'copy-pid',
@@ -1022,6 +1131,28 @@ export function ProcessesView({
                                       icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                       onSelect: () =>
                                         void copyValue('ctx-proc-path', revealPath, '程序路径')
+                                    })
+                                  }
+                                  if (mainProc?.command) {
+                                    items.push({
+                                      id: 'copy-proc-cmd',
+                                      label: '复制启动命令',
+                                      icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyValue('ctx-proc-cmd', mainProc.command, '启动命令')
+                                    })
+                                  }
+                                  if (mainProc && !group.isProtected) {
+                                    items.push({
+                                      id: 'copy-proc-kill-cmd',
+                                      label: '复制终止命令',
+                                      icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyValue(
+                                          'ctx-proc-kill',
+                                          buildTerminatePidCommand(mainProc.pid),
+                                          '终止命令'
+                                        )
                                     })
                                   }
                                   items.push({
@@ -1195,6 +1326,34 @@ export function ProcessesView({
                       title={sec.title}
                       count={sec.ports.length}
                       tone={sec.key === 'exposed' ? 'warn' : 'default'}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: 'port-sec-only',
+                            label: `仅筛选「${sec.title}」`,
+                            icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'accent',
+                            onSelect: () =>
+                              setPortFilter(sec.key === 'exposed' ? 'exposed' : 'local')
+                          },
+                          {
+                            id: 'port-sec-copy',
+                            label: '复制该分组端口清单',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyValue(
+                                `port-sec-${sec.key}`,
+                                sec.ports
+                                  .map(
+                                    (p) =>
+                                      `:${p.port} (${p.protocol}) ${p.bindAddress} — ${p.processName} #${p.pid}`
+                                  )
+                                  .join('\n'),
+                                '端口清单'
+                              )
+                          }
+                        ])
+                      }
                     />
                     <div className="divide-y divide-line-hairline border-b border-line-hairline">
                       {sec.ports.map((item) => {
@@ -1349,6 +1508,47 @@ export function ProcessesView({
                                     void copyValue('ctx-port-exe', item.exePath, '程序路径')
                                 })
                               }
+                              items.push({
+                                id: 'copy-bind-addr',
+                                label: `复制绑定地址 ${item.bindAddress}:${item.port}`,
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyValue(
+                                    'ctx-port-bind',
+                                    `${item.bindAddress}:${item.port}`,
+                                    '绑定地址'
+                                  )
+                              })
+                              if (insight?.command) {
+                                items.push({
+                                  id: 'copy-port-cmd',
+                                  label: '复制启动命令',
+                                  icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue('ctx-port-cmd', insight.command, '启动命令')
+                                })
+                              }
+                              if (insight?.workingDir) {
+                                items.push({
+                                  id: 'reveal-port-cwd',
+                                  label: '打开工作目录',
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(insight.workingDir!)
+                                })
+                              }
+                              if (!item.isProtected) {
+                                items.push({
+                                  id: 'copy-port-kill-cmd',
+                                  label: '复制终止命令',
+                                  icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue(
+                                      'ctx-port-kill',
+                                      buildTerminatePidCommand(item.pid),
+                                      '终止命令'
+                                    )
+                                })
+                              }
                               if (canControlPortNet) {
                                 items.push(
                                   { type: 'separator' },
@@ -1375,9 +1575,49 @@ export function ProcessesView({
                                   }
                                 )
                               }
+                              if (IS_MAC && !item.isProtected) {
+                                const clashRule = buildClashRejectRule(item.exePath, item.processName)
+                                if (clashRule) {
+                                  items.push({
+                                    id: 'copy-port-clash-reject',
+                                    label: '复制出站断网规则 (Clash/Mihomo)',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyValue('ctx-port-clash', clashRule, `出站拦截规则 (${clashRule})`)
+                                  })
+                                }
+                              }
                               if (!item.isProtected) {
                                 items.push(
                                   { type: 'separator' },
+                                  ...(IS_MAC && onSuspendAppGroup
+                                    ? (() => {
+                                        const isSusp = !!matchedGroup?.isSuspended
+                                        return [
+                                          {
+                                            id: 'suspend-port-proc',
+                                            label: isSusp ? '恢复运行进程' : '冻结暂停此进程',
+                                            icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                            tone: isSusp ? ('ok' as const) : ('default' as const),
+                                            disabled: busySuspend,
+                                            onSelect: () => {
+                                              void (async () => {
+                                                setBusySuspend(true)
+                                                try {
+                                                  await onSuspendAppGroup(
+                                                    item.processName,
+                                                    [item.pid],
+                                                    !isSusp
+                                                  )
+                                                } finally {
+                                                  setBusySuspend(false)
+                                                }
+                                              })()
+                                            }
+                                          }
+                                        ]
+                                      })()
+                                    : []),
                                   {
                                     id: 'release-port',
                                     label: `释放端口 :${item.port}`,
@@ -1492,12 +1732,15 @@ export function ProcessesView({
                     <div
                       key={`${s.pid}-${s.assertionType}-${s.reason}`}
                       onContextMenu={(e) => {
+                        const sleepRevealPath =
+                          matchedGroup?.bundlePath || matchedGroup?.processes[0]?.exePath || ''
                         const items: ContextMenuEntry[] = []
                         if (matchedGroup) {
                           items.push({
                             id: 'locate-sleep-app',
                             label: `定位所属应用 (${matchedGroup.displayName})`,
                             icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'accent',
                             onSelect: () => {
                               setQuery('')
                               setTab('apps')
@@ -1506,7 +1749,49 @@ export function ProcessesView({
                             }
                           })
                         }
+                        if (matchedGroup?.serviceId) {
+                          if (onOpenService) {
+                            items.push({
+                              id: 'sleep-open-svc',
+                              label: '前往托管服务管理',
+                              icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onOpenService(matchedGroup.serviceId!)
+                            })
+                          }
+                          if (onRunServiceAction && !isProt) {
+                            items.push({
+                              id: 'sleep-stop-svc',
+                              label: '停止托管服务',
+                              icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'danger',
+                              onSelect: () =>
+                                setConfirmTarget({
+                                  pid: s.pid,
+                                  name: s.processName,
+                                  force: false,
+                                  serviceId: matchedGroup.serviceId,
+                                  serviceKeepAlive: true
+                                })
+                            })
+                          }
+                        }
+                        if (sleepRevealPath) {
+                          items.push({
+                            id: 'reveal-sleep-exe',
+                            label: REVEAL_IN_FM_LABEL,
+                            icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => onRevealPath(sleepRevealPath)
+                          })
+                        }
                         items.push(
+                          { type: 'separator' },
+                          {
+                            id: 'copy-sleep-name',
+                            label: '复制进程名称',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyValue(`sleep-name-${s.pid}`, s.processName, '进程名称')
+                          },
                           {
                             id: 'copy-sleep-pid',
                             label: `复制 PID ${s.pid}`,
@@ -1526,9 +1811,42 @@ export function ProcessesView({
                               )
                           }
                         )
+                        if (sleepRevealPath) {
+                          items.push({
+                            id: 'copy-sleep-path',
+                            label: '复制程序路径',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyValue(`sleep-path-${s.pid}`, sleepRevealPath, '程序路径')
+                          })
+                        }
                         if (!isProt) {
                           items.push(
                             { type: 'separator' },
+                            ...(IS_MAC && onSuspendAppGroup
+                              ? (() => {
+                                  const isSusp = !!matchedGroup?.isSuspended
+                                  return [
+                                    {
+                                      id: 'suspend-sleep',
+                                      label: isSusp ? '恢复运行进程' : '冻结暂停进程',
+                                      icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      tone: isSusp ? ('ok' as const) : ('default' as const),
+                                      disabled: busySuspend,
+                                      onSelect: () => {
+                                        void (async () => {
+                                          setBusySuspend(true)
+                                          try {
+                                            await onSuspendAppGroup(s.processName, [s.pid], !isSusp)
+                                          } finally {
+                                            setBusySuspend(false)
+                                          }
+                                        })()
+                                      }
+                                    }
+                                  ]
+                                })()
+                              : []),
                             {
                               id: 'quit-sleep',
                               label: '温和退出进程',
@@ -1556,6 +1874,17 @@ export function ProcessesView({
                                   serviceId: matchedGroup?.serviceId,
                                   serviceKeepAlive: matchedGroup?.serviceKeepAlive
                                 })
+                            }
+                          )
+                        }
+                        if (onNavigate) {
+                          items.push(
+                            { type: 'separator' },
+                            {
+                              id: 'sleep-goto-battery',
+                              label: '前往「电源与防休眠」',
+                              icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onNavigate('battery')
                             }
                           )
                         }
@@ -1801,7 +2130,40 @@ export function ProcessesView({
                               打开句柄 {procDetails.openFilesCount}
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-2">
+                          <div
+                            onContextMenu={(e) => {
+                              const parentGroup = pidToGroupMap.get(procDetails.parentPid)
+                              openContextMenu(e, [
+                                ...(parentGroup
+                                  ? [
+                                      {
+                                        id: 'locate-parent-proc',
+                                        label: `定位父进程 (${parentGroup.displayName})`,
+                                        icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'accent' as const,
+                                        onSelect: () => {
+                                          setQuery('')
+                                          setBucketFilter('all')
+                                          setSelectedGroupId(parentGroup.groupId)
+                                        }
+                                      }
+                                    ]
+                                  : []),
+                                {
+                                  id: 'copy-parent-pid',
+                                  label: `复制父进程 PID ${procDetails.parentPid}`,
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyValue(
+                                      'ctx-ppid',
+                                      String(procDetails.parentPid),
+                                      `父进程 PID ${procDetails.parentPid}`
+                                    )
+                                }
+                              ])
+                            }}
+                            className="flex items-center justify-between gap-2"
+                          >
                             <span className="text-ink-tertiary shrink-0">父进程</span>
                             <span className="truncate font-mono-code text-ink-primary">
                               {procDetails.parentName
@@ -1810,7 +2172,39 @@ export function ProcessesView({
                             </span>
                           </div>
                           {procDetails.workingDir && (
-                            <div className="space-y-1 pt-0.5">
+                            <div
+                              onContextMenu={(e) =>
+                                openContextMenu(e, [
+                                  {
+                                    id: 'reveal-cwd-ctx',
+                                    label: REVEAL_IN_FM_LABEL,
+                                    icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'accent',
+                                    onSelect: () =>
+                                      procDetails.workingDir && onRevealPath(procDetails.workingDir)
+                                  },
+                                  {
+                                    id: 'copy-cwd-ctx',
+                                    label: '复制工作目录',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyValue('cwd', procDetails.workingDir ?? '', '工作目录')
+                                  },
+                                  {
+                                    id: 'copy-cwd-cd',
+                                    label: '复制 cd 切换命令',
+                                    icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyValue(
+                                        'cwd-cd',
+                                        `cd "${(procDetails.workingDir ?? '').replace(/"/g, '\\"')}"`,
+                                        'cd 命令'
+                                      )
+                                  }
+                                ])
+                              }
+                              className="space-y-1 pt-0.5"
+                            >
                               <div className="flex items-center justify-between">
                                 <span className="text-ink-tertiary">工作目录</span>
                                 <div className="flex items-center gap-0.5">
@@ -1908,7 +2302,37 @@ export function ProcessesView({
                                             `http://127.0.0.1:${p.port}`,
                                             '本地地址'
                                           )
-                                      }
+                                      },
+                                      {
+                                        id: 'copy-drawer-port-num',
+                                        label: `复制端口 ${p.port}`,
+                                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        onSelect: () =>
+                                          void copyValue(
+                                            `drawer-port-num-${p.port}`,
+                                            String(p.port),
+                                            `端口 ${p.port}`
+                                          )
+                                      },
+                                      ...(!p.isProtected
+                                        ? [
+                                            { type: 'separator' as const },
+                                            {
+                                              id: 'release-drawer-port',
+                                              label: `释放端口 :${p.port}`,
+                                              icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                              tone: 'danger' as const,
+                                              onSelect: () =>
+                                                setConfirmTarget({
+                                                  pid: p.pid,
+                                                  name: `${p.processName} (:${p.port})`,
+                                                  force: false,
+                                                  serviceId: p.serviceId,
+                                                  serviceKeepAlive: p.serviceKeepAlive
+                                                })
+                                            }
+                                          ]
+                                        : [])
                                     ])
                                   }
                                   className="flex items-center justify-between gap-2 py-1.5 text-2xs"
@@ -2039,7 +2463,37 @@ export function ProcessesView({
                       )}
 
                       {(activeGroup.bundlePath || activeGroup.processes[0]?.exePath) && (
-                        <div className="mg-inset-card p-3 space-y-1.5">
+                        <div
+                          onContextMenu={(e) => {
+                            const p = activeGroup.bundlePath || activeGroup.processes[0]?.exePath || ''
+                            openContextMenu(e, [
+                              {
+                                id: 'drawer-reveal-path',
+                                label: REVEAL_IN_FM_LABEL,
+                                icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'accent',
+                                onSelect: () => onRevealPath(p)
+                              },
+                              {
+                                id: 'drawer-copy-path',
+                                label: '复制完整路径',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => void copyValue('path', p, '程序路径')
+                              },
+                              ...(p.endsWith('.app')
+                                ? [
+                                    {
+                                      id: 'drawer-open-app',
+                                      label: '启动 / 切换到此应用',
+                                      icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () => onOpenAppBundle(p)
+                                    }
+                                  ]
+                                : [])
+                            ])
+                          }}
+                          className="mg-inset-card p-3 space-y-1.5"
+                        >
                           <div className="flex items-center justify-between">
                             <h3 className="text-xs font-semibold text-ink-primary">文件路径</h3>
                             <div className="flex items-center gap-0.5">
@@ -2201,16 +2655,78 @@ export function ProcessesView({
                                 })
                               }
                               if (proc.exePath) {
+                                items.push(
+                                  {
+                                    id: 'reveal-child',
+                                    label: REVEAL_IN_FM_LABEL,
+                                    icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => onRevealPath(proc.exePath)
+                                  },
+                                  {
+                                    id: 'copy-child-exe',
+                                    label: '复制程序路径',
+                                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyValue(`exe-${proc.pid}`, proc.exePath, '程序路径')
+                                  }
+                                )
+                              }
+                              const childPort = (snapshot?.ports ?? []).find((p) => p.pid === proc.pid)
+                              if (childPort) {
                                 items.push({
-                                  id: 'reveal-child',
-                                  label: REVEAL_IN_FM_LABEL,
-                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                                  onSelect: () => onRevealPath(proc.exePath)
+                                  id: 'jump-child-port',
+                                  label: `查看监听端口 :${childPort.port}`,
+                                  icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => {
+                                    setQuery('')
+                                    setPortFilter('all')
+                                    setPortProto('all')
+                                    setTab('ports')
+                                    setSelectedPortKey(
+                                      `${childPort.protocol}-${childPort.bindAddress}-${childPort.port}-${childPort.pid}`
+                                    )
+                                  }
                                 })
                               }
                               if (!proc.isProtected) {
                                 items.push(
+                                  {
+                                    id: 'copy-child-kill',
+                                    label: '复制终止命令',
+                                    icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () =>
+                                      void copyValue(
+                                        `kill-${proc.pid}`,
+                                        buildTerminatePidCommand(proc.pid),
+                                        '终止命令'
+                                      )
+                                  },
                                   { type: 'separator' },
+                                  ...(IS_MAC && onSuspendAppGroup
+                                    ? [
+                                        {
+                                          id: 'suspend-child',
+                                          label: proc.isSuspended ? '恢复子进程' : '冻结子进程',
+                                          icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                          tone: proc.isSuspended ? ('ok' as const) : ('default' as const),
+                                          disabled: busySuspend,
+                                          onSelect: () => {
+                                            void (async () => {
+                                              setBusySuspend(true)
+                                              try {
+                                                await onSuspendAppGroup(
+                                                  proc.name,
+                                                  [proc.pid],
+                                                  !proc.isSuspended
+                                                )
+                                              } finally {
+                                                setBusySuspend(false)
+                                              }
+                                            })()
+                                          }
+                                        }
+                                      ]
+                                    : []),
                                   {
                                     id: 'quit-child',
                                     label: `温和退出 PID ${proc.pid}`,
@@ -2463,7 +2979,80 @@ export function ProcessesView({
               </div>
 
               <div className="mg-scroll-pane flex-1 space-y-2.5 p-3 text-xs">
-                <div className="mg-inset-card p-3 space-y-2">
+                <div
+                  onContextMenu={(e) => {
+                    const matched = pidToGroupMap.get(activePort.pid)
+                    openContextMenu(e, [
+                      ...(activePort.protocol.toUpperCase() !== 'UDP'
+                        ? [
+                            {
+                              id: 'pdrawer-open',
+                              label: `浏览器打开 :${activePort.port}`,
+                              icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'accent' as const,
+                              onSelect: () => void onOpenLocalPort(activePort.port)
+                            }
+                          ]
+                        : []),
+                      ...(onDiagnosePort
+                        ? [
+                            {
+                              id: 'pdrawer-diag',
+                              label: `分流诊断 :${activePort.port}`,
+                              icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onDiagnosePort(activePort.port)
+                            }
+                          ]
+                        : []),
+                      ...(matched
+                        ? [
+                            {
+                              id: 'pdrawer-app',
+                              label: `定位所属应用 (${matched.displayName})`,
+                              icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => {
+                                setQuery('')
+                                setBucketFilter('all')
+                                setTab('apps')
+                                setSelectedGroupId(matched.groupId)
+                              }
+                            }
+                          ]
+                        : []),
+                      { type: 'separator' },
+                      {
+                        id: 'pdrawer-copy-url',
+                        label: `复制地址 http://127.0.0.1:${activePort.port}`,
+                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () =>
+                          void copyValue(
+                            'port-addr',
+                            `http://127.0.0.1:${activePort.port}`,
+                            '本地地址'
+                          )
+                      },
+                      {
+                        id: 'pdrawer-copy-bind',
+                        label: `复制绑定地址 ${activePort.bindAddress}:${activePort.port}`,
+                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () =>
+                          void copyValue(
+                            'port-bind',
+                            `${activePort.bindAddress}:${activePort.port}`,
+                            '绑定地址'
+                          )
+                      },
+                      {
+                        id: 'pdrawer-copy-pid',
+                        label: `复制 PID ${activePort.pid}`,
+                        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () =>
+                          void copyValue('port-pid', String(activePort.pid), `PID ${activePort.pid}`)
+                      }
+                    ])
+                  }}
+                  className="mg-inset-card p-3 space-y-2"
+                >
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-semibold text-ink-primary">监听信息</h3>
                     <div className="flex items-center gap-1">
@@ -2616,7 +3205,47 @@ export function ProcessesView({
                   <p className="leading-relaxed text-ink-secondary">{activePort.riskReason}</p>
                 </div>
 
-                <div className="mg-inset-card p-3 space-y-1.5">
+                <div
+                  onContextMenu={(e) => {
+                    if (!activePort.exePath && activePort.isProtected) { return }
+                    openContextMenu(e, [
+                      ...(activePort.exePath
+                        ? [
+                            {
+                              id: 'pdrawer-reveal-exe',
+                              label: REVEAL_IN_FM_LABEL,
+                              icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'accent' as const,
+                              onSelect: () => onRevealPath(activePort.exePath)
+                            },
+                            {
+                              id: 'pdrawer-copy-exe',
+                              label: '复制程序路径',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyValue('port-path', activePort.exePath, '程序路径')
+                            }
+                          ]
+                        : []),
+                      ...(!activePort.isProtected
+                        ? [
+                            {
+                              id: 'pdrawer-copy-kill',
+                              label: '复制终止命令',
+                              icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyValue(
+                                  'port-kill',
+                                  buildTerminatePidCommand(activePort.pid),
+                                  '终止命令'
+                                )
+                            }
+                          ]
+                        : [])
+                    ])
+                  }}
+                  className="mg-inset-card p-3 space-y-1.5"
+                >
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-semibold text-ink-primary">程序路径</h3>
                     {activePort.exePath && (
@@ -2754,22 +3383,36 @@ export function ProcessesView({
       <ConfirmDialog
         open={!!confirmNetTarget}
         title={
-          confirmNetTarget?.block
-            ? `确认禁止网络访问 · ${confirmNetTarget.name}`
-            : `确认启用网络访问 · ${confirmNetTarget?.name ?? ''}`
+          confirmNetTarget?.remove
+            ? `确认移除防火墙规则 · ${confirmNetTarget.name}`
+            : confirmNetTarget?.block
+              ? `确认禁止网络访问 · ${confirmNetTarget.name}`
+              : `确认启用网络访问 · ${confirmNetTarget?.name ?? ''}`
         }
-        description={FIREWALL_SCOPE_DESC}
+        description={
+          confirmNetTarget?.remove
+            ? '将从系统防火墙规则列表中彻底移除该条目并恢复系统默认网络策略。'
+            : FIREWALL_SCOPE_DESC
+        }
         detailCode={confirmNetTarget?.exePath}
-        confirmLabel={confirmNetTarget?.block ? '确认禁止网络' : '确认启用网络'}
-        danger={!!confirmNetTarget?.block}
+        confirmLabel={
+          confirmNetTarget?.remove
+            ? '确认移除规则'
+            : confirmNetTarget?.block
+              ? '确认禁止网络'
+              : '确认启用网络'
+        }
+        danger={!!confirmNetTarget?.block || !!confirmNetTarget?.remove}
         busy={busyNet}
         onConfirm={async () => {
           if (!confirmNetTarget) { return }
           setBusyNet(true)
           try {
-            const ok = confirmNetTarget.block
-              ? await onBlockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
-              : await onUnblockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
+            const ok = confirmNetTarget.remove
+              ? await onRemoveFirewallRule?.(confirmNetTarget.name, confirmNetTarget.exePath)
+              : confirmNetTarget.block
+                ? await onBlockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
+                : await onUnblockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
             if (ok) {
               setConfirmNetTarget(null)
             }

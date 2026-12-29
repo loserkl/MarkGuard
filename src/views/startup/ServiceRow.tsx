@@ -1,4 +1,5 @@
 import {
+  CheckSquare,
   Clock,
   Copy,
   FileText,
@@ -12,6 +13,7 @@ import {
   PowerOff,
   RotateCw,
   Shield,
+  ShieldCheck,
   ShieldOff,
   Square,
   Star,
@@ -54,6 +56,9 @@ interface ServiceRowProps {
   onToggleAutostart: (nextEnabled: boolean) => void
   onOpenLogs: () => void
   onRevealConfig: () => void
+  onRevealProgram?: () => void
+  isTrusted?: boolean
+  onToggleTrusted?: () => void
   onOpenPort: (port: number) => void
   onRemoveConfig: () => void
   onScheduleStop?: (minutes: number) => void
@@ -93,6 +98,9 @@ export function ServiceRow({
   onToggleAutostart,
   onOpenLogs,
   onRevealConfig,
+  onRevealProgram,
+  isTrusted = false,
+  onToggleTrusted,
   onOpenPort,
   onRemoveConfig,
   onScheduleStop,
@@ -203,6 +211,25 @@ export function ServiceRow({
       onSelect: onTogglePin
     })
 
+    if (!service.isProtected) {
+      items.push({
+        id: 'toggle-check',
+        label: checked ? '取消批量勾选' : '勾选加入批量操作',
+        icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onToggleChecked
+      })
+    }
+
+    if (onToggleTrusted) {
+      items.push({
+        id: 'toggle-trusted',
+        label: isTrusted ? '移出可信白名单' : '加入可信白名单',
+        icon: <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        tone: isTrusted ? 'default' : 'ok',
+        onSelect: onToggleTrusted
+      })
+    }
+
     if (service.capabilities.stop && !service.requiresElevation && onScheduleStop) {
       items.push({ type: 'separator' })
       if (hasActiveTimer && onCancelTimer) {
@@ -254,9 +281,17 @@ export function ServiceRow({
     if (service.configPath && service.kind !== 'docker') {
       items.push({
         id: 'reveal',
-        label: REVEAL_IN_FM_LABEL,
+        label: `${REVEAL_IN_FM_LABEL}（配置）`,
         icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
         onSelect: onRevealConfig
+      })
+    }
+    if (onRevealProgram) {
+      items.push({
+        id: 'reveal-program',
+        label: `${REVEAL_IN_FM_LABEL}（目标程序）`,
+        icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: onRevealProgram
       })
     }
 
@@ -274,6 +309,23 @@ export function ServiceRow({
         label: `复制 PID ${service.pid}`,
         icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
         onSelect: () => copyField(String(service.pid), `PID ${service.pid}`)
+      })
+    }
+    if (service.listeningPorts.length > 0) {
+      const firstPort = service.listeningPorts[0]
+      items.push({
+        id: 'copy-port',
+        label: `复制监听地址 127.0.0.1:${firstPort}`,
+        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () => copyField(`127.0.0.1:${firstPort}`, `监听地址 :${firstPort}`)
+      })
+    }
+    if (service.program) {
+      items.push({
+        id: 'copy-program',
+        label: '复制程序路径',
+        icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+        onSelect: () => copyField(service.program!, '程序路径')
       })
     }
     if (service.configPath) {

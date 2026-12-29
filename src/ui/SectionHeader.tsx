@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
 interface SectionHeaderProps {
@@ -9,6 +9,7 @@ interface SectionHeaderProps {
   tone?: 'default' | 'warn' | 'danger'
   collapsed?: boolean
   onToggle?: () => void
+  onContextMenu?: (e: ReactMouseEvent<HTMLDivElement>) => void
 }
 
 export function SectionHeader({
@@ -18,7 +19,8 @@ export function SectionHeader({
   rightMeta,
   tone = 'default',
   collapsed = false,
-  onToggle
+  onToggle,
+  onContextMenu
 }: SectionHeaderProps) {
   const dotClass =
     tone === 'danger'
@@ -31,6 +33,7 @@ export function SectionHeader({
     <div
       data-composite-row="true"
       onClick={onToggle}
+      onContextMenu={onContextMenu}
       className={`flex h-7 items-center justify-between gap-2 border-b border-line-hairline bg-stage/90 px-3.5 select-none ${
         onToggle ? 'cursor-pointer hover:bg-hover transition-colors' : ''
       }`}

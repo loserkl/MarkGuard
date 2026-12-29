@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Activity,
   Archive,
   Check,
   CheckSquare,
@@ -99,6 +100,9 @@ interface StartupViewProps {
   onScheduleStop?: (service: ManagedService, minutes: number) => void
   onCancelTimer?: (serviceId: string) => void
   onOpenLocalPort: (port: number) => void
+  onOpenApp?: (groupId: string) => void
+  onOpenPorts?: (portKey?: string) => void
+  onDiagnosePort?: (port: number) => void
   onScanResidues: () => void
   onDisableStartup: (itemId: string) => Promise<boolean>
   onDisableOrphanStartups: (itemIds: string[]) => Promise<void>
@@ -151,6 +155,9 @@ export function StartupView({
   onScheduleStop,
   onCancelTimer,
   onOpenLocalPort,
+  onOpenApp,
+  onOpenPorts,
+  onDiagnosePort,
   onScanResidues,
   onDisableStartup,
   onDisableOrphanStartups,
@@ -218,6 +225,7 @@ export function StartupView({
   const [confirmStopApp, setConfirmStopApp] = useState<{
     appName: string
     pids: number[]
+    force?: boolean
     refreshApps?: boolean
   } | null>(null)
   const [confirmNetTarget, setConfirmNetTarget] = useState<{
@@ -989,6 +997,17 @@ export function StartupView({
                           },
                           ...(app.isRunning && matchedProc && !matchedProc.isProtected
                             ? [
+                                ...(onOpenApp
+                                  ? [
+                                      {
+                                        id: 'locate-app-proc',
+                                        label: '在「进程」页查看资源占用',
+                                        icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: 'accent' as const,
+                                        onSelect: () => onOpenApp(matchedProc.groupId)
+                                      }
+                                    ]
+                                  : []),
                                 {
                                   id: 'quit-app',
                                   label: '温和退出应用',
@@ -998,11 +1017,33 @@ export function StartupView({
                                     setConfirmStopApp({
                                       appName: app.name,
                                       pids: matchedProc.pids,
+                                      force: false,
+                                      refreshApps: true
+                                    })
+                                },
+                                {
+                                  id: 'kill-app',
+                                  label: '强制退出应用',
+                                  icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'danger' as const,
+                                  onSelect: () =>
+                                    setConfirmStopApp({
+                                      appName: app.name,
+                                      pids: matchedProc.pids,
+                                      force: true,
                                       refreshApps: true
                                     })
                                 }
                               ]
                             : []),
+                          {
+                            id: 'pin-launch-group',
+                            label: launchPathSet.has(app.appPath.toLowerCase())
+                              ? '移出开工启动组'
+                              : '加入开工启动组',
+                            icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => toggleLaunchPin(app)
+                          },
                           ...(canControlNet
                             ? [
                                 {
@@ -1169,6 +1210,9 @@ export function StartupView({
             onOpenSystemPane={onOpenSystemPane}
             onRevealPath={onRevealPath}
             onOpenLocalPort={onOpenLocalPort}
+            onOpenAppBundle={(p) => void onOpenAppBundle(p)}
+            onOpenPorts={onOpenPorts}
+            onDiagnosePort={onDiagnosePort}
             onNotify={onNotify}
           />
         )}
@@ -1204,7 +1248,19 @@ export function StartupView({
                       onContextMenu={(e) => {
                         setSelectedResidueId(group.id)
                         const revealTarget = group.appPath || group.entries[0]?.path || ''
+                        const defaultEntries = group.entries.filter((entry) => entry.defaultSelected)
                         openContextMenu(e, [
+                          ...(!group.isOrphan && group.appPath
+                            ? [
+                                {
+                                  id: 'launch-res-app',
+                                  label: '启动应用',
+                                  icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'ok' as const,
+                                  onSelect: () => onOpenAppBundle(group.appPath!)
+                                }
+                              ]
+                            : []),
                           ...(revealTarget
                             ? [
                                 {
@@ -1212,6 +1268,13 @@ export function StartupView({
                                   label: REVEAL_IN_FM_LABEL,
                                   icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                   onSelect: () => onRevealPath(revealTarget)
+                                },
+                                {
+                                  id: 'copy-res-path',
+                                  label: '复制路径',
+                                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    void copyText('ctx-res-path', revealTarget, '已复制路径')
                                 }
                               ]
                             : []),
@@ -1230,6 +1293,22 @@ export function StartupView({
                                   icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                   onSelect: () =>
                                     void copyText('ctx-res-bid', group.bundleId!, '已复制应用标识')
+                                }
+                              ]
+                            : []),
+                          ...(defaultEntries.length > 0 && defaultEntries.length < group.entries.length
+                            ? [
+                                { type: 'separator' as const },
+                                {
+                                  id: 'quarantine-res-default',
+                                  label: `仅清理建议项 (${formatBytes(defaultEntries.reduce((s, r) => s + r.sizeBytes, 0))})`,
+                                  icon: <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    setConfirmQuarantine({
+                                      appName: group.appName,
+                                      paths: defaultEntries.map((entry) => entry.path),
+                                      totalBytes: defaultEntries.reduce((s, r) => s + r.sizeBytes, 0)
+                                    })
                                 }
                               ]
                             : []),
@@ -1333,15 +1412,39 @@ export function StartupView({
                                     [g.groupId]: !checked
                                   }))
                               },
+                              ...(onOpenApp
+                                ? [
+                                    {
+                                      id: 'locate-purge-proc',
+                                      label: '在「进程」页查看详情',
+                                      icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      tone: 'accent' as const,
+                                      onSelect: () => onOpenApp(g.groupId)
+                                    }
+                                  ]
+                                : []),
                               {
                                 id: 'quit-now',
                                 label: `立即温和退出 (${formatBytes(g.totalMemoryBytes)})`,
+                                icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'warn',
+                                onSelect: () =>
+                                  setConfirmStopApp({
+                                    appName: g.displayName,
+                                    pids: g.pids,
+                                    force: false
+                                  })
+                              },
+                              {
+                                id: 'kill-now',
+                                label: '强制退出应用',
                                 icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                 tone: 'danger',
                                 onSelect: () =>
                                   setConfirmStopApp({
                                     appName: g.displayName,
-                                    pids: g.pids
+                                    pids: g.pids,
+                                    force: true
                                   })
                               },
                               { type: 'separator' },
@@ -1352,6 +1455,13 @@ export function StartupView({
                                       label: REVEAL_IN_FM_LABEL,
                                       icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
                                       onSelect: () => onRevealPath(revealPath)
+                                    },
+                                    {
+                                      id: 'copy-purge-path',
+                                      label: '复制应用路径',
+                                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                      onSelect: () =>
+                                        void copyText('ctx-purge-path', revealPath, '已复制应用路径')
                                     }
                                   ]
                                 : []),
@@ -1440,12 +1550,35 @@ export function StartupView({
                               tone: 'ok',
                               onSelect: () => onOpenAppBundle(app.appPath)
                             },
+                            ...(running && !running.isProtected
+                              ? [
+                                  {
+                                    id: 'quit-launch-now',
+                                    label: '温和退出应用',
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'warn' as const,
+                                    onSelect: () =>
+                                      setConfirmStopApp({
+                                        appName: app.name,
+                                        pids: running.pids,
+                                        force: false
+                                      })
+                                  }
+                                ]
+                              : []),
                             { type: 'separator' },
                             {
                               id: 'reveal-launch',
                               label: REVEAL_IN_FM_LABEL,
                               icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
                               onSelect: () => onRevealPath(app.appPath)
+                            },
+                            {
+                              id: 'copy-launch-name',
+                              label: '复制应用名称',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyText('ctx-launch-name', app.name, '已复制应用名称')
                             },
                             {
                               id: 'copy-launch-path',
@@ -1528,7 +1661,8 @@ export function StartupView({
                   selectedPurgeGroups.map((g) => (
                     <div
                       key={g.groupId}
-                      onContextMenu={(e) =>
+                      onContextMenu={(e) => {
+                        const revealPath = g.bundlePath || g.processes[0]?.exePath || ''
                         openContextMenu(e, [
                           {
                             id: 'uncheck-purge-drawer',
@@ -1537,16 +1671,37 @@ export function StartupView({
                             onSelect: () =>
                               setPurgeSelection((prev) => ({ ...prev, [g.groupId]: false }))
                           },
+                          ...(onOpenApp
+                            ? [
+                                {
+                                  id: 'locate-purge-drawer',
+                                  label: '在「进程」页查看',
+                                  icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onOpenApp(g.groupId)
+                                }
+                              ]
+                            : []),
+                          ...(revealPath
+                            ? [
+                                {
+                                  id: 'reveal-purge-drawer',
+                                  label: REVEAL_IN_FM_LABEL,
+                                  icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: () => onRevealPath(revealPath)
+                                }
+                              ]
+                            : []),
+                          { type: 'separator' },
                           {
                             id: 'quit-purge-drawer',
                             label: '立即温和退出',
                             icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
                             tone: 'danger',
                             onSelect: () =>
-                              setConfirmStopApp({ appName: g.displayName, pids: g.pids })
+                              setConfirmStopApp({ appName: g.displayName, pids: g.pids, force: false })
                           }
                         ])
-                      }
+                      }}
                       className="flex items-center justify-between gap-2 py-2 text-xs hover:bg-hover transition-colors"
                     >
                       <span className="truncate font-medium text-ink-primary">{g.displayName}</span>
@@ -1617,11 +1772,34 @@ export function StartupView({
                               tone: 'ok',
                               onSelect: () => onOpenAppBundle(item.appPath)
                             },
+                            ...(running && !running.isProtected
+                              ? [
+                                  {
+                                    id: 'quit-drawer-launch',
+                                    label: '温和退出应用',
+                                    icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'warn' as const,
+                                    onSelect: () =>
+                                      setConfirmStopApp({
+                                        appName: item.name,
+                                        pids: running.pids,
+                                        force: false
+                                      })
+                                  }
+                                ]
+                              : []),
                             {
                               id: 'reveal-drawer-launch',
                               label: REVEAL_IN_FM_LABEL,
                               icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
                               onSelect: () => onRevealPath(item.appPath)
+                            },
+                            {
+                              id: 'copy-drawer-launch-path',
+                              label: '复制应用路径',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyText('ctx-drawer-launch', item.appPath, '已复制应用路径')
                             },
                             { type: 'separator' },
                             {
@@ -2101,7 +2279,46 @@ export function StartupView({
                       }}
                     />
                   </div>
-                  <div className="mt-3 flex items-center gap-2">
+                  <div
+                    onContextMenu={(e) => {
+                      const revealTarget = activeResidue.appPath || activeResidue.entries[0]?.path || ''
+                      openContextMenu(e, [
+                        ...(revealTarget
+                          ? [
+                              {
+                                id: 'res-hdr-reveal',
+                                label: REVEAL_IN_FM_LABEL,
+                                icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => onRevealPath(revealTarget)
+                              }
+                            ]
+                          : []),
+                        ...(activeResidue.bundleId
+                          ? [
+                              {
+                                id: 'res-hdr-bid',
+                                label: '复制应用标识',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyText('res-hdr-bid', activeResidue.bundleId!, '已复制应用标识')
+                              }
+                            ]
+                          : []),
+                        ...(activeResidue.appPath
+                          ? [
+                              {
+                                id: 'res-hdr-path',
+                                label: '复制应用路径',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyText('res-hdr-path', activeResidue.appPath!, '已复制应用路径')
+                              }
+                            ]
+                          : [])
+                      ])
+                    }}
+                    className="mt-3 flex items-center gap-2"
+                  >
                     <h2 className="font-display truncate text-lg font-semibold text-ink-primary">
                       {activeResidue.appName}
                     </h2>
@@ -2296,16 +2513,24 @@ export function StartupView({
 
       <ConfirmDialog
         open={!!confirmStopApp}
-        title={`确认温和退出「${confirmStopApp?.appName ?? ''}」`}
-        description="将向该应用发送常规退出信号（SIGTERM），未保存文档的应用会自行提示保存。"
-        confirmLabel="温和退出"
+        title={
+          confirmStopApp?.force
+            ? `确认强制退出「${confirmStopApp.appName}」`
+            : `确认温和退出「${confirmStopApp?.appName ?? ''}」`
+        }
+        description={
+          confirmStopApp?.force
+            ? '将强制结束该应用的所有进程，未保存的文档可能丢失。'
+            : '将向该应用发送常规退出信号（SIGTERM），未保存文档的应用会自行提示保存。'
+        }
+        confirmLabel={confirmStopApp?.force ? '强制退出' : '温和退出'}
         danger
         busy={busy}
         onConfirm={async () => {
           if (!confirmStopApp) { return }
           setBusy(true)
           try {
-            await onStopAppGroup(confirmStopApp.appName, confirmStopApp.pids, false)
+            await onStopAppGroup(confirmStopApp.appName, confirmStopApp.pids, !!confirmStopApp.force)
             if (confirmStopApp.refreshApps) {
               onRefreshApps()
             }

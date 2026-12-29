@@ -19,8 +19,10 @@ import {
   RefreshCw,
   RotateCcw,
   Scissors,
+  Server,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   Volume2,
   VolumeX,
   Wifi,
@@ -49,6 +51,8 @@ interface ToolboxViewProps {
     mode: 'display' | 'system'
   ) => Promise<void>
   onOpenPorts?: (portKey?: string) => void
+  onOpenLocalPort?: (port: number) => void
+  onOpenService?: (serviceId: string) => void
   onRevealPath?: (path: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
@@ -72,6 +76,8 @@ export function ToolboxView({
   onRunTool,
   onSetKeepAwake,
   onOpenPorts,
+  onOpenLocalPort,
+  onOpenService,
   onRevealPath,
   onNotify
 }: ToolboxViewProps) {
@@ -161,7 +167,27 @@ export function ToolboxView({
       <div className="w-full px-2 py-1.5 space-y-2">
         {/* Unified Upper Deck: Hardware Summary + 6-Col Spec Row + Volumes/Peripherals + Scene Bar */}
         <section className="mg-deck">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline px-3 py-2.5">
+          <div
+            onContextMenu={(e) =>
+              openContextMenu(e, [
+                {
+                  id: 'hw-copy-summary',
+                  label: '复制完整硬件配置摘要',
+                  icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                  tone: 'accent',
+                  disabled: !profile,
+                  onSelect: () => void copyHardwareSummary()
+                },
+                {
+                  id: 'hw-refresh',
+                  label: '刷新硬件信息',
+                  icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                  onSelect: onRefresh
+                }
+              ])
+            }
+            className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline px-3 py-2.5"
+          >
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="mg-icon-chip inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-accent">
                 <Laptop className="h-4 w-4" strokeWidth={1.75} />
@@ -240,7 +266,40 @@ export function ToolboxView({
                   : 'Swap 未占用'}
               </div>
             </div>
-            <div className="px-3 py-2">
+            <div
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  ...(profile?.localIp && profile.localIp !== '—'
+                    ? [
+                        {
+                          id: 'spec-copy-ip',
+                          label: `复制局域网 IP (${profile.localIp})`,
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: 'accent' as const,
+                          onSelect: () => void copyLocalIp()
+                        }
+                      ]
+                    : []),
+                  ...(onOpenPorts
+                    ? [
+                        {
+                          id: 'spec-open-ports',
+                          label: '查看全部监听端口',
+                          icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () => onOpenPorts()
+                        }
+                      ]
+                    : []),
+                  {
+                    id: 'spec-open-net-pane',
+                    label: '打开系统网络设置',
+                    icon: <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => void execTool('open_system_pane', undefined, 'network')
+                  }
+                ])
+              }
+              className="px-3 py-2"
+            >
               <div className="text-2xs text-ink-tertiary">局域网 IP</div>
               <button
                 type="button"
@@ -279,7 +338,31 @@ export function ToolboxView({
                 <div className="mt-0.5 text-xs font-medium text-ink-primary truncate">直连</div>
               )}
             </div>
-            <div className="px-3 py-2">
+            <div
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'shot-fmt-png',
+                    label: '截图格式设为 PNG（无损）',
+                    icon: <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => void execTool('set_screenshot_format', undefined, 'png')
+                  },
+                  {
+                    id: 'shot-fmt-jpg',
+                    label: '截图格式设为 JPG（更小体积）',
+                    icon: <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => void execTool('set_screenshot_format', undefined, 'jpg')
+                  },
+                  {
+                    id: 'shot-fmt-webp',
+                    label: '截图格式设为 WebP',
+                    icon: <Camera className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => void execTool('set_screenshot_format', undefined, 'webp')
+                  }
+                ])
+              }
+              className="px-3 py-2"
+            >
               <div className="text-2xs text-ink-tertiary">截图格式</div>
               <div className="mt-0.5 text-xs font-semibold text-ink-primary uppercase">
                 {profile?.screenshotFormat ?? 'PNG'}
@@ -817,7 +900,39 @@ export function ToolboxView({
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2.5">
+              <div
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'tool-flush-dns',
+                      label: '立即刷新系统 DNS 缓存',
+                      icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () => void execTool('flush_dns')
+                    },
+                    ...(profile?.dnsFlushCommand
+                      ? [
+                          {
+                            id: 'tool-copy-dns-cmd',
+                            label: '复制等价终端刷新命令',
+                            icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(profile.dnsFlushCommand).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制 DNS 刷新命令' : '复制失败')
+                              )
+                          }
+                        ]
+                      : []),
+                    {
+                      id: 'tool-dns-net-pane',
+                      label: '打开系统网络设置',
+                      icon: <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => void execTool('open_system_pane', undefined, 'network')
+                    }
+                  ])
+                }
+                className="flex items-center justify-between gap-3 py-2.5"
+              >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="mg-icon-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-secondary">
                     <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -983,7 +1098,32 @@ export function ToolboxView({
                         onSelect: () => onOpenPorts()
                       })
                     }
+                    if (hit && onOpenLocalPort && [3000, 5173, 8080, 7890].includes(slot.port)) {
+                      items.push({
+                        id: 'open-dev-port-browser',
+                        label: `浏览器打开 :${slot.port}`,
+                        icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () => onOpenLocalPort(slot.port)
+                      })
+                    }
+                    if (hit?.serviceId && onOpenService) {
+                      items.push({
+                        id: 'open-dev-port-svc',
+                        label: '前往托管服务管理',
+                        icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () => onOpenService(hit.serviceId!)
+                      })
+                    }
+                    if (hit?.exePath && onRevealPath) {
+                      items.push({
+                        id: 'reveal-dev-port-exe',
+                        label: REVEAL_IN_FM_LABEL,
+                        icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        onSelect: () => onRevealPath(hit.exePath)
+                      })
+                    }
                     items.push(
+                      { type: 'separator' },
                       {
                         id: 'copy-dev-addr',
                         label: `复制地址 127.0.0.1:${slot.port}`,

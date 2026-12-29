@@ -12,18 +12,37 @@ import {
   Lock,
   MonitorOff,
   Moon,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  Route,
+  Server,
+  Shield,
   ShieldCheck,
+  ShieldOff,
+  Snowflake,
   Sparkles,
+  Square,
   Sun,
   Volume2,
   VolumeX,
+  Wrench,
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatPercent, formatRate, formatTimeShort } from '../lib/format'
-import { copyPlainText, REVEAL_IN_FM_LABEL } from '../lib/platform'
+import {
+  copyPlainText,
+  findFirewallRuleForTarget,
+  IS_MAC,
+  isFirewallControllablePath,
+  resolveControllableFirewallPath,
+  REVEAL_IN_FM_LABEL
+} from '../lib/platform'
 import type {
   AppProcessGroup,
   CheckupReport,
+  FirewallBlockedApp,
   NavView,
   SentinelEvent,
   SystemOverview,
@@ -33,6 +52,7 @@ import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MemoryBreakdownBar, MercuryAreaChart, MicroBar } from '../ui/Charts'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 
 interface OverviewViewProps {
@@ -49,12 +69,24 @@ interface OverviewViewProps {
   proxySummary?: string | null
   systemMuted?: boolean
   uptimeSecs?: number | null
+  firewallApps?: FirewallBlockedApp[]
   onRunCheckup: () => void
   onNavigate: (view: NavView) => void
   onOpenApp: (groupId: string) => void
   onOpenPorts: () => void
   onOpenServices?: () => void
   onOpenOrphanStartups: () => void
+  onOpenFirewallTab?: () => void
+  onOpenSleepTab?: () => void
+  onToggleLivePaused?: () => void
+  onStopAppGroup?: (
+    appName: string,
+    pids: number[],
+    force: boolean
+  ) => Promise<{ ok: boolean; stopped: number; skipped: number; error?: string } | void>
+  onSuspendAppGroup?: (appName: string, pids: number[], suspend: boolean) => Promise<void>
+  onBlockFirewall?: (appName: string, exePath: string) => Promise<boolean>
+  onUnblockFirewall?: (appName: string, exePath: string) => Promise<boolean>
   onOpenSystemPane: (pane: string) => void
   onRevealPath?: (path: string) => void
   onToggleKeepAwake: () => Promise<void>
@@ -86,12 +118,20 @@ export function OverviewView({
   proxySummary = null,
   systemMuted = false,
   uptimeSecs = null,
+  firewallApps = [],
   onRunCheckup,
   onNavigate,
   onOpenApp,
   onOpenPorts,
   onOpenServices,
   onOpenOrphanStartups,
+  onOpenFirewallTab,
+  onOpenSleepTab,
+  onToggleLivePaused,
+  onStopAppGroup,
+  onSuspendAppGroup,
+  onBlockFirewall,
+  onUnblockFirewall,
   onOpenSystemPane,
   onRevealPath,
   onToggleKeepAwake,
@@ -102,6 +142,17 @@ export function OverviewView({
   const [chartSlots, setChartSlots] = useState<30 | 60>(30)
   const [rankMode, setRankMode] = useState<'memory' | 'cpu'>('memory')
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
+  const [confirmStopTarget, setConfirmStopTarget] = useState<{
+    name: string
+    pids: number[]
+    force: boolean
+  } | null>(null)
+  const [confirmNetTarget, setConfirmNetTarget] = useState<{
+    name: string
+    exePath: string
+    block: boolean
+  } | null>(null)
+  const [busyAction, setBusyAction] = useState(false)
 
   const memSeries = useMemo(() => telemetry.map((t) => t.memoryPercent), [telemetry])
   const cpuSeries = useMemo(() => telemetry.map((t) => t.cpuPercent), [telemetry])
@@ -156,6 +207,35 @@ export function OverviewView({
   const findings = checkup?.findings ?? []
   const actionableCount = findings.filter((f) => f.risk === 'warn' || f.risk === 'danger').length
 
+  const copyHealthReport = () => {
+    const topLines = topSix.slice(0, 5).map(
+      (g, i) =>
+        `${i + 1}. ${g.displayName} — ${formatBytes(g.totalMemoryBytes)} · CPU ${formatPercent(g.totalCpuPercent)}`
+    )
+    const findLines = (checkup?.findings ?? []).map(
+      (f) => `- [${f.risk}] ${f.title}：${f.detail}`
+    )
+    const report = [
+      `# MarkGuard 本机健康报告`,
+      `- 主机：${overview?.hostName ?? '—'} (${overview?.osName ?? ''} ${overview?.osVersion ?? ''})`,
+      `- CPU：${overview ? formatPercent(overview.cpuPercent) : '—'} · 物理内存：${overview ? `${formatBytes(overview.memoryUsedBytes)} / ${formatBytes(overview.memoryTotalBytes)}` : '—'}`,
+      `- 磁盘可用：${overview ? formatBytes(overview.diskAvailableBytes) : '—'} · 电池：${overview?.batteryPercent !== null && overview?.batteryPercent !== undefined ? `${overview.batteryPercent}%` : '外接供电'}`,
+      `- 安全评分：${score} / 100（暴露端口 ${overview?.exposedPortCount ?? 0}，失效启动项 ${overview?.orphanStartupCount ?? 0}）`,
+      ``,
+      `## 资源占用 Top 5`,
+      ...(topLines.length > 0 ? topLines : ['- 暂无数据']),
+      ``,
+      `## 检查发现`,
+      ...(findLines.length > 0 ? findLines : ['- 当前未发现异常项'])
+    ].join('\n')
+    void copyPlainText(report).then((ok) => {
+      onNotify(
+        ok ? 'ok' : 'danger',
+        ok ? '已复制 Markdown 健康报告' : '复制报告失败，请检查剪贴板权限'
+      )
+    })
+  }
+
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
       <div className="w-full px-2 py-1.5 space-y-2">
@@ -170,6 +250,47 @@ export function OverviewView({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { onNavigate('processes') }
               }}
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'kpi-mem-goto',
+                    label: '前往「进程与内存」',
+                    icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    tone: 'accent',
+                    onSelect: () => onNavigate('processes')
+                  },
+                  ...(overview
+                    ? [
+                        {
+                          id: 'kpi-mem-copy',
+                          label: '复制内存与 CPU 摘要',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(
+                              `物理内存 ${formatBytes(overview.memoryUsedBytes)} / ${formatBytes(overview.memoryTotalBytes)} (${overview.memoryPressureLevel}) · CPU ${formatPercent(overview.cpuPercent)}`
+                            ).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制内存摘要' : '复制失败')
+                            )
+                        }
+                      ]
+                    : []),
+                  ...(onToggleLivePaused
+                    ? [
+                        { type: 'separator' as const },
+                        {
+                          id: 'kpi-mem-pause',
+                          label: livePaused ? '恢复实时采样' : '暂停实时采样',
+                          icon: livePaused ? (
+                            <Play className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          ) : (
+                            <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          ),
+                          onSelect: onToggleLivePaused
+                        }
+                      ]
+                    : [])
+                ])
+              }
               className="cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
             >
               <div className="flex items-center justify-between gap-2">
@@ -229,6 +350,38 @@ export function OverviewView({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { onNavigate('storage') }
               }}
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'kpi-disk-goto',
+                    label: '前往「空间清理」',
+                    icon: <HardDrive className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    tone: 'accent',
+                    onSelect: () => onNavigate('storage')
+                  },
+                  {
+                    id: 'kpi-disk-pane',
+                    label: '打开系统存储设置',
+                    icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => onOpenSystemPane('storage')
+                  },
+                  ...(overview
+                    ? [
+                        {
+                          id: 'kpi-disk-copy',
+                          label: '复制磁盘容量摘要',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(
+                              `磁盘可用 ${formatBytes(overview.diskAvailableBytes)} / 总计 ${formatBytes(overview.diskTotalBytes)}（已用 ${diskUsedPct.toFixed(0)}%）`
+                            ).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制磁盘摘要' : '复制失败')
+                            )
+                        }
+                      ]
+                    : [])
+                ])
+              }
               className="group cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
             >
               <div className="flex items-center justify-between gap-2">
@@ -269,6 +422,44 @@ export function OverviewView({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { onNavigate('battery') }
               }}
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'kpi-batt-goto',
+                    label: '前往「电源与电池」',
+                    icon: <BatteryMedium className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    tone: 'accent',
+                    onSelect: () => onNavigate('battery')
+                  },
+                  {
+                    id: 'kpi-batt-awake',
+                    label: caffeinateActive ? '关闭防休眠常亮' : '开启防休眠常亮',
+                    icon: <Coffee className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => void onToggleKeepAwake()
+                  },
+                  {
+                    id: 'kpi-batt-pane',
+                    label: '打开系统电池设置',
+                    icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => onOpenSystemPane('battery')
+                  },
+                  ...(overview
+                    ? [
+                        {
+                          id: 'kpi-batt-copy',
+                          label: '复制电量与功耗摘要',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(
+                              `电量 ${battPct !== null ? `${battPct}%` : '外接供电'} · 健康度 ${overview.batteryHealthPercent !== null && overview.batteryHealthPercent !== undefined ? `${overview.batteryHealthPercent.toFixed(0)}%` : '—'}`
+                            ).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制电池摘要' : '复制失败')
+                            )
+                        }
+                      ]
+                    : [])
+                ])
+              }
               className="group cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
             >
               <div className="flex items-center justify-between gap-2">
@@ -319,6 +510,42 @@ export function OverviewView({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { onRunCheckup() }
               }}
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'kpi-sec-run',
+                    label: '立即重新系统体检',
+                    icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    tone: 'accent',
+                    onSelect: onRunCheckup
+                  },
+                  {
+                    id: 'kpi-sec-report',
+                    label: '复制 Markdown 健康报告',
+                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: copyHealthReport
+                  },
+                  { type: 'separator' },
+                  {
+                    id: 'kpi-sec-ports',
+                    label: `查看监听与暴露端口 (${overview?.exposedPortCount ?? 0})`,
+                    icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: onOpenPorts
+                  },
+                  {
+                    id: 'kpi-sec-orphans',
+                    label: `查看失效启动项 (${overview?.orphanStartupCount ?? 0})`,
+                    icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: onOpenOrphanStartups
+                  },
+                  {
+                    id: 'kpi-sec-audit',
+                    label: '前往隔离箱与变更日志',
+                    icon: <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => onNavigate('audit')
+                  }
+                ])
+              }
               className="cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
             >
               <div className="flex items-center justify-between gap-2">
@@ -655,8 +882,17 @@ export function OverviewView({
                     onMouseLeave={() => setHoveredGroupId(null)}
                     onClick={() => onOpenApp(group.groupId)}
                     onContextMenu={(e) => {
-                      const mainPid = group.processes[0]?.pid
-                      const revealPath = group.bundlePath || group.processes[0]?.exePath || ''
+                      const mainProc = group.processes[0]
+                      const mainPid = mainProc?.pid
+                      const revealPath = group.bundlePath || mainProc?.exePath || ''
+                      const fwRule = findFirewallRuleForTarget(firewallApps, {
+                        bundlePath: group.bundlePath,
+                        exePath: mainProc?.exePath
+                      })
+                      const canNet =
+                        !!onBlockFirewall &&
+                        !!onUnblockFirewall &&
+                        isFirewallControllablePath(revealPath, group.isProtected)
                       const items: ContextMenuEntry[] = [
                         {
                           id: 'open-app-detail',
@@ -666,6 +902,36 @@ export function OverviewView({
                           onSelect: () => onOpenApp(group.groupId)
                         }
                       ]
+                      if (!group.isProtected) {
+                        if (IS_MAC && onSuspendAppGroup && group.pids.length > 0) {
+                          items.push({
+                            id: 'suspend-top-app',
+                            label: group.isSuspended ? '恢复运行' : '冻结暂停进程',
+                            icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: group.isSuspended ? 'ok' : 'default',
+                            onSelect: () =>
+                              void onSuspendAppGroup(group.displayName, group.pids, !group.isSuspended)
+                          })
+                        }
+                        if (canNet) {
+                          items.push({
+                            id: 'net-top-app',
+                            label: fwRule?.isBlocked ? '启用网络（解除禁网）' : '禁止网络访问',
+                            icon: fwRule?.isBlocked ? (
+                              <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            ) : (
+                              <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            ),
+                            tone: fwRule?.isBlocked ? 'ok' : 'warn',
+                            onSelect: () =>
+                              setConfirmNetTarget({
+                                name: group.displayName,
+                                exePath: resolveControllableFirewallPath(fwRule?.path, revealPath),
+                                block: !fwRule?.isBlocked
+                              })
+                          })
+                        }
+                      }
                       if (revealPath && onRevealPath) {
                         items.push({
                           id: 'reveal-top-app',
@@ -689,7 +955,10 @@ export function OverviewView({
                       if (mainPid) {
                         items.push({
                           id: 'copy-top-pid',
-                          label: `复制主 PID ${mainPid}`,
+                          label:
+                            group.pids.length > 1
+                              ? `复制主 PID ${mainPid}（共 ${group.pids.length} 个）`
+                              : `复制主 PID ${mainPid}`,
                           icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                           onSelect: () =>
                             void copyPlainText(String(mainPid)).then((ok) =>
@@ -707,6 +976,49 @@ export function OverviewView({
                               onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
                             )
                         })
+                      }
+                      if (mainProc?.command) {
+                        items.push({
+                          id: 'copy-top-cmd',
+                          label: '复制启动命令',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(mainProc.command).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制启动命令' : '复制失败')
+                            )
+                        })
+                      }
+                      if (!group.isProtected && onStopAppGroup && group.pids.length > 0) {
+                        items.push(
+                          { type: 'separator' },
+                          {
+                            id: 'quit-top-app',
+                            label:
+                              group.processCount > 1
+                                ? `温和退出全部 (${group.processCount})`
+                                : '温和退出应用',
+                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'warn',
+                            onSelect: () =>
+                              setConfirmStopTarget({
+                                name: group.displayName,
+                                pids: group.pids,
+                                force: false
+                              })
+                          },
+                          {
+                            id: 'kill-top-app',
+                            label: '强制结束进程',
+                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'danger',
+                            onSelect: () =>
+                              setConfirmStopTarget({
+                                name: group.displayName,
+                                pids: group.pids,
+                                force: true
+                              })
+                          }
+                        )
                       }
                       openContextMenu(e, items)
                     }}
@@ -798,34 +1110,7 @@ export function OverviewView({
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => {
-                    const topLines = topSix.slice(0, 5).map(
-                      (g, i) =>
-                        `${i + 1}. ${g.displayName} — ${formatBytes(g.totalMemoryBytes)} · CPU ${formatPercent(g.totalCpuPercent)}`
-                    )
-                    const findLines = (checkup?.findings ?? []).map(
-                      (f) => `- [${f.risk}] ${f.title}：${f.detail}`
-                    )
-                    const report = [
-                      `# MarkGuard 本机健康报告`,
-                      `- 主机：${overview?.hostName ?? '—'} (${overview?.osName ?? ''} ${overview?.osVersion ?? ''})`,
-                      `- CPU：${overview ? formatPercent(overview.cpuPercent) : '—'} · 物理内存：${overview ? `${formatBytes(overview.memoryUsedBytes)} / ${formatBytes(overview.memoryTotalBytes)}` : '—'}`,
-                      `- 磁盘可用：${overview ? formatBytes(overview.diskAvailableBytes) : '—'} · 电池：${overview?.batteryPercent !== null && overview?.batteryPercent !== undefined ? `${overview.batteryPercent}%` : '外接供电'}`,
-                      `- 安全评分：${score} / 100（暴露端口 ${overview?.exposedPortCount ?? 0}，失效启动项 ${overview?.orphanStartupCount ?? 0}）`,
-                      ``,
-                      `## 资源占用 Top 5`,
-                      ...(topLines.length > 0 ? topLines : ['- 暂无数据']),
-                      ``,
-                      `## 检查发现`,
-                      ...(findLines.length > 0 ? findLines : ['- 当前未发现异常项'])
-                    ].join('\n')
-                    void copyPlainText(report).then((ok) => {
-                      onNotify(
-                        ok ? 'ok' : 'danger',
-                        ok ? '已复制 Markdown 健康报告' : '复制报告失败，请检查剪贴板权限'
-                      )
-                    })
-                  }}
+                  onClick={copyHealthReport}
                 >
                   导出报告
                 </Button>
@@ -866,6 +1151,19 @@ export function OverviewView({
                             void copyPlainText(`${f.title}：${f.detail}`).then((ok) =>
                               onNotify(ok ? 'ok' : 'danger', ok ? '已复制检查详情' : '复制失败')
                             )
+                        },
+                        { type: 'separator' },
+                        {
+                          id: 'rerun-checkup',
+                          label: '重新运行系统检查',
+                          icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: onRunCheckup
+                        },
+                        {
+                          id: 'copy-full-report',
+                          label: '复制完整健康报告',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: copyHealthReport
                         }
                       ])
                     }
@@ -924,6 +1222,27 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => onOpenSystemPane('privacy')}
                 onKeyDown={(e) => e.key === 'Enter' && onOpenSystemPane('privacy')}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    ...(onOpenFirewallTab
+                      ? [
+                          {
+                            id: 'state-fw-tab',
+                            label: '前往「网络管控」管理规则',
+                            icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'accent' as const,
+                            onSelect: onOpenFirewallTab
+                          }
+                        ]
+                      : []),
+                    {
+                      id: 'state-fw-pane',
+                      label: '打开系统防火墙设置',
+                      icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => onOpenSystemPane('privacy')
+                    }
+                  ])
+                }
                 className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">系统防火墙</span>
@@ -953,6 +1272,23 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => onOpenSystemPane('privacy')}
                 onKeyDown={(e) => e.key === 'Enter' && onOpenSystemPane('privacy')}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'state-fv-pane',
+                      label: '打开系统隐私与安全设置',
+                      icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () => onOpenSystemPane('privacy')
+                    },
+                    {
+                      id: 'state-fv-checkup',
+                      label: '重新运行系统安全体检',
+                      icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: onRunCheckup
+                    }
+                  ])
+                }
                 className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">磁盘加密 (FileVault)</span>
@@ -982,6 +1318,23 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={onOpenPorts}
                 onKeyDown={(e) => e.key === 'Enter' && onOpenPorts()}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'state-ports-view',
+                      label: '前往「监听端口」',
+                      icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: onOpenPorts
+                    },
+                    {
+                      id: 'state-ports-xray',
+                      label: '打开网络 X 光端口透视',
+                      icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => onExecuteQuickAction('open_net_xray')
+                    }
+                  ])
+                }
                 className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">监听端口</span>
@@ -1007,6 +1360,23 @@ export function OverviewView({
                     else { onNavigate('startup') }
                   }
                 }}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'state-svc-all',
+                      label: '前往「服务与自启」',
+                      icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () => (onOpenServices ? onOpenServices() : onNavigate('startup'))
+                    },
+                    {
+                      id: 'state-svc-orphan',
+                      label: `查看缺失启动项 (${overview?.orphanStartupCount ?? 0})`,
+                      icon: <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: onOpenOrphanStartups
+                    }
+                  ])
+                }
                 className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">服务与开机自启</span>
@@ -1030,6 +1400,48 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => onNavigate('network')}
                 onKeyDown={(e) => e.key === 'Enter' && onNavigate('network')}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'state-net-live',
+                      label: '前往「实时联网」',
+                      icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () => onNavigate('network')
+                    },
+                    ...(onOpenFirewallTab
+                      ? [
+                          {
+                            id: 'state-net-fw',
+                            label: '前往「网络管控」',
+                            icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: onOpenFirewallTab
+                          }
+                        ]
+                      : []),
+                    {
+                      id: 'state-net-xray',
+                      label: '打开分流诊断',
+                      icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => onExecuteQuickAction('open_net_xray')
+                    },
+                    ...(overview
+                      ? [
+                          {
+                            id: 'state-net-copy',
+                            label: '复制当前网速',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(
+                                `上传 ${formatRate(overview.uploadBytesPerSec)} · 下载 ${formatRate(overview.downloadBytesPerSec)}`
+                              ).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制当前网速' : '复制失败')
+                              )
+                          }
+                        ]
+                      : [])
+                  ])
+                }
                 className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">实时联网</span>
@@ -1048,6 +1460,33 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => onNavigate('battery')}
                 onKeyDown={(e) => e.key === 'Enter' && onNavigate('battery')}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    ...(onOpenSleepTab
+                      ? [
+                          {
+                            id: 'state-sleep-tab',
+                            label: '查看阻止休眠进程',
+                            icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'accent' as const,
+                            onSelect: onOpenSleepTab
+                          }
+                        ]
+                      : []),
+                    {
+                      id: 'state-sleep-toggle',
+                      label: caffeinateActive ? '关闭防休眠常亮' : '开启防休眠常亮',
+                      icon: <Coffee className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => void onToggleKeepAwake()
+                    },
+                    {
+                      id: 'state-sleep-batt',
+                      label: '前往「电源与电池」',
+                      icon: <BatteryMedium className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => onNavigate('battery')
+                    }
+                  ])
+                }
                 className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">防休眠状态</span>
@@ -1091,6 +1530,45 @@ export function OverviewView({
                     }
                   }
                 }}
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    ...(proxySummary
+                      ? [
+                          {
+                            id: 'state-proxy-copy',
+                            label: '复制代理地址',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(proxySummary).then((ok) =>
+                                onNotify(
+                                  ok ? 'ok' : 'danger',
+                                  ok ? `已复制代理：${proxySummary}` : '复制代理地址失败'
+                                )
+                              )
+                          }
+                        ]
+                      : []),
+                    {
+                      id: 'state-proxy-xray',
+                      label: '打开网络分流诊断',
+                      icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () => onExecuteQuickAction('open_net_xray')
+                    },
+                    {
+                      id: 'state-proxy-dns',
+                      label: '刷新系统 DNS 缓存',
+                      icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => onExecuteQuickAction('flush_dns')
+                    },
+                    {
+                      id: 'state-proxy-pane',
+                      label: '打开系统网络设置',
+                      icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => onOpenSystemPane('network')
+                    }
+                  ])
+                }
                 className="flex cursor-pointer items-center justify-between gap-2 py-2 hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary shrink-0">网络代理</span>
@@ -1103,7 +1581,34 @@ export function OverviewView({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-line-hairline bg-chrome px-3 py-1.5 text-2xs text-ink-tertiary font-num">
+            <div
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  ...(overview
+                    ? [
+                        {
+                          id: 'state-host-copy',
+                          label: '复制主机与系统信息',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(
+                              `${overview.hostName} · ${overview.osName} ${overview.osVersion}${uptimeSecs ? ` · 运行 ${formatDurationSecs(uptimeSecs)}` : ''}`
+                            ).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制本机信息' : '复制失败')
+                            )
+                        }
+                      ]
+                    : []),
+                  {
+                    id: 'state-host-toolbox',
+                    label: '前往「工具箱与硬件」',
+                    icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => onNavigate('toolbox')
+                  }
+                ])
+              }
+              className="flex items-center justify-between gap-2 border-t border-line-hairline bg-chrome px-3 py-1.5 text-2xs text-ink-tertiary font-num"
+            >
               <span className="truncate">
                 {overview ? `${overview.hostName} · ${overview.osName} ${overview.osVersion}` : '本机'}
               </span>
@@ -1114,6 +1619,67 @@ export function OverviewView({
           </div>
         </section>
       </div>
+
+      <ConfirmDialog
+        open={!!confirmStopTarget}
+        title={
+          confirmStopTarget?.force
+            ? `确认强制结束 · ${confirmStopTarget.name}`
+            : `确认退出应用 · ${confirmStopTarget?.name ?? ''}`
+        }
+        description={
+          confirmStopTarget?.force
+            ? `将强制结束「${confirmStopTarget.name}」的全部 ${confirmStopTarget.pids.length} 个进程，未保存的数据可能丢失。`
+            : `将向「${confirmStopTarget?.name ?? ''}」发送常规退出信号，请确认没有未保存的内容。`
+        }
+        confirmLabel={confirmStopTarget?.force ? '强制结束' : '确认退出'}
+        danger
+        busy={busyAction}
+        onConfirm={async () => {
+          if (!confirmStopTarget || !onStopAppGroup) { return }
+          setBusyAction(true)
+          try {
+            await onStopAppGroup(confirmStopTarget.name, confirmStopTarget.pids, confirmStopTarget.force)
+            setConfirmStopTarget(null)
+          } finally {
+            setBusyAction(false)
+          }
+        }}
+        onCancel={() => setConfirmStopTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!confirmNetTarget}
+        title={
+          confirmNetTarget?.block
+            ? `确认禁止网络访问 · ${confirmNetTarget.name}`
+            : `确认启用网络访问 · ${confirmNetTarget?.name ?? ''}`
+        }
+        description={
+          confirmNetTarget?.block
+            ? IS_MAC
+              ? '将通过 macOS 原生应用防火墙禁止该应用接收网络连接（可随时一键启用或撤销）。'
+              : '将通过 Windows Defender 防火墙禁止该应用的出站与入站网络连接。'
+            : '将允许该应用正常使用网络连接。'
+        }
+        detailCode={confirmNetTarget?.exePath}
+        confirmLabel={confirmNetTarget?.block ? '确认禁止网络' : '确认启用网络'}
+        danger={confirmNetTarget?.block}
+        busy={busyAction}
+        onConfirm={async () => {
+          if (!confirmNetTarget) { return }
+          setBusyAction(true)
+          try {
+            const ok = confirmNetTarget.block
+              ? await onBlockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
+              : await onUnblockFirewall?.(confirmNetTarget.name, confirmNetTarget.exePath)
+            if (ok) { setConfirmNetTarget(null) }
+          } finally {
+            setBusyAction(false)
+          }
+        }}
+        onCancel={() => setConfirmNetTarget(null)}
+      />
     </div>
   )
 }

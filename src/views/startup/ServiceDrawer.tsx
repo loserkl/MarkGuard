@@ -12,13 +12,16 @@ import {
   Loader2,
   Lock,
   Play,
+  Radio,
   RefreshCw,
   RotateCw,
+  Route,
   Search,
   Shield,
   ShieldOff,
   Square,
   Star,
+  Terminal,
   Trash2,
   XCircle
 } from 'lucide-react'
@@ -80,6 +83,8 @@ interface ServiceDrawerProps {
   onRemoveConfig: () => void
   onRevealPath: (path: string) => void
   onOpenLocalPort: (port: number) => void
+  onOpenPorts?: (portKey?: string) => void
+  onDiagnosePort?: (port: number) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
 
@@ -106,6 +111,8 @@ export function ServiceDrawer({
   onRemoveConfig,
   onRevealPath,
   onOpenLocalPort,
+  onOpenPorts,
+  onDiagnosePort,
   onNotify
 }: ServiceDrawerProps) {
   const [logStream, setLogStream] = useState<'out' | 'err'>('out')
@@ -484,7 +491,45 @@ export function ServiceDrawer({
                               label: `复制端口 ${port}`,
                               icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                               onSelect: () => void copyValue(`portnum-${port}`, String(port), '端口号')
-                            }
+                            },
+                            { type: 'separator' },
+                            {
+                              id: 'drawer-probe-port',
+                              label: `重新探测 :${port} 连通性`,
+                              icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => {
+                                void guardApi
+                                  .probePortReady(port)
+                                  .then((ok) => {
+                                    setPortHealth((prev) => ({ ...prev, [port]: ok }))
+                                    onNotify(
+                                      ok ? 'ok' : 'info',
+                                      ok ? `端口 :${port} 已响应` : `端口 :${port} 当前无响应`
+                                    )
+                                  })
+                                  .catch(() => setPortHealth((prev) => ({ ...prev, [port]: false })))
+                              }
+                            },
+                            ...(onDiagnosePort
+                              ? [
+                                  {
+                                    id: 'drawer-diag-port',
+                                    label: `分流诊断 :${port}`,
+                                    icon: <Route className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => onDiagnosePort(port)
+                                  }
+                                ]
+                              : []),
+                            ...(onOpenPorts
+                              ? [
+                                  {
+                                    id: 'drawer-goto-ports',
+                                    label: '在「监听端口」页查看',
+                                    icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    onSelect: () => onOpenPorts()
+                                  }
+                                ]
+                              : [])
                           ])
                         }
                         className="mg-subtile flex items-center justify-between px-2.5 py-1.5"
@@ -686,7 +731,31 @@ export function ServiceDrawer({
             </div>
 
             {logChunk?.path && (
-              <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+              <div
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    ...(service.kind !== 'docker' && service.kind !== 'windows_service'
+                      ? [
+                          {
+                            id: 'log-path-reveal',
+                            label: REVEAL_IN_FM_LABEL,
+                            icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'accent' as const,
+                            onSelect: () => logChunk.path && onRevealPath(logChunk.path)
+                          }
+                        ]
+                      : []),
+                    {
+                      id: 'log-path-copy',
+                      label: '复制日志文件路径',
+                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () =>
+                        logChunk.path && void copyValue('log-path', logChunk.path, '日志文件路径')
+                    }
+                  ])
+                }
+                className="truncate font-mono-code text-2xs text-ink-tertiary"
+              >
                 {logChunk.path}
                 {logChunk.truncated ? '（已截取末尾 256 KB）' : ''}
               </div>
@@ -707,7 +776,37 @@ export function ServiceDrawer({
                 description={logSearch ? '尝试清空过滤关键词。' : '日志文件当前为空。'}
               />
             ) : (
-              <pre className="mg-subtile max-h-80 flex-1 overflow-auto p-2.5 font-mono-code text-2xs leading-relaxed text-ink-secondary whitespace-pre-wrap break-all select-text">
+              <pre
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'log-pre-copy',
+                      label: '复制当前显示日志',
+                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () =>
+                        void copyValue('log-text', filteredLogLines.join('\n'), '日志内容')
+                    },
+                    {
+                      id: 'log-pre-refresh',
+                      label: '立即刷新日志',
+                      icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => void fetchLogs(false)
+                    },
+                    ...(logChunk?.path && service.kind !== 'docker' && service.kind !== 'windows_service'
+                      ? [
+                          {
+                            id: 'log-pre-reveal',
+                            label: `${REVEAL_IN_FM_LABEL}（日志文件）`,
+                            icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => logChunk.path && onRevealPath(logChunk.path)
+                          }
+                        ]
+                      : [])
+                  ])
+                }
+                className="mg-subtile max-h-80 flex-1 overflow-auto p-2.5 font-mono-code text-2xs leading-relaxed text-ink-secondary whitespace-pre-wrap break-all select-text"
+              >
                 {filteredLogLines.join('\n')}
               </pre>
             )}
@@ -716,7 +815,31 @@ export function ServiceDrawer({
 
         {activeTab === 'config' && (
           <>
-            <div className="mg-inset-card p-3 space-y-2">
+            <div
+              onContextMenu={(e) => {
+                if (!service.configPath) { return }
+                openContextMenu(e, [
+                  ...(service.kind !== 'docker'
+                    ? [
+                        {
+                          id: 'cfg-card-reveal',
+                          label: REVEAL_IN_FM_LABEL,
+                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: 'accent' as const,
+                          onSelect: () => onRevealPath(service.configPath)
+                        }
+                      ]
+                    : []),
+                  {
+                    id: 'cfg-card-copy',
+                    label: '复制配置文件路径',
+                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => void copyValue('cfg-path', service.configPath, '配置路径')
+                  }
+                ])
+              }}
+              className="mg-inset-card p-3 space-y-2"
+            >
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-ink-primary">配置文件位置</h3>
                 <div className="flex items-center gap-1">
@@ -749,7 +872,46 @@ export function ServiceDrawer({
             </div>
 
             {service.program && (
-              <div className="mg-inset-card p-3 space-y-1.5">
+              <div
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    ...(service.kind !== 'docker'
+                      ? [
+                          {
+                            id: 'prog-card-reveal',
+                            label: REVEAL_IN_FM_LABEL,
+                            icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'accent' as const,
+                            onSelect: () => onRevealPath(service.program ?? '')
+                          }
+                        ]
+                      : []),
+                    {
+                      id: 'prog-card-copy',
+                      label: '复制程序路径',
+                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => void copyValue('cfg-prog', service.program ?? '', '程序路径')
+                    },
+                    ...(canControlNetwork && onToggleNetwork
+                      ? [
+                          { type: 'separator' as const },
+                          {
+                            id: 'prog-card-net',
+                            label: networkBlocked ? '启用服务网络' : '禁止服务网络访问',
+                            icon: networkBlocked ? (
+                              <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            ) : (
+                              <ShieldOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            ),
+                            tone: networkBlocked ? ('ok' as const) : ('warn' as const),
+                            onSelect: () => onToggleNetwork(!networkBlocked)
+                          }
+                        ]
+                      : [])
+                  ])
+                }
+                className="mg-inset-card p-3 space-y-1.5"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-ink-primary">指向程序</h3>
                   <div className="flex items-center gap-1">
@@ -804,16 +966,76 @@ export function ServiceDrawer({
             )}
 
             {service.workingDir && (
-              <div className="mg-inset-card p-3 space-y-1">
-                <h3 className="text-xs font-semibold text-ink-primary">工作目录</h3>
-                <div className="mg-subtile p-2 font-mono-code text-2xs text-ink-secondary break-all">
+              <div
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'wd-reveal',
+                      label: REVEAL_IN_FM_LABEL,
+                      icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      tone: 'accent',
+                      onSelect: () => onRevealPath(service.workingDir!)
+                    },
+                    {
+                      id: 'wd-copy',
+                      label: '复制工作目录',
+                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () => void copyValue('cfg-wd', service.workingDir!, '工作目录')
+                    },
+                    {
+                      id: 'wd-cd',
+                      label: '复制 cd 切换命令',
+                      icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () =>
+                        void copyValue(
+                          'cfg-wd-cd',
+                          `cd "${service.workingDir!.replace(/"/g, '\\"')}"`,
+                          'cd 命令'
+                        )
+                    }
+                  ])
+                }
+                className="mg-inset-card p-3 space-y-1"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold text-ink-primary">工作目录</h3>
+                  <div className="flex items-center gap-1">
+                    <IconButton
+                      label="复制工作目录"
+                      onClick={() => void copyValue('cfg-wd', service.workingDir!, '工作目录')}
+                    >
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => onRevealPath(service.workingDir!)}
+                    >
+                      {REVEAL_SHORT_LABEL}
+                    </Button>
+                  </div>
+                </div>
+                <div className="mg-subtile p-2 font-mono-code text-2xs text-ink-secondary break-all select-all">
                   {service.workingDir}
                 </div>
               </div>
             )}
 
             {service.envKeys.length > 0 && (
-              <div className="mg-inset-card p-3 space-y-1.5">
+              <div
+                onContextMenu={(e) =>
+                  openContextMenu(e, [
+                    {
+                      id: 'env-copy-all',
+                      label: `复制全部环境变量键名 (${service.envKeys.length})`,
+                      icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                      onSelect: () =>
+                        void copyValue('cfg-env-all', service.envKeys.join('\n'), '全部环境变量键名')
+                    }
+                  ])
+                }
+                className="mg-inset-card p-3 space-y-1.5"
+              >
                 <h3 className="text-xs font-semibold text-ink-primary">
                   环境变量键名（已自动隐藏值以防密钥泄露）
                 </h3>
@@ -821,6 +1043,23 @@ export function ServiceDrawer({
                   {service.envKeys.map((k) => (
                     <span
                       key={k}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: 'env-copy-one',
+                            label: `复制键名 ${k}`,
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => void copyValue(`env-${k}`, k, `键名 ${k}`)
+                          },
+                          {
+                            id: 'env-copy-all-2',
+                            label: `复制全部键名 (${service.envKeys.length})`,
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyValue('cfg-env-all', service.envKeys.join('\n'), '全部环境变量键名')
+                          }
+                        ])
+                      }
                       className="rounded-xs border border-line bg-subtle px-1.5 py-0.5 font-mono-code text-2xs text-ink-secondary"
                     >
                       {k}
@@ -840,8 +1079,49 @@ export function ServiceDrawer({
                   {eqEntries.map(([actionKey, cmd]) => (
                     <div
                       key={actionKey}
-                      onContextMenu={(e) =>
+                      onContextMenu={(e) => {
+                        const canExecStart =
+                          actionKey === 'start' && !isRunning && service.capabilities.start && !isBusy
+                        const canExecStop =
+                          actionKey === 'stop' && isRunning && service.capabilities.stop && !isBusy
+                        const canExecRestart =
+                          actionKey === 'restart' &&
+                          isRunning &&
+                          service.capabilities.restart &&
+                          !isBusy
                         openContextMenu(e, [
+                          ...(canExecStart
+                            ? [
+                                {
+                                  id: 'exec-eq-start',
+                                  label: '直接启动此服务',
+                                  icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'ok' as const,
+                                  onSelect: onStart
+                                }
+                              ]
+                            : []),
+                          ...(canExecStop
+                            ? [
+                                {
+                                  id: 'exec-eq-stop',
+                                  label: '直接停止此服务',
+                                  icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'danger' as const,
+                                  onSelect: onStop
+                                }
+                              ]
+                            : []),
+                          ...(canExecRestart
+                            ? [
+                                {
+                                  id: 'exec-eq-restart',
+                                  label: '直接重启此服务',
+                                  icon: <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  onSelect: onRestart
+                                }
+                              ]
+                            : []),
                           {
                             id: 'copy-eq-cmd',
                             label: `复制${serviceActionLabel(actionKey)}命令`,
@@ -849,7 +1129,7 @@ export function ServiceDrawer({
                             onSelect: () => void copyValue(`eq-${actionKey}`, cmd, '等价命令')
                           }
                         ])
-                      }
+                      }}
                       className="mg-subtile flex items-center justify-between gap-2 p-2"
                     >
                       <div className="min-w-0 flex-1">

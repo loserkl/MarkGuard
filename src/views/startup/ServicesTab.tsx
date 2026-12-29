@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpDown,
+  CheckSquare,
   Copy,
   FolderOpen,
   FolderPlus,
   Layers,
   LogIn,
   Play,
+  Power,
   PowerOff,
   RefreshCw,
+  RotateCw,
   Search,
   ShieldAlert,
   Square,
@@ -83,6 +86,9 @@ interface ServicesTabProps {
   onOpenSystemPane: (pane: string) => void
   onRevealPath: (path: string) => void
   onOpenLocalPort: (port: number) => void
+  onOpenAppBundle?: (appPath: string) => void
+  onOpenPorts?: (portKey?: string) => void
+  onDiagnosePort?: (port: number) => void
   onScheduleStop?: (service: ManagedService, minutes: number) => void
   onCancelTimer?: (serviceId: string) => void
   firewallApps?: FirewallBlockedApp[]
@@ -114,6 +120,9 @@ export function ServicesTab({
   onOpenSystemPane,
   onRevealPath,
   onOpenLocalPort,
+  onOpenAppBundle,
+  onOpenPorts,
+  onDiagnosePort,
   onScheduleStop,
   onCancelTimer,
   firewallApps = [],
@@ -509,6 +518,17 @@ export function ServicesTab({
                       key={li.name}
                       onContextMenu={(e) =>
                         openContextMenu(e, [
+                          ...(li.path && li.path.endsWith('.app') && onOpenAppBundle
+                            ? [
+                                {
+                                  id: 'launch-login-item',
+                                  label: '启动应用',
+                                  icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                  tone: 'ok' as const,
+                                  onSelect: () => onOpenAppBundle(li.path!)
+                                }
+                              ]
+                            : []),
                           ...(li.path
                             ? [
                                 {
@@ -624,13 +644,17 @@ export function ServicesTab({
               {serviceGroups.map((g) => (
                 <div
                   key={g.id}
-                  onContextMenu={(e) =>
+                  onContextMenu={(e) => {
+                    const validIds = g.serviceIds.filter((id) =>
+                      services.some((s) => s.id === id && !s.isProtected)
+                    )
                     openContextMenu(e, [
                       {
                         id: 'start-group',
                         label: `一键启动服务组「${g.name}」`,
                         icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
                         tone: 'ok',
+                        disabled: batchBusy || validIds.length === 0,
                         onSelect: () => void handleRunGroup(g, 'start')
                       },
                       {
@@ -638,7 +662,42 @@ export function ServicesTab({
                         label: `逆序停止服务组「${g.name}」`,
                         icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
                         tone: 'danger',
+                        disabled: batchBusy || validIds.length === 0,
                         onSelect: () => void handleRunGroup(g, 'stop')
+                      },
+                      {
+                        id: 'restart-group',
+                        label: `批量重启服务组「${g.name}」`,
+                        icon: <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        disabled: batchBusy || validIds.length === 0,
+                        onSelect: () => void handleRunBatch(validIds, 'restart')
+                      },
+                      { type: 'separator' },
+                      {
+                        id: 'enable-group-auto',
+                        label: '批量开启组内开机自启',
+                        icon: <Power className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        disabled: batchBusy || validIds.length === 0,
+                        onSelect: () => void handleRunBatch(validIds, 'enable_autostart')
+                      },
+                      {
+                        id: 'disable-group-auto',
+                        label: '批量关闭组内开机自启',
+                        icon: <PowerOff className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        disabled: batchBusy || validIds.length === 0,
+                        onSelect: () =>
+                          setConfirmBatch({ action: 'disable_autostart', ids: validIds })
+                      },
+                      {
+                        id: 'select-group-members',
+                        label: `在列表中勾选成员 (${validIds.length})`,
+                        icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                        disabled: validIds.length === 0,
+                        onSelect: () => {
+                          const next: Record<string, boolean> = {}
+                          validIds.forEach((id) => { next[id] = true })
+                          setCheckedIds(next)
+                        }
                       },
                       ...(onSaveServiceGroups
                         ? [
@@ -653,7 +712,7 @@ export function ServicesTab({
                           ]
                         : [])
                     ])
-                  }
+                  }}
                   className="inline-flex items-center gap-1 rounded-sm border border-line bg-window px-2 py-0.5 text-2xs"
                 >
                   <span className="font-medium text-ink-primary">{g.name}</span>
@@ -804,6 +863,80 @@ export function ServicesTab({
                         [sec.key]: !(prev[sec.key] ?? !!sec.defaultCollapsed)
                       }))
                     }
+                    onContextMenu={(e) => {
+                      const controllable = sec.items.filter((s) => !s.isProtected)
+                      const stoppedIds = controllable
+                        .filter((s) => s.runState !== 'running' && s.capabilities.start)
+                        .map((s) => s.id)
+                      const runningIds = controllable
+                        .filter((s) => s.runState === 'running' && s.capabilities.stop)
+                        .map((s) => s.id)
+                      openContextMenu(e, [
+                        {
+                          id: 'svc-sec-toggle',
+                          label: isCol ? `展开「${sec.title}」` : `折叠「${sec.title}」`,
+                          icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            setCollapsed((prev) => ({
+                              ...prev,
+                              [sec.key]: !isCol
+                            }))
+                        },
+                        ...(controllable.length > 0
+                          ? [
+                              {
+                                id: 'svc-sec-select',
+                                label: `全选此分组可操作服务 (${controllable.length})`,
+                                icon: <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => {
+                                  setCheckedIds((prev) => {
+                                    const next = { ...prev }
+                                    controllable.forEach((s) => { next[s.id] = true })
+                                    return next
+                                  })
+                                }
+                              }
+                            ]
+                          : []),
+                        ...(stoppedIds.length > 0
+                          ? [
+                              {
+                                id: 'svc-sec-start-all',
+                                label: `批量启动组内未运行 (${stoppedIds.length})`,
+                                icon: <Play className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'ok' as const,
+                                disabled: batchBusy,
+                                onSelect: () => void handleRunBatch(stoppedIds, 'start')
+                              }
+                            ]
+                          : []),
+                        ...(runningIds.length > 0
+                          ? [
+                              {
+                                id: 'svc-sec-stop-all',
+                                label: `批量停止组内运行中 (${runningIds.length})`,
+                                icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger' as const,
+                                disabled: batchBusy,
+                                onSelect: () =>
+                                  setConfirmBatch({ action: 'stop', ids: runningIds })
+                              }
+                            ]
+                          : []),
+                        ...(sec.key === 'orphan' && onCleanOrphans
+                          ? [
+                              { type: 'separator' as const },
+                              {
+                                id: 'svc-sec-clean-orphans',
+                                label: '一键清理全部失效项',
+                                icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger' as const,
+                                onSelect: onCleanOrphans
+                              }
+                            ]
+                          : [])
+                      ])
+                    }}
                   />
                   {!isCol && (
                     <div className="divide-y divide-line-hairline border-b border-line-hairline">
@@ -856,6 +989,17 @@ export function ServicesTab({
                               setDrawerTab('logs')
                             }}
                             onRevealConfig={() => onRevealPath(svc.configPath)}
+                            onRevealProgram={
+                              svc.program && svc.kind !== 'docker'
+                                ? () => onRevealPath(svc.program!)
+                                : undefined
+                            }
+                            isTrusted={trustedLabels.includes(svc.label)}
+                            onToggleTrusted={
+                              onToggleTrustedLabel && svc.isSigned === false && !svc.isOrphan
+                                ? () => void onToggleTrustedLabel(svc.label)
+                                : undefined
+                            }
                             onOpenPort={(port) => onOpenLocalPort(port)}
                             onRemoveConfig={() => setConfirmRemove(svc)}
                             onScheduleStop={
@@ -954,6 +1098,8 @@ export function ServicesTab({
           onRemoveConfig={() => activeService && setConfirmRemove(activeService)}
           onRevealPath={onRevealPath}
           onOpenLocalPort={onOpenLocalPort}
+          onOpenPorts={onOpenPorts}
+          onDiagnosePort={onDiagnosePort}
           onNotify={onNotify}
         />
       </aside>

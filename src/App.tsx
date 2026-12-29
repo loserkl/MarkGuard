@@ -1721,9 +1721,26 @@ export function App() {
           unreadAlerts={unreadAlerts}
           statusText={statusText}
           statusDotClass={statusDotClass}
+          livePaused={livePaused}
           onSelectView={navigateTo}
           onOpenSettings={openSettingsModal}
           onToggleRail={toggleRail}
+          onToggleLivePaused={() => setLivePaused((v) => !v)}
+          onRefreshCurrent={handleManualRefreshCurrent}
+          onDismissAllEvents={() => void handleDismissAllEvents()}
+          onCycleTheme={cycleTheme}
+          onRunCheckup={() => void handleRunCheckup()}
+          onToggleKeepAwake={() => void handleToggleOverviewKeepAwake()}
+          onJumpProcessTab={(tab) => {
+            setFocusProcessTab(tab)
+            navigateTo('processes')
+          }}
+          onJumpNetworkFilter={(nextFilter) => {
+            setFocusNetworkFilter(nextFilter)
+            navigateTo('network')
+          }}
+          onJumpStartupSubTab={(sub) => jumpToStartup(undefined, undefined, sub)}
+          onNotify={notify}
         />
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-window">
@@ -1853,6 +1870,20 @@ export function App() {
                 onOpenPorts={jumpToPorts}
                 onOpenServices={() => jumpToStartup(undefined, 'all', 'startup')}
                 onOpenOrphanStartups={() => jumpToStartup(undefined, 'orphan', 'startup')}
+                onOpenFirewallTab={() => {
+                  setFocusNetworkFilter('firewall')
+                  navigateTo('network')
+                }}
+                onOpenSleepTab={() => {
+                  setFocusProcessTab('sleep')
+                  navigateTo('processes')
+                }}
+                onToggleLivePaused={() => setLivePaused((v) => !v)}
+                firewallApps={firewallApps}
+                onStopAppGroup={handleStopAppGroup}
+                onSuspendAppGroup={handleSuspendAppGroup}
+                onBlockFirewall={handleBlockFirewall}
+                onUnblockFirewall={handleUnblockFirewall}
                 onOpenSystemPane={handleOpenSystemPane}
                 onRevealPath={handleRevealPath}
                 onToggleKeepAwake={handleToggleOverviewKeepAwake}
@@ -1890,6 +1921,8 @@ export function App() {
                 firewallApps={firewallApps}
                 onBlockFirewall={handleBlockFirewall}
                 onUnblockFirewall={handleUnblockFirewall}
+                onRemoveFirewallRule={handleRemoveFirewallRule}
+                onNavigate={navigateTo}
                 onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
@@ -1909,6 +1942,15 @@ export function App() {
                 onSleepDisplay={() => void handleRunLaptopTool('sleep_display')}
                 onSetLowPowerMode={handleSetLowPowerMode}
                 onStopProcess={handleStopProcess}
+                onStopAppGroup={handleStopAppGroup}
+                onSuspendAppGroup={handleSuspendAppGroup}
+                onOpenService={(serviceId) => jumpToStartup(serviceId, 'all', 'startup')}
+                onRunServiceAction={handleRunServiceActionById}
+                onOpenSleepTab={() => {
+                  setFocusProcessTab('sleep')
+                  navigateTo('processes')
+                }}
+                onRevealPath={handleRevealPath}
                 onOpenSystemPane={handleOpenSystemPane}
                 onNotify={notify}
               />
@@ -1934,6 +1976,7 @@ export function App() {
                 onScanInstallers={() => void loadInstallers()}
                 onScanDuplicates={(scope, minMb) => void loadDuplicates(scope, minMb)}
                 onQuarantinePaths={handleQuarantineResidues}
+                onOpenAppBundle={(p) => void handleOpenAppBundle(p)}
                 onRevealPath={handleRevealPath}
                 onNotify={notify}
               />
@@ -1951,6 +1994,8 @@ export function App() {
                 onRunTool={handleRunLaptopTool}
                 onSetKeepAwake={handleSetKeepAwake}
                 onOpenPorts={jumpToPorts}
+                onOpenLocalPort={handleOpenLocalPort}
+                onOpenService={(serviceId) => jumpToStartup(serviceId, 'all', 'startup')}
                 onNotify={notify}
               />
             )}
@@ -1990,6 +2035,9 @@ export function App() {
                 onScheduleStop={handleScheduleServiceStop}
                 onCancelTimer={handleCancelServiceTimer}
                 onOpenLocalPort={handleOpenLocalPort}
+                onOpenApp={jumpToApp}
+                onOpenPorts={jumpToPorts}
+                onDiagnosePort={(port) => jumpToNetXray(`http://localhost:${port}`)}
                 onScanResidues={loadResidues}
                 onDisableStartup={handleDisableStartup}
                 onDisableOrphanStartups={handleDisableOrphanStartups}
@@ -2053,6 +2101,9 @@ export function App() {
                 onSaveHostsEntries={handleSaveHostsEntries}
                 onRevealPath={handleRevealPath}
                 onStopProcess={handleStopProcess}
+                onStopAppGroup={handleStopAppGroup}
+                onOpenPorts={jumpToPorts}
+                onNavigate={navigateTo}
                 onOpenService={(serviceId) => jumpToStartup(serviceId, 'all', 'startup')}
                 onRunServiceAction={handleRunServiceActionById}
                 onBlockFirewall={handleBlockFirewall}

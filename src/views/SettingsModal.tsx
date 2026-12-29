@@ -656,6 +656,23 @@ export function SettingsModal({
                                         )
                                       )
                                   },
+                                  ...(prefs.trustedLabels.length > 1
+                                    ? [
+                                        {
+                                          id: 'copy-all-trusted-labels',
+                                          label: `复制全部白名单 (${prefs.trustedLabels.length})`,
+                                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                          onSelect: () =>
+                                            void copyPlainText(prefs.trustedLabels.join('\n')).then(
+                                              (ok) =>
+                                                onNotify(
+                                                  ok ? 'ok' : 'danger',
+                                                  ok ? '已复制全部白名单标识' : '复制失败'
+                                                )
+                                            )
+                                        }
+                                      ]
+                                    : []),
                                   { type: 'separator' },
                                   {
                                     id: 'remove-trusted-label',
@@ -733,7 +750,46 @@ export function SettingsModal({
                     )}
 
                     {diagnostics && (
-                      <div className="rounded-md border border-line bg-card px-3.5 py-3 space-y-2.5 text-xs">
+                      <div
+                        onContextMenu={(e) =>
+                          openContextMenu(e, [
+                            {
+                              id: 'upd-check-ctx',
+                              label: '立即检查更新',
+                              icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'accent',
+                              disabled:
+                                updateState.phase === 'checking' || updateState.phase === 'applying',
+                              onSelect: () => void handleCheckUpdate()
+                            },
+                            {
+                              id: 'upd-copy-ver',
+                              label: `复制版本号 v${hotUpdateStatus?.activeVersion ?? diagnostics.version}`,
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyPlainText(
+                                  `MarkGuard v${hotUpdateStatus?.activeVersion ?? diagnostics.version} (${diagnostics.osInfo})`
+                                ).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制版本信息' : '复制失败')
+                                )
+                            },
+                            ...(hotUpdateStatus?.usingHotBundle
+                              ? [
+                                  { type: 'separator' as const },
+                                  {
+                                    id: 'upd-rollback-ctx',
+                                    label: '回滚到内置版本',
+                                    icon: <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: 'warn' as const,
+                                    disabled: updateState.phase === 'applying',
+                                    onSelect: () => setConfirmRollback(true)
+                                  }
+                                ]
+                              : [])
+                          ])
+                        }
+                        className="rounded-md border border-line bg-card px-3.5 py-3 space-y-2.5 text-xs"
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="font-medium text-ink-primary">应用热更新</span>
@@ -859,7 +915,29 @@ export function SettingsModal({
 
                     {diagnostics && (
                       <div className="rounded-md border border-line bg-card divide-y divide-line-hairline px-3.5">
-                        <div className="flex items-center justify-between gap-3 py-3">
+                        <div
+                          onContextMenu={(e) =>
+                            openContextMenu(e, [
+                              {
+                                id: 'set-reveal-db',
+                                label: OPEN_IN_FM_LABEL,
+                                icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'accent',
+                                onSelect: () => onRevealPath(diagnostics.dbPath)
+                              },
+                              {
+                                id: 'set-copy-db',
+                                label: '复制数据库路径',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyPlainText(diagnostics.dbPath).then((ok) =>
+                                    onNotify(ok ? 'ok' : 'danger', ok ? '已复制数据库路径' : '复制失败')
+                                  )
+                              }
+                            ])
+                          }
+                          className="flex items-center justify-between gap-3 py-3"
+                        >
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-ink-primary">数据库文件</div>
                             <div className="truncate font-mono-code text-2xs text-ink-tertiary select-all">
@@ -876,7 +954,38 @@ export function SettingsModal({
                           </Button>
                         </div>
 
-                        <div className="flex items-center justify-between gap-3 py-3">
+                        <div
+                          onContextMenu={(e) =>
+                            openContextMenu(e, [
+                              {
+                                id: 'set-reveal-qdir',
+                                label: OPEN_IN_FM_LABEL,
+                                icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'accent',
+                                onSelect: () => onRevealPath(diagnostics.quarantineDir)
+                              },
+                              {
+                                id: 'set-open-audit',
+                                label: '前往隔离箱记录',
+                                icon: <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => {
+                                  onOpenChange(false)
+                                  onOpenAudit()
+                                }
+                              },
+                              {
+                                id: 'set-copy-qdir',
+                                label: '复制隔离箱路径',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyPlainText(diagnostics.quarantineDir).then((ok) =>
+                                    onNotify(ok ? 'ok' : 'danger', ok ? '已复制隔离箱路径' : '复制失败')
+                                  )
+                              }
+                            ])
+                          }
+                          className="flex items-center justify-between gap-3 py-3"
+                        >
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-ink-primary">隔离箱目录</div>
                             <div className="truncate font-mono-code text-2xs text-ink-tertiary select-all">

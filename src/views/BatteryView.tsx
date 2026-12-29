@@ -9,14 +9,26 @@ import {
   Copy,
   Cpu,
   Flame,
+  FolderOpen,
   Moon,
+  RefreshCw,
+  Server,
   ShieldCheck,
+  Snowflake,
   Square,
+  Terminal,
+  Wrench,
   Zap
 } from 'lucide-react'
 import { formatBytes, formatDurationSecs, formatMinutesShort, formatPercent } from '../lib/format'
-import { buildPidToGroupMap, copyPlainText } from '../lib/platform'
-import type { AppProcessGroup, BatteryPowerSnapshot } from '../lib/types'
+import {
+  buildPidToGroupMap,
+  buildTerminatePidCommand,
+  copyPlainText,
+  IS_MAC,
+  REVEAL_IN_FM_LABEL
+} from '../lib/platform'
+import type { AppProcessGroup, BatteryPowerSnapshot, ServiceAction } from '../lib/types'
 import { AppGlyph } from '../ui/AppGlyph'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -49,6 +61,16 @@ interface BatteryViewProps {
   onSleepDisplay?: () => void
   onSetLowPowerMode: (enabled: boolean) => Promise<void>
   onStopProcess: (pid: number, force: boolean) => Promise<void>
+  onStopAppGroup?: (
+    appName: string,
+    pids: number[],
+    force: boolean
+  ) => Promise<{ ok: boolean; stopped: number; skipped: number; error?: string } | void>
+  onSuspendAppGroup?: (appName: string, pids: number[], suspend: boolean) => Promise<void>
+  onOpenService?: (serviceId: string) => void
+  onRunServiceAction?: (serviceId: string, action: ServiceAction) => Promise<void>
+  onOpenSleepTab?: () => void
+  onRevealPath?: (path: string) => void
   onOpenSystemPane: (pane: string) => void
   onNotify: (tone: 'ok' | 'danger' | 'info', text: string) => void
 }
@@ -57,6 +79,7 @@ export function BatteryView({
   snapshot,
   topAppGroups,
   powerHistory,
+  onRefresh,
   onOpenApp,
   onOpenWorkspaceProfiles,
   onSetKeepAwake,
@@ -64,6 +87,12 @@ export function BatteryView({
   onSleepDisplay,
   onSetLowPowerMode,
   onStopProcess,
+  onStopAppGroup,
+  onSuspendAppGroup,
+  onOpenService,
+  onRunServiceAction,
+  onOpenSleepTab,
+  onRevealPath,
   onOpenSystemPane,
   onNotify
 }: BatteryViewProps) {
@@ -75,10 +104,29 @@ export function BatteryView({
   const [customMins, setCustomMins] = useState('90')
   const [stopTarget, setStopTarget] = useState<{
     pid: number
+    pids?: number[]
     name: string
-    kind: 'cpu' | 'sleep'
+    kind: 'cpu' | 'sleep' | 'service'
+    force?: boolean
+    serviceId?: string | null
   } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
+
+  const copyBatteryHealthReport = () => {
+    if (!snapshot) { return }
+    const wearMah = Math.max(0, snapshot.designCapacityMah - snapshot.maxCapacityMah)
+    const text = [
+      `# MarkGuard 电池健康报告`,
+      `- 当前电量：${snapshot.chargePercent}%（${snapshot.isCharging ? '充电中' : snapshot.externalConnected ? '外接供电' : '电池放电'}）`,
+      `- 健康度：${snapshot.healthPercent.toFixed(1)}%（最大 ${snapshot.maxCapacityMah} / 设计 ${snapshot.designCapacityMah} mAh，已损耗 ${wearMah} mAh）`,
+      `- 循环次数：${snapshot.cycleCount} / 1000`,
+      `- 实时功耗：${Math.abs(snapshot.powerWatts).toFixed(1)} W · 温度 ${snapshot.temperatureC.toFixed(1)}°C`,
+      `- 息屏策略：电池 ${snapshot.batteryDisplaySleepMins ?? '—'}m / 电源 ${snapshot.acDisplaySleepMins ?? '—'}m · Power Nap：${snapshot.powerNap === true ? '开启' : snapshot.powerNap === false ? '关闭' : '—'}`
+    ].join('\n')
+    void copyPlainText(text).then((ok) => {
+      onNotify(ok ? 'ok' : 'danger', ok ? '已复制电池健康报告' : '复制失败')
+    })
+  }
 
   const handleLowPowerToggle = async (enabled: boolean) => {
     setBusyLpm(true)
@@ -173,7 +221,48 @@ export function BatteryView({
         {/* Unified Top Power Telemetry Deck */}
         <section className="mg-deck">
           <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline">
-            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+            <div
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  ...(snapshot?.lowPowerMode !== null && snapshot?.lowPowerMode !== undefined
+                    ? [
+                        {
+                          id: 'batt-lpm-toggle',
+                          label: snapshot.lowPowerMode ? '关闭系统低电量模式' : '开启系统低电量模式',
+                          icon: <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          disabled: busyLpm,
+                          onSelect: () => void handleLowPowerToggle(!snapshot.lowPowerMode)
+                        }
+                      ]
+                    : []),
+                  {
+                    id: 'batt-open-pane',
+                    label: '打开系统电池设置',
+                    icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => onOpenSystemPane('battery')
+                  },
+                  {
+                    id: 'batt-copy-charge',
+                    label: '复制电量与续航',
+                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () =>
+                      void copyPlainText(
+                        `当前电量 ${charge}% · ${snapshot?.isCharging ? '充电中' : snapshot?.externalConnected ? '外接电源' : '使用电池'}`
+                      ).then((ok) =>
+                        onNotify(ok ? 'ok' : 'danger', ok ? '已复制电量信息' : '复制失败')
+                      )
+                  },
+                  { type: 'separator' },
+                  {
+                    id: 'batt-refresh',
+                    label: '立即刷新电源遥测',
+                    icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: onRefresh
+                  }
+                ])
+              }
+              className="px-3 py-2.5 flex flex-col justify-between gap-1.5"
+            >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
                   <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-emerald">
@@ -209,7 +298,33 @@ export function BatteryView({
               </div>
             </div>
 
-            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+            <div
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'batt-health-copy',
+                    label: '复制完整电池健康报告',
+                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    tone: 'accent',
+                    disabled: !snapshot?.present,
+                    onSelect: copyBatteryHealthReport
+                  },
+                  {
+                    id: 'batt-health-chart',
+                    label: '查看健康度衰减轨迹',
+                    icon: <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => setChartTab('health')
+                  },
+                  {
+                    id: 'batt-health-pane',
+                    label: '打开系统电池设置',
+                    icon: <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () => onOpenSystemPane('battery')
+                  }
+                ])
+              }
+              className="px-3 py-2.5 flex flex-col justify-between gap-1.5"
+            >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
                   <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-sky">
@@ -222,23 +337,7 @@ export function BatteryView({
                     size="sm"
                     variant="ghost"
                     disabled={!snapshot?.present}
-                    onClick={() => {
-                      if (!snapshot) { return }
-                      const wearMah = Math.max(0, snapshot.designCapacityMah - snapshot.maxCapacityMah)
-                      const text = [
-                        `# MarkGuard 电池健康报告`,
-                        `- 当前电量：${snapshot.chargePercent}%（${snapshot.isCharging ? '充电中' : snapshot.externalConnected ? '外接供电' : '电池放电'}）`,
-                        `- 健康度：${snapshot.healthPercent.toFixed(1)}%（最大 ${snapshot.maxCapacityMah} / 设计 ${snapshot.designCapacityMah} mAh，已损耗 ${wearMah} mAh）`,
-                        `- 循环次数：${snapshot.cycleCount} / 1000`,
-                        `- 实时功耗：${Math.abs(snapshot.powerWatts).toFixed(1)} W · 温度 ${snapshot.temperatureC.toFixed(1)}°C`,
-                        `- 息屏策略：电池 ${snapshot.batteryDisplaySleepMins ?? '—'}m / 电源 ${snapshot.acDisplaySleepMins ?? '—'}m · Power Nap：${snapshot.powerNap === true ? '开启' : snapshot.powerNap === false ? '关闭' : '—'}`
-                      ].join('\n')
-                      void copyPlainText(text).then((ok) => {
-                        if (ok) {
-                          onNotify('ok', '已复制电池健康报告')
-                        }
-                      })
-                    }}
+                    onClick={copyBatteryHealthReport}
                   >
                     复制
                   </Button>
@@ -261,7 +360,37 @@ export function BatteryView({
               </div>
             </div>
 
-            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+            <div
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'batt-power-chart',
+                    label: '查看实时功耗走势',
+                    icon: <Zap className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    tone: 'accent',
+                    onSelect: () => setChartTab('power')
+                  },
+                  {
+                    id: 'batt-power-copy',
+                    label: '复制功耗与电压电流',
+                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () =>
+                      void copyPlainText(
+                        `${powerDirection} ${powerAbs.toFixed(1)} W · ${((snapshot?.voltageMv ?? 0) / 1000).toFixed(2)} V · ${snapshot?.amperageMa ?? 0} mA`
+                      ).then((ok) =>
+                        onNotify(ok ? 'ok' : 'danger', ok ? '已复制功耗参数' : '复制失败')
+                      )
+                  },
+                  {
+                    id: 'batt-power-refresh',
+                    label: '立即刷新',
+                    icon: <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: onRefresh
+                  }
+                ])
+              }
+              className="px-3 py-2.5 flex flex-col justify-between gap-1.5"
+            >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
                   <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-accent">
@@ -289,7 +418,31 @@ export function BatteryView({
               </div>
             </div>
 
-            <div className="px-3 py-2.5 flex flex-col justify-between gap-1.5">
+            <div
+              onContextMenu={(e) =>
+                openContextMenu(e, [
+                  {
+                    id: 'batt-cycle-copy',
+                    label: '复制循环次数与温控状态',
+                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    onSelect: () =>
+                      void copyPlainText(
+                        `循环 ${snapshot?.cycleCount ?? 0} 次 · 电池温度 ${snapshot?.present ? `${snapshot.temperatureC.toFixed(1)}°C` : '—'} · 散热 ${snapshot?.thermalStatus ?? '正常'}`
+                      ).then((ok) =>
+                        onNotify(ok ? 'ok' : 'danger', ok ? '已复制循环与温控状态' : '复制失败')
+                      )
+                  },
+                  {
+                    id: 'batt-cycle-report',
+                    label: '复制完整电池健康报告',
+                    icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                    disabled: !snapshot?.present,
+                    onSelect: copyBatteryHealthReport
+                  }
+                ])
+              }
+              className="px-3 py-2.5 flex flex-col justify-between gap-1.5"
+            >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
                   <span className="mg-icon-chip inline-flex h-5 w-5 items-center justify-center rounded-xs text-warn">
@@ -738,6 +891,7 @@ export function BatteryView({
                     onClick={() => onOpenApp(app.groupId)}
                     onContextMenu={(e) => {
                       const mainPid = app.processes[0]?.pid
+                      const revealPath = app.bundlePath || app.processes[0]?.exePath || ''
                       const items: ContextMenuEntry[] = [
                         {
                           id: 'locate-cpu-app',
@@ -745,7 +899,36 @@ export function BatteryView({
                           icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
                           tone: 'accent',
                           onSelect: () => onOpenApp(app.groupId)
-                        },
+                        }
+                      ]
+                      if (app.serviceId && onOpenService) {
+                        items.push({
+                          id: 'cpu-open-svc',
+                          label: '前往托管服务管理',
+                          icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () => onOpenService(app.serviceId!)
+                        })
+                      }
+                      if (!app.isProtected && IS_MAC && onSuspendAppGroup) {
+                        items.push({
+                          id: 'suspend-cpu-app',
+                          label: app.isSuspended ? '恢复运行' : '冻结暂停省电',
+                          icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          tone: app.isSuspended ? 'ok' : 'default',
+                          onSelect: () =>
+                            void onSuspendAppGroup(app.displayName, app.pids, !app.isSuspended)
+                        })
+                      }
+                      if (revealPath && onRevealPath) {
+                        items.push({
+                          id: 'reveal-cpu-app',
+                          label: REVEAL_IN_FM_LABEL,
+                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () => onRevealPath(revealPath)
+                        })
+                      }
+                      items.push(
+                        { type: 'separator' },
                         {
                           id: 'copy-cpu-name',
                           label: '复制应用名称',
@@ -755,15 +938,29 @@ export function BatteryView({
                               onNotify(ok ? 'ok' : 'danger', ok ? '已复制应用名称' : '复制失败')
                             )
                         }
-                      ]
+                      )
                       if (mainPid) {
                         items.push({
                           id: 'copy-cpu-pid',
-                          label: `复制主 PID ${mainPid}`,
+                          label:
+                            app.pids.length > 1
+                              ? `复制全部 PID (${app.pids.length})`
+                              : `复制主 PID ${mainPid}`,
                           icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                           onSelect: () =>
-                            void copyPlainText(String(mainPid)).then((ok) =>
-                              onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${mainPid}` : '复制失败')
+                            void copyPlainText(app.pids.join(', ')).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制 PID' : '复制失败')
+                            )
+                        })
+                      }
+                      if (revealPath) {
+                        items.push({
+                          id: 'copy-cpu-path',
+                          label: '复制程序路径',
+                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () =>
+                            void copyPlainText(revealPath).then((ok) =>
+                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
                             )
                         })
                       }
@@ -772,11 +969,34 @@ export function BatteryView({
                           { type: 'separator' },
                           {
                             id: 'stop-cpu-app',
-                            label: `温和退出进程 (PID ${mainPid})`,
+                            label:
+                              app.pids.length > 1
+                                ? `温和退出全部进程 (${app.pids.length})`
+                                : `温和退出进程 (PID ${mainPid})`,
+                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'warn',
+                            onSelect: () =>
+                              setStopTarget({
+                                pid: mainPid,
+                                pids: app.pids,
+                                name: app.displayName,
+                                kind: 'cpu',
+                                force: false
+                              })
+                          },
+                          {
+                            id: 'kill-cpu-app',
+                            label: '强制结束进程',
                             icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
                             tone: 'danger',
                             onSelect: () =>
-                              setStopTarget({ pid: mainPid, name: app.displayName, kind: 'cpu' })
+                              setStopTarget({
+                                pid: mainPid,
+                                pids: app.pids,
+                                name: app.displayName,
+                                kind: 'cpu',
+                                force: true
+                              })
                           }
                         )
                       }
@@ -863,8 +1083,10 @@ export function BatteryView({
               </div>
             ) : (
               snapshot.sleepAssertions.map((s) => {
+                const matchedGroup = pidToGroupMap.get(s.pid)
                 const groupId = findGroupIdByPid(s.pid)
                 const prot = isPidProtected(s.pid)
+                const sleepPath = matchedGroup?.bundlePath || matchedGroup?.processes[0]?.exePath || ''
                 return (
                   <div
                     key={`${s.pid}-${s.assertionType}-${s.reason}`}
@@ -879,7 +1101,49 @@ export function BatteryView({
                           onSelect: () => onOpenApp(groupId)
                         })
                       }
+                      if (onOpenSleepTab) {
+                        items.push({
+                          id: 'open-sleep-tab',
+                          label: '查看全部阻止休眠进程',
+                          icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: onOpenSleepTab
+                        })
+                      }
+                      if (matchedGroup?.serviceId) {
+                        if (onOpenService) {
+                          items.push({
+                            id: 'batt-sleep-svc',
+                            label: '前往托管服务管理',
+                            icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => onOpenService(matchedGroup.serviceId!)
+                          })
+                        }
+                        if (onRunServiceAction && !prot) {
+                          items.push({
+                            id: 'batt-sleep-stop-svc',
+                            label: '停止托管服务',
+                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'danger',
+                            onSelect: () =>
+                              setStopTarget({
+                                pid: s.pid,
+                                name: s.processName,
+                                kind: 'service',
+                                serviceId: matchedGroup.serviceId
+                              })
+                          })
+                        }
+                      }
+                      if (sleepPath && onRevealPath) {
+                        items.push({
+                          id: 'reveal-batt-sleep',
+                          label: REVEAL_IN_FM_LABEL,
+                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                          onSelect: () => onRevealPath(sleepPath)
+                        })
+                      }
                       items.push(
+                        { type: 'separator' },
                         {
                           id: 'copy-sleep-pid',
                           label: `复制 PID ${s.pid}`,
@@ -903,14 +1167,56 @@ export function BatteryView({
                       )
                       if (!prot) {
                         items.push(
+                          {
+                            id: 'copy-sleep-kill-cmd',
+                            label: '复制终止命令',
+                            icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(buildTerminatePidCommand(s.pid)).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制终止命令' : '复制失败')
+                              )
+                          },
                           { type: 'separator' },
+                          ...(IS_MAC && onSuspendAppGroup
+                            ? (() => {
+                                const isSusp = !!matchedGroup?.isSuspended
+                                return [
+                                  {
+                                    id: 'suspend-batt-sleep',
+                                    label: isSusp ? '恢复运行进程' : '冻结暂停进程',
+                                    icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                    tone: isSusp ? ('ok' as const) : ('default' as const),
+                                    onSelect: () =>
+                                      void onSuspendAppGroup(s.processName, [s.pid], !isSusp)
+                                  }
+                                ]
+                              })()
+                            : []),
                           {
                             id: 'stop-sleep',
                             label: '温和退出释放休眠锁',
                             icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'warn',
+                            onSelect: () =>
+                              setStopTarget({
+                                pid: s.pid,
+                                name: s.processName,
+                                kind: 'sleep',
+                                force: false
+                              })
+                          },
+                          {
+                            id: 'kill-sleep',
+                            label: '强制结束进程',
+                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
                             tone: 'danger',
                             onSelect: () =>
-                              setStopTarget({ pid: s.pid, name: s.processName, kind: 'sleep' })
+                              setStopTarget({
+                                pid: s.pid,
+                                name: s.processName,
+                                kind: 'sleep',
+                                force: true
+                              })
                           }
                         )
                       }
@@ -961,23 +1267,43 @@ export function BatteryView({
       <ConfirmDialog
         open={!!stopTarget}
         title={
-          stopTarget?.kind === 'cpu'
-            ? '确认退出高负载进程'
-            : '确认退出阻止休眠的进程'
+          stopTarget?.kind === 'service'
+            ? `确认停止托管服务 · ${stopTarget.name}`
+            : stopTarget?.force
+              ? `确认强制结束 · ${stopTarget.name}`
+              : stopTarget?.kind === 'cpu'
+                ? '确认退出高负载进程'
+                : '确认退出阻止休眠的进程'
         }
         description={
-          stopTarget?.kind === 'cpu'
-            ? `将向「${stopTarget?.name ?? ''}」主进程 (PID ${stopTarget?.pid ?? 0}) 发送常规退出信号（SIGTERM），请确认没有未保存的内容。`
-            : `将向「${stopTarget?.name ?? ''}」(PID ${stopTarget?.pid ?? 0}) 发送常规退出信号以释放休眠锁。`
+          stopTarget?.kind === 'service'
+            ? `将停止托管服务（${stopTarget.serviceId ?? stopTarget.name}）以释放休眠锁，配置文件将保留。`
+            : stopTarget?.force
+              ? `将强制结束「${stopTarget.name}」，未保存的数据可能丢失。`
+              : stopTarget?.kind === 'cpu'
+                ? `将向「${stopTarget?.name ?? ''}」发送常规退出信号，请确认没有未保存的内容。`
+                : `将向「${stopTarget?.name ?? ''}」(PID ${stopTarget?.pid ?? 0}) 发送常规退出信号以释放休眠锁。`
         }
-        confirmLabel="退出进程"
+        confirmLabel={
+          stopTarget?.kind === 'service'
+            ? '停止服务'
+            : stopTarget?.force
+              ? '强制结束'
+              : '退出进程'
+        }
         danger
         busy={busyStop}
         onConfirm={async () => {
           if (!stopTarget) { return }
           setBusyStop(true)
           try {
-            await onStopProcess(stopTarget.pid, false)
+            if (stopTarget.kind === 'service' && stopTarget.serviceId && onRunServiceAction) {
+              await onRunServiceAction(stopTarget.serviceId, 'stop')
+            } else if (stopTarget.pids && stopTarget.pids.length > 1 && onStopAppGroup) {
+              await onStopAppGroup(stopTarget.name, stopTarget.pids, !!stopTarget.force)
+            } else {
+              await onStopProcess(stopTarget.pid, !!stopTarget.force)
+            }
             setStopTarget(null)
           } finally {
             setBusyStop(false)
