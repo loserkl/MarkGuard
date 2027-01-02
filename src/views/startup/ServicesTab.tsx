@@ -382,11 +382,11 @@ export function ServicesTab({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
+    <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
       {/* Left main list pane */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-line">
+      <section className="mg-deck flex min-w-0 flex-1 flex-col">
         {/* Toolbar row 1: search + sort + group mode + refresh */}
-        <div className="shrink-0 space-y-1.5 border-b border-line-hairline bg-chrome px-2.5 py-2">
+        <div className="shrink-0 space-y-1.5 border-b border-line-hairline bg-chrome px-3 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="relative min-w-44 flex-1">
               <Search
@@ -1021,7 +1021,7 @@ export function ServicesTab({
         </div>
 
         {/* Footer keyboard hints */}
-        <div className="flex h-7 shrink-0 items-center justify-between border-t border-line-hairline bg-chrome px-2.5 text-2xs text-ink-tertiary font-num">
+        <div className="flex h-7 shrink-0 items-center justify-between border-t border-line-hairline bg-chrome px-3 text-2xs text-ink-tertiary font-num">
           <span>
             显示 {filtered.length} / 共 {services.length} 项 · 快捷键：↑↓ 切换 · Space 勾选 · S 启动 · X 停止 · R 重启 · Esc 取消勾选
           </span>
@@ -1035,10 +1035,10 @@ export function ServicesTab({
             )
           )}
         </div>
-      </div>
+      </section>
 
       {/* Right detail drawer */}
-      <aside className="flex w-96 shrink-0 flex-col bg-card">
+      <aside className="mg-inspector-deck flex w-96 shrink-0 flex-col">
         <ServiceDrawer
           service={activeService}
           activeTab={drawerTab}

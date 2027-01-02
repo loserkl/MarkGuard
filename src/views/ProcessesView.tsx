@@ -493,11 +493,11 @@ export function ProcessesView({
   }
 
   return (
-    <div className="flex h-full overflow-hidden bg-window">
+    <div className="flex h-full overflow-hidden mg-stage-canvas px-2 py-1.5 gap-2">
       {/* Left Master Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-2.5">
-          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden">
+        <section className="mg-deck shrink-0">
+          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line px-3">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="切换进程与端口视图"
@@ -578,7 +578,7 @@ export function ProcessesView({
             </div>
           </div>
 
-          <div className="flex min-h-10 flex-wrap items-center gap-2 py-1.5">
+          <div className="flex min-h-10 flex-wrap items-center gap-2 px-3 py-1.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
@@ -703,54 +703,54 @@ export function ProcessesView({
               </>
             )}
           </div>
-        </div>
 
-        <div className="grid shrink-0 grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
-          <div className="flex h-7 items-center justify-between px-3 text-2xs">
-            <span className="text-ink-tertiary">应用 / 进程</span>
-            <span className="font-semibold text-ink-primary">
-              {allGroups.length} / {liveSummary.totalProcs}
-            </span>
-          </div>
-          <div className="flex h-7 items-center justify-between px-3 text-2xs">
-            <span className="text-ink-tertiary">物理内存</span>
-            <span className="font-semibold text-ink-primary">
-              {formatBytes(liveSummary.totalMem)}
-            </span>
-          </div>
-          <div className="flex h-7 items-center justify-between px-3 text-2xs">
-            <span className="text-ink-tertiary">合计 CPU</span>
-            <span className="font-semibold text-ink-primary">
-              {formatPercent(liveSummary.totalCpu)}
-            </span>
-          </div>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'ports' && portFilter === 'exposed'}
-            onClick={() => {
-              setTab('ports')
-              setPortFilter('exposed')
-            }}
-            className="flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus"
-          >
-            <span className="text-ink-tertiary">暴露端口</span>
-            <span
-              className={`font-semibold ${portCounts.exposed > 0 ? 'text-warn' : 'text-ok'}`}
+          <div className="grid shrink-0 grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
+            <div className="flex h-7 items-center justify-between px-3 text-2xs">
+              <span className="text-ink-tertiary">应用 / 进程</span>
+              <span className="font-semibold text-ink-primary">
+                {allGroups.length} / {liveSummary.totalProcs}
+              </span>
+            </div>
+            <div className="flex h-7 items-center justify-between px-3 text-2xs">
+              <span className="text-ink-tertiary">物理内存</span>
+              <span className="font-semibold text-ink-primary">
+                {formatBytes(liveSummary.totalMem)}
+              </span>
+            </div>
+            <div className="flex h-7 items-center justify-between px-3 text-2xs">
+              <span className="text-ink-tertiary">合计 CPU</span>
+              <span className="font-semibold text-ink-primary">
+                {formatPercent(liveSummary.totalCpu)}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'ports' && portFilter === 'exposed'}
+              onClick={() => {
+                setTab('ports')
+                setPortFilter('exposed')
+              }}
+              className="flex h-7 items-center justify-between px-3 text-2xs transition-colors hover:bg-hover mg-focus"
             >
-              {portCounts.exposed} 个
-            </span>
-          </button>
-        </div>
+              <span className="text-ink-tertiary">暴露端口</span>
+              <span
+                className={`font-semibold ${portCounts.exposed > 0 ? 'text-warn' : 'text-ok'}`}
+              >
+                {portCounts.exposed} 个
+              </span>
+            </button>
+          </div>
+        </section>
 
         {/* Tab 1: Apps Table */}
         {tab === 'apps' && (
-          <div
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          <section
+            className="mg-deck flex min-h-0 flex-1 flex-col"
             onMouseEnter={() => setHoveringList(true)}
             onMouseLeave={() => setHoveringList(false)}
           >
-            <div className="mg-grid-proc h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+            <div className="mg-grid-proc h-7 shrink-0 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <div className="flex items-center gap-2">
                 <span>应用</span>
                 {hoveringList && (
@@ -1215,7 +1215,7 @@ export function ProcessesView({
                                   }
                                   openContextMenu(e, items)
                                 }}
-                                className={`mg-grid-proc h-9 cursor-pointer px-2.5 transition-colors ${
+                                className={`mg-grid-proc h-9 cursor-pointer px-3 transition-colors ${
                                   selected ? 'mg-row-selected' : 'hover:bg-hover'
                                 }`}
                               >
@@ -1299,13 +1299,13 @@ export function ProcessesView({
                 })
               )}
             </div>
-          </div>
+          </section>
         )}
 
         {/* Tab 2: Ports Table */}
         {tab === 'ports' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mg-grid-port h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+          <section className="mg-deck flex min-h-0 flex-1 flex-col">
+            <div className="mg-grid-port h-7 shrink-0 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <div>端口</div>
               <div>所属进程</div>
               <div>监听地址</div>
@@ -1650,7 +1650,7 @@ export function ProcessesView({
                               }
                               openContextMenu(e, items)
                             }}
-                            className={`mg-grid-port h-9 cursor-pointer px-2.5 text-xs transition-colors ${
+                            className={`mg-grid-port h-9 cursor-pointer px-3 text-xs transition-colors ${
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
                           >
@@ -1706,13 +1706,13 @@ export function ProcessesView({
                 ))
               )}
             </div>
-          </div>
+          </section>
         )}
 
         {/* Tab 3: Sleep Blockers */}
         {tab === 'sleep' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+          <section className="mg-deck flex min-h-0 flex-1 flex-col">
+            <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>进程与休眠锁原因</span>
               <span>持续时间 / 操作</span>
             </div>
@@ -1890,7 +1890,7 @@ export function ProcessesView({
                         }
                         openContextMenu(e, items)
                       }}
-                      className="flex items-center justify-between gap-3 px-2.5 py-2 hover:bg-hover transition-colors"
+                      className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-hover transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -1956,13 +1956,13 @@ export function ProcessesView({
               </div>
             )}
             </div>
-          </div>
+          </section>
         )}
       </div>
 
       {/* Pure-White Right Detail Drawer */}
       {tab !== 'sleep' && (
-        <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
+        <aside className="mg-inspector-deck flex w-80 shrink-0 flex-col">
           {tab === 'apps' ? (
             activeGroup ? (
               <>

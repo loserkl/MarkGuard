@@ -554,11 +554,15 @@ export function NetworkView({
   }
 
   return (
-    <div className="flex h-full overflow-hidden bg-window">
+    <div className="flex h-full overflow-hidden mg-stage-canvas px-2 py-1.5 gap-2">
       {/* Left Master Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-2.5">
-          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden">
+        <section className="mg-deck shrink-0">
+          <div
+            className={`flex h-10 items-end justify-between gap-2.5 px-3 ${
+              filter !== 'env' && filter !== 'weekly' ? 'border-b border-line' : ''
+            }`}
+          >
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="筛选连接类型"
@@ -616,7 +620,7 @@ export function NetworkView({
           </div>
 
           {filter !== 'env' && filter !== 'weekly' && (
-          <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 py-1.5">
+          <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3 py-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search
@@ -718,7 +722,7 @@ export function NetworkView({
           )}
 
           {filter !== 'firewall' && filter !== 'env' && filter !== 'weekly' && snapshot && (
-            <div className="-mx-2.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
+            <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
               <div className="flex h-7 items-center justify-between px-3 text-2xs">
                 <span className="text-ink-tertiary">实时上传</span>
                 <span className="font-semibold text-accent">
@@ -790,37 +794,39 @@ export function NetworkView({
               </button>
             </div>
           )}
-        </div>
+        </section>
 
         {/* Firewall Rules List, Local Network Env, Weekly Stats OR Live Chart + Active Apps */}
         {filter === 'weekly' ? (
-          <div className="mg-scroll-pane flex-1 border-t border-line p-3.5 space-y-3">
-            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 font-num">
-              <div className="mg-subtile px-3 py-2">
-                <div className="text-2xs text-ink-tertiary">7日总下载</div>
-                <div className="mt-0.5 text-sm font-semibold text-emerald">
-                  {formatBytes(weeklyStats?.totalInBytes ?? 0)}
+          <div className="mg-scroll-pane flex-1 space-y-2">
+            <section className="mg-deck">
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline font-num">
+                <div className="px-3 py-2">
+                  <div className="text-2xs text-ink-tertiary">7日总下载</div>
+                  <div className="mt-0.5 text-sm font-semibold text-emerald">
+                    {formatBytes(weeklyStats?.totalInBytes ?? 0)}
+                  </div>
+                </div>
+                <div className="px-3 py-2">
+                  <div className="text-2xs text-ink-tertiary">7日总上传</div>
+                  <div className="mt-0.5 text-sm font-semibold text-accent">
+                    {formatBytes(weeklyStats?.totalOutBytes ?? 0)}
+                  </div>
+                </div>
+                <div className="px-3 py-2">
+                  <div className="text-2xs text-ink-tertiary">7日总计</div>
+                  <div className="mt-0.5 text-sm font-semibold text-ink-primary">
+                    {formatBytes((weeklyStats?.totalInBytes ?? 0) + (weeklyStats?.totalOutBytes ?? 0))}
+                  </div>
+                </div>
+                <div className="px-3 py-2">
+                  <div className="text-2xs text-ink-tertiary">活跃应用数</div>
+                  <div className="mt-0.5 text-sm font-semibold text-ink-primary">
+                    {weeklyStats?.topApps.length ?? 0} 个
+                  </div>
                 </div>
               </div>
-              <div className="mg-subtile px-3 py-2">
-                <div className="text-2xs text-ink-tertiary">7日总上传</div>
-                <div className="mt-0.5 text-sm font-semibold text-accent">
-                  {formatBytes(weeklyStats?.totalOutBytes ?? 0)}
-                </div>
-              </div>
-              <div className="mg-subtile px-3 py-2">
-                <div className="text-2xs text-ink-tertiary">7日总计</div>
-                <div className="mt-0.5 text-sm font-semibold text-ink-primary">
-                  {formatBytes((weeklyStats?.totalInBytes ?? 0) + (weeklyStats?.totalOutBytes ?? 0))}
-                </div>
-              </div>
-              <div className="mg-subtile px-3 py-2">
-                <div className="text-2xs text-ink-tertiary">活跃应用数</div>
-                <div className="mt-0.5 text-sm font-semibold text-ink-primary">
-                  {weeklyStats?.topApps.length ?? 0} 个
-                </div>
-              </div>
-            </div>
+            </section>
 
             <section className="mg-card overflow-hidden">
               <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
@@ -943,7 +949,7 @@ export function NetworkView({
             </section>
           </div>
         ) : filter === 'env' ? (
-          <div className="mg-scroll-pane flex-1 border-t border-line p-2.5 space-y-2.5">
+          <div className="mg-scroll-pane flex-1 space-y-2">
             {/* A. Seamless 6-Tile Network X-Ray Panorama Deck */}
             <section className="mg-deck">
               <div className="flex items-center justify-between gap-2 border-b border-line bg-chrome px-3 py-1.5">
@@ -2641,9 +2647,10 @@ export function NetworkView({
             </section>
           </div>
         ) : filter === 'firewall' ? (
-          <div className="mg-scroll-pane flex-1 border-t border-line">
+          <section className="mg-deck flex min-h-0 flex-1 flex-col">
+            <div className="mg-scroll-pane flex-1">
             {fwPickerOpen && (
-              <div className="border-b border-line bg-chrome p-2.5 space-y-2">
+              <div className="border-b border-line bg-chrome p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold text-ink-primary">
@@ -2973,7 +2980,7 @@ export function NetworkView({
                         }
                         openContextMenu(e, items)
                       }}
-                      className="flex min-h-11 items-center justify-between gap-3 px-2.5 py-1.5 hover:bg-hover transition-colors"
+                      className="flex min-h-11 items-center justify-between gap-3 px-3 py-1.5 hover:bg-hover transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <AppGlyph
@@ -3033,11 +3040,12 @@ export function NetworkView({
                 })}
               </div>
             )}
-          </div>
+            </div>
+          </section>
         ) : (
           <>
             {/* Live Network Area Chart */}
-            <div className="shrink-0 border-t border-line-hairline bg-stage/50 px-2.5 py-1.5">
+            <section className="mg-card shrink-0 px-3 py-2">
               <MercuryAreaChart
                 primaryValues={downSeries}
                 secondaryValues={upSeries}
@@ -3047,15 +3055,15 @@ export function NetworkView({
                 formatValue={(v) => formatRate(v)}
                 heightClass="h-24"
               />
-            </div>
+            </section>
 
             {/* Active Apps Table */}
-            <div
-              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            <section
+              className="mg-deck flex min-h-0 flex-1 flex-col"
               onMouseEnter={() => setHoveringList(true)}
               onMouseLeave={() => setHoveringList(false)}
             >
-          <div className="mg-grid-net h-7 shrink-0 border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+          <div className="mg-grid-net h-7 shrink-0 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
             <div className="flex items-center gap-2">
               <span>联网应用</span>
               {hoveringList && (
@@ -3263,7 +3271,7 @@ export function NetworkView({
                             }
                             openContextMenu(e, items)
                           }}
-                          className={`mg-grid-net h-9 cursor-pointer px-2.5 transition-colors ${
+                          className={`mg-grid-net h-9 cursor-pointer px-3 transition-colors ${
                             selected ? 'mg-row-selected' : 'hover:bg-hover'
                           }`}
                         >
@@ -3322,15 +3330,15 @@ export function NetworkView({
               ))
             )}
           </div>
-        </div>
+        </section>
           </>
         )}
       </div>
 
       {/* Pure-White Right Detail Drawer */}
-      <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
+      <aside className="mg-inspector-deck flex w-80 shrink-0 flex-col">
         {filter === 'weekly' ? (
-          <div className="p-3 space-y-2.5">
+          <div className="mg-scroll-pane h-full p-3 space-y-2.5">
             <div className="mg-inset-card p-3 space-y-2.5">
               <div className="flex items-center gap-2">
                 <BarChart3 className="h-4 w-4 text-accent" strokeWidth={1.75} />
@@ -3916,7 +3924,7 @@ export function NetworkView({
             </div>
           )
         ) : filter === 'firewall' ? (
-          <div className="p-3 space-y-2.5">
+          <div className="mg-scroll-pane h-full p-3 space-y-2.5">
             <div className="mg-inset-card p-3 space-y-2.5">
               <div className="flex items-center gap-2">
                 <Shield className="h-4 w-4 text-accent" strokeWidth={1.75} />

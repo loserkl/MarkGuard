@@ -582,11 +582,11 @@ export function StartupView({
   }
 
   return (
-    <div className="flex h-full overflow-hidden bg-window">
+    <div className="flex h-full overflow-hidden mg-stage-canvas px-2 py-1.5 gap-2">
       {/* Left Master Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 px-2.5">
-          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden">
+        <section className="mg-deck shrink-0">
+          <div className="flex h-10 items-end justify-between gap-2.5 border-b border-line px-3">
             <UnderlineTabs
               className="border-b-0"
               ariaLabel="切换应用卸载、服务与自启、卸载残留与场景启停"
@@ -634,7 +634,7 @@ export function StartupView({
           </div>
 
           {tab !== 'startup' && (
-          <div className="flex min-h-10 flex-wrap items-center gap-1.5 py-1.5">
+          <div className="flex min-h-10 flex-wrap items-center gap-1.5 px-3 py-1.5">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
@@ -857,7 +857,11 @@ export function StartupView({
           </div>
           )}
 
-          <div className="-mx-2.5 grid grid-cols-2 sm:grid-cols-4 border-t border-line-hairline divide-x divide-line-hairline bg-chrome font-num">
+          <div
+            className={`grid grid-cols-2 sm:grid-cols-4 divide-x divide-line-hairline bg-chrome font-num ${
+              tab !== 'startup' ? 'border-t border-line-hairline' : ''
+            }`}
+          >
             <button
               type="button"
               role="tab"
@@ -935,12 +939,12 @@ export function StartupView({
               </span>
             </button>
           </div>
-        </div>
+        </section>
 
         {/* Tab 1: Full App Uninstaller */}
         {tab === 'apps' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+          <section className="mg-deck flex min-h-0 flex-1 flex-col">
+            <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>应用名称与版本</span>
               <span>关联数据 / 总占用</span>
             </div>
@@ -1136,7 +1140,7 @@ export function StartupView({
                             : [])
                         ])
                       }}
-                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
+                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -1172,7 +1176,7 @@ export function StartupView({
               </div>
             )}
             </div>
-          </div>
+          </section>
         )}
 
         {/* Tab 2: Services & Autostart Manager */}
@@ -1219,8 +1223,8 @@ export function StartupView({
 
         {/* Tab 3: App Residues */}
         {tab === 'residue' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+          <section className="mg-deck flex min-h-0 flex-1 flex-col">
+            <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>残留归属应用</span>
               <span>项目数 / 占用空间</span>
             </div>
@@ -1331,7 +1335,7 @@ export function StartupView({
                             : [])
                         ])
                       }}
-                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
+                      className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3 transition-colors ${
                         selected ? 'mg-row-selected' : 'hover:bg-hover'
                       }`}
                     >
@@ -1372,13 +1376,13 @@ export function StartupView({
               </div>
             )}
             </div>
-          </div>
+          </section>
         )}
 
         {/* Tab 4: Workspace Scene Profiles (Battery/AI Purge & Daily Launch Group) */}
         {tab === 'profiles' && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex h-7 shrink-0 items-center justify-between border-y border-line bg-chrome pl-2.5 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+          <section className="mg-deck flex min-h-0 flex-1 flex-col">
+            <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
               <span>{profileMode === 'purge' ? '运行中应用与分类' : '已安装应用'}</span>
               <span>{profileMode === 'purge' ? 'CPU / 物理内存' : '运行状态 / 分组'}</span>
             </div>
@@ -1474,7 +1478,7 @@ export function StartupView({
                               }
                             ])
                           }}
-                          className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
+                          className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3 transition-colors ${
                             checked ? 'bg-selected' : 'hover:bg-hover'
                           }`}
                         >
@@ -1589,7 +1593,7 @@ export function StartupView({
                             }
                           ])
                         }
-                        className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-2.5 transition-colors ${
+                        className={`flex h-9 cursor-pointer items-center justify-between gap-2.5 px-3 transition-colors ${
                           pinned ? 'bg-selected' : 'hover:bg-hover'
                         }`}
                       >
@@ -1617,13 +1621,13 @@ export function StartupView({
                 </div>
               )}
             </div>
-          </div>
+          </section>
         )}
       </div>
 
       {/* Pure-White Right Detail Drawer (hidden on 'startup' tab which renders its own ServiceDrawer) */}
       {tab !== 'startup' && (
-      <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-inspector">
+      <aside className="mg-inspector-deck flex w-80 shrink-0 flex-col">
         {tab === 'profiles' ? (
           profileMode === 'purge' ? (
             <>

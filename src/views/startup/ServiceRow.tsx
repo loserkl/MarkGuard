@@ -383,7 +383,7 @@ export function ServiceRow({
         onSelect()
         openContextMenu(e, buildMenuEntries())
       }}
-      className={`group relative flex min-h-11 cursor-pointer items-center gap-2 px-2.5 py-1.5 transition-colors ${
+      className={`group relative flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1.5 transition-colors ${
         selected ? 'mg-row-selected' : 'hover:bg-hover'
       }`}
     >

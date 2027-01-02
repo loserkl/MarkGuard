@@ -1845,7 +1845,7 @@ export function App() {
             </div>
           </header>
 
-          <main className="min-h-0 flex-1 overflow-hidden bg-window">
+          <main className="min-h-0 flex-1 overflow-hidden bg-stage">
             <Suspense fallback={<div className="h-full w-full bg-stage" />}>
             {view === 'overview' && (
               <OverviewView

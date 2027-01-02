@@ -95,6 +95,15 @@
   overflow: hidden;
 }
 
+/* Tinted right inspector deck matching porcelain stage card framing */
+.mg-inspector-deck {
+  background-color: var(--bg-inspector);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
 /* Joined compact action button group eliminating gap fragmentation */
 .mg-btn-group {
   display: inline-flex;
@@ -260,6 +269,20 @@
 .mg-grid-net {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 152px 88px 88px;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.mg-grid-power-app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 124px 18px;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.mg-grid-sleep {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) 56px minmax(0, 0.95fr) 66px 92px;
   align-items: center;
   column-gap: 8px;
 }
