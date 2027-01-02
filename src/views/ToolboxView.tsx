@@ -84,6 +84,8 @@ export function ToolboxView({
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [busyScene, setBusyScene] = useState<string | null>(null)
   const [copiedSpec, setCopiedSpec] = useState(false)
+  const [devPortSort, setDevPortSort] = useState<'active' | 'port'>('active')
+  const controlsDisabled = !profile || busyAction !== null || busyScene !== null
 
   const execTool = async (action: string, flag?: boolean, value?: string) => {
     setBusyAction(action)
@@ -118,6 +120,8 @@ export function ToolboxView({
         await onSetKeepAwake(false, null, 'display')
         onNotify('ok', '已恢复日常模式：显示桌面图标 · 取消静音 · 关闭防休眠')
       }
+    } catch {
+      onNotify('danger', '快捷场景执行未全部完成，请检查系统权限或重试')
     } finally {
       setBusyScene(null)
     }
@@ -376,12 +380,13 @@ export function ToolboxView({
             </div>
           </div>
 
-          {profile && profile.volumes.length > 0 && (
+          {profile && (profile.volumes.length > 0 || hasPeripherals) && (
             <div
               className={`border-t border-line-hairline grid grid-cols-1 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline ${
-                hasPeripherals ? 'lg:grid-cols-2' : ''
+                profile.volumes.length > 0 && hasPeripherals ? 'lg:grid-cols-2' : ''
               }`}
             >
+              {profile.volumes.length > 0 && (
               <div className="px-3 py-2 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
                   <HardDrive className="h-3 w-3" strokeWidth={1.75} />
@@ -463,12 +468,13 @@ export function ToolboxView({
                   ))}
                 </div>
               </div>
+              )}
 
               {hasPeripherals && (
                 <div className="px-3 py-2 space-y-1.5">
                   <div className="flex items-center gap-1.5 text-2xs font-medium text-ink-tertiary">
                     <Bluetooth className="h-3 w-3" strokeWidth={1.75} />
-                    蓝牙外设
+                    蓝牙外设 ({profile.peripherals.length})
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {profile.peripherals.map((dev) => (
@@ -523,8 +529,7 @@ export function ToolboxView({
             <div className="mg-btn-group divide-x divide-line-hairline">
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 disabled={busyScene !== null}
                 onClick={() => void runScene('present')}
                 className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
@@ -534,8 +539,7 @@ export function ToolboxView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 disabled={busyScene !== null}
                 onClick={() => void runScene('dev')}
                 className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
@@ -545,8 +549,7 @@ export function ToolboxView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 disabled={busyScene !== null}
                 onClick={() => void runScene('away')}
                 className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
@@ -556,8 +559,7 @@ export function ToolboxView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 disabled={busyScene !== null}
                 onClick={() => void runScene('normal')}
                 className="inline-flex h-6 items-center gap-1 px-2.5 text-2xs font-medium text-ink-tertiary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
@@ -593,7 +595,7 @@ export function ToolboxView({
                 <Switch
                   label="切换显示桌面图标"
                   checked={!(profile?.showDesktopIcons ?? true)}
-                  disabled={busyAction === 'toggle_desktop_icons'}
+                  disabled={controlsDisabled}
                   onChange={(hide) => void execTool('toggle_desktop_icons', !hide)}
                 />
               </div>
@@ -611,7 +613,7 @@ export function ToolboxView({
                 <Switch
                   label="切换显示隐藏文件"
                   checked={profile?.showHiddenFiles ?? false}
-                  disabled={busyAction === 'toggle_hidden_files'}
+                  disabled={controlsDisabled}
                   onChange={(checked) => void execTool('toggle_hidden_files', checked)}
                 />
               </div>
@@ -629,7 +631,7 @@ export function ToolboxView({
                 <Switch
                   label="切换显示文件扩展名"
                   checked={profile?.showFileExtensions ?? false}
-                  disabled={busyAction === 'toggle_file_extensions'}
+                  disabled={controlsDisabled}
                   onChange={(checked) => void execTool('toggle_file_extensions', checked)}
                 />
               </div>
@@ -647,7 +649,7 @@ export function ToolboxView({
                 <Switch
                   label="切换系统深色外观"
                   checked={profile?.systemDarkMode ?? false}
-                  disabled={busyAction === 'toggle_system_dark_mode'}
+                  disabled={controlsDisabled}
                   onChange={(checked) => void execTool('toggle_system_dark_mode', checked)}
                 />
               </div>
@@ -674,7 +676,7 @@ export function ToolboxView({
                 <Switch
                   label="切换访达路径栏"
                   checked={profile?.showFinderPathbar ?? false}
-                  disabled={busyAction === 'toggle_finder_pathbar'}
+                  disabled={controlsDisabled}
                   onChange={(checked) => void execTool('toggle_finder_pathbar', checked)}
                 />
               </div>
@@ -692,7 +694,7 @@ export function ToolboxView({
                 <Switch
                   label="切换程序坞自动隐藏"
                   checked={profile?.dockAutohide ?? false}
-                  disabled={busyAction === 'toggle_dock_autohide'}
+                  disabled={controlsDisabled}
                   onChange={(checked) => void execTool('toggle_dock_autohide', checked)}
                 />
               </div>
@@ -730,8 +732,7 @@ export function ToolboxView({
                 <div className="mg-btn-group divide-x divide-line-hairline shrink-0">
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
+                    data-composite-row="true"
                     disabled={busyAction === 'restart_finder'}
                     onClick={() => void execTool('restart_finder')}
                     className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
@@ -740,8 +741,7 @@ export function ToolboxView({
                   </button>
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
+                    data-composite-row="true"
                     disabled={busyAction === 'restart_dock'}
                     onClick={() => void execTool('restart_dock')}
                     className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
@@ -750,8 +750,7 @@ export function ToolboxView({
                   </button>
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
+                    data-composite-row="true"
                     disabled={busyAction === 'restart_menubar'}
                     onClick={() => void execTool('restart_menubar')}
                     className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary disabled:opacity-50 mg-focus"
@@ -861,7 +860,7 @@ export function ToolboxView({
                   <Switch
                     label="切换去除窗口截图阴影"
                     checked={profile?.disableScreenshotShadow ?? false}
-                    disabled={busyAction === 'toggle_screenshot_shadow'}
+                    disabled={controlsDisabled}
                     onChange={(checked) => void execTool('toggle_screenshot_shadow', checked)}
                   />
                 </div>
@@ -968,11 +967,12 @@ export function ToolboxView({
                 <Button
                   size="sm"
                   variant="secondary"
+                  disabled={!profile || (profile.localIp === '—' && !profile.proxySummary)}
                   onClick={() => {
                     const addr = profile?.proxySummary
                       ? `IP: ${profile.localIp} | 代理: ${profile.proxySummary}`
                       : profile?.localIp ?? ''
-                    if (addr) {
+                    if (addr && addr !== '—') {
                       void copyPlainText(addr).then((ok) => {
                         onNotify(ok ? 'ok' : 'danger', ok ? `已复制：${addr}` : '复制网络地址失败')
                       })
@@ -996,8 +996,7 @@ export function ToolboxView({
                 <div className="mg-btn-group divide-x divide-line-hairline shrink-0">
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
+                    data-composite-row="true"
                     onClick={() => void execTool('open_system_pane', undefined, 'network')}
                     className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
                   >
@@ -1005,8 +1004,7 @@ export function ToolboxView({
                   </button>
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
+                    data-composite-row="true"
                     onClick={() => void execTool('open_system_pane', undefined, 'privacy')}
                     className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
                   >
@@ -1014,8 +1012,7 @@ export function ToolboxView({
                   </button>
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
+                    data-composite-row="true"
                     onClick={() => void execTool('open_system_pane', undefined, 'bluetooth')}
                     className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
                   >
@@ -1023,8 +1020,7 @@ export function ToolboxView({
                   </button>
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
+                    data-composite-row="true"
                     onClick={() => void execTool('open_system_pane', undefined, 'storage')}
                     className="h-6 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
                   >
@@ -1045,6 +1041,38 @@ export function ToolboxView({
               <span className="text-2xs text-ink-tertiary">纯本地端口缓存，零外联</span>
             </div>
             <div className="flex items-center gap-1.5">
+              <div
+                role="tablist"
+                aria-label="排序常用开发端口"
+                className="inline-flex h-6 items-center rounded-sm border border-line bg-segTrack p-0.5 text-2xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={devPortSort === 'active'}
+                  onClick={() => setDevPortSort('active')}
+                  className={`rounded-xs px-1.5 py-0.5 font-medium transition-colors mg-focus ${
+                    devPortSort === 'active'
+                      ? 'bg-segActive text-ink-primary shadow-sm'
+                      : 'text-ink-tertiary hover:text-ink-primary'
+                  }`}
+                >
+                  监听优先
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={devPortSort === 'port'}
+                  onClick={() => setDevPortSort('port')}
+                  className={`rounded-xs px-1.5 py-0.5 font-medium transition-colors mg-focus ${
+                    devPortSort === 'port'
+                      ? 'bg-segActive text-ink-primary shadow-sm'
+                      : 'text-ink-tertiary hover:text-ink-primary'
+                  }`}
+                >
+                  端口号
+                </button>
+              </div>
               {profile?.localIp && profile.localIp !== '—' && (
                 <Button size="sm" variant="secondary" onClick={() => void copyLocalIp()}>
                   <Copy className="h-3 w-3" strokeWidth={1.75} />
@@ -1059,8 +1087,18 @@ export function ToolboxView({
             </div>
           </div>
           <div className="grid grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4">
-            {COMMON_DEV_PORTS.map((slot) => {
-              const hit = listeningPorts.find((p) => p.port === slot.port)
+            {[...COMMON_DEV_PORTS]
+              .sort((a, b) => {
+                if (devPortSort === 'active') {
+                  const ha = listeningPorts.some((p) => p.port === a.port) ? 1 : 0
+                  const hb = listeningPorts.some((p) => p.port === b.port) ? 1 : 0
+                  if (ha !== hb) { return hb - ha }
+                }
+                return a.port - b.port
+              })
+              .map((slot) => {
+              const hits = listeningPorts.filter((p) => p.port === slot.port)
+              const hit = hits[0]
               const rowKey = hit
                 ? `${hit.protocol}-${hit.bindAddress}-${hit.port}-${hit.pid}`
                 : undefined
@@ -1173,7 +1211,9 @@ export function ToolboxView({
                       </span>
                     </div>
                     <div className="mt-0.5 truncate text-2xs text-ink-tertiary">
-                      {hit ? hit.processName : slot.label}
+                      {hit
+                        ? `${hit.processName}${hits.length > 1 ? ` +${hits.length - 1}` : ''}`
+                        : slot.label}
                     </div>
                   </div>
                   <Badge tone={hit ? 'safe' : 'neutral'}>{hit ? '监听中' : '空闲'}</Badge>

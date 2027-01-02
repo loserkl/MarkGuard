@@ -13,7 +13,9 @@ import {
   Globe,
   Info,
   Layers,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Radio,
   RefreshCw,
@@ -41,10 +43,8 @@ import {
   IS_MAC,
   isFirewallControllablePath,
   OPEN_IN_FM_LABEL,
-  readPersisted,
   resolveControllableFirewallPath,
-  REVEAL_IN_FM_LABEL,
-  savePersisted
+  REVEAL_IN_FM_LABEL
 } from '../lib/platform'
 import { extractErrorMessage } from '../lib/api'
 import { useListKeyboardNav } from '../hooks/useKeyboardNav'
@@ -73,10 +73,19 @@ import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { Switch } from '../ui/Switch'
+import {
+  compareStrings,
+  SearchInput,
+  SortableHeader,
+  useTableSort
+} from '../ui/TableKit'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type NetFilter = 'all' | 'public' | 'proxy' | 'firewall' | 'env' | 'weekly'
-type NetSort = 'traffic' | 'rate' | 'conns' | 'name'
+type NetSort = 'traffic' | 'rate' | 'upload' | 'download' | 'conns' | 'name'
+type FwSort = 'name' | 'direction' | 'status'
+type XrayPortSort = 'port' | 'process' | 'conns' | 'state'
+type WeeklyAppSort = 'name' | 'download' | 'upload' | 'total'
 type DrawerTab = 'clusters' | 'about'
 type XraySubTab = 'ports' | 'config' | 'java' | 'clash'
 
@@ -148,9 +157,13 @@ export function NetworkView({
   onEnsurePickerData,
   firewallEnabled,
   telemetry,
+  loading,
+  livePaused,
   initialFilter,
   initialDiagnoseTarget,
   onClearInitialFocus,
+  onToggleLivePaused,
+  onRefresh,
   onRefreshXray,
   onDiagnoseTarget,
   onInspectPortOwner,
@@ -176,13 +189,38 @@ export function NetworkView({
   const [fwPickerOpen, setFwPickerOpen] = useState(false)
   const [fwPickerQuery, setFwPickerQuery] = useState('')
   const [fwPickerKind, setFwPickerKind] = useState<'all' | 'app' | 'service'>('all')
-  const [sortBy, setSortBy] = useState<NetSort>(() =>
-    readPersisted<NetSort>(
-      'network.sortBy',
-      'traffic',
-      (v): v is NetSort => v === 'traffic' || v === 'rate' || v === 'conns' || v === 'name'
-    )
-  )
+  const netSort = useTableSort<NetSort>({
+    defaultKey: 'traffic',
+    defaultDir: 'desc',
+    defaultDirs: { traffic: 'desc', rate: 'desc', upload: 'desc', download: 'desc', conns: 'desc', name: 'asc' },
+    persistKey: 'network.appSort',
+    validKeys: ['traffic', 'rate', 'upload', 'download', 'conns', 'name']
+  })
+  const fwSort = useTableSort<FwSort>({
+    defaultKey: 'status',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', direction: 'asc', status: 'desc' },
+    persistKey: 'network.fwSort',
+    validKeys: ['name', 'direction', 'status']
+  })
+  const xrayPortSort = useTableSort<XrayPortSort>({
+    defaultKey: 'port',
+    defaultDir: 'asc',
+    defaultDirs: { port: 'asc', process: 'asc', conns: 'desc', state: 'desc' },
+    persistKey: 'network.xrayPortSort',
+    validKeys: ['port', 'process', 'conns', 'state']
+  })
+  const weeklyAppSort = useTableSort<WeeklyAppSort>({
+    defaultKey: 'total',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', download: 'desc', upload: 'desc', total: 'desc' },
+    persistKey: 'network.weeklyAppSort',
+    validKeys: ['name', 'download', 'upload', 'total']
+  })
+  const [weeklyDayDesc, setWeeklyDayDesc] = useState(true)
+  const [expandClashRules, setExpandClashRules] = useState(false)
+  const [expandTimeline, setExpandTimeline] = useState(false)
+  const sortBy = netSort.sortKey
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('clusters')
   const [query, setQuery] = useState('')
   const [hoveringList, setHoveringList] = useState(false)
@@ -268,7 +306,7 @@ export function NetworkView({
   const xrayPorts = useMemo(() => {
     const base = netXray?.ports ?? []
     const pq = portQuery.trim().toLowerCase()
-    return base.filter((p) => {
+    const filtered = base.filter((p) => {
       if (devPortsOnly && !p.isDevPort && !p.isConflict && !p.isOrphan && !p.isZombie) {
         return false
       }
@@ -283,7 +321,19 @@ export function NetworkView({
         p.bindAddress.toLowerCase().includes(pq)
       )
     })
-  }, [netXray?.ports, devPortsOnly, portQuery])
+    const sign = xrayPortSort.sortDir === 'asc' ? 1 : -1
+    const stateScore = (p: PortOwnerInsight) =>
+      p.isConflict ? 4 : p.isZombie ? 3 : p.isOrphan ? 2 : p.closeWaitCount >= 50 ? 1 : 0
+    return [...filtered].sort((a, b) => {
+      let cmp = 0
+      if (xrayPortSort.sortKey === 'process') { cmp = compareStrings(a.processName, b.processName) }
+      else if (xrayPortSort.sortKey === 'conns') {
+        cmp = a.establishedCount + a.closeWaitCount - (b.establishedCount + b.closeWaitCount)
+      } else if (xrayPortSort.sortKey === 'state') { cmp = stateScore(a) - stateScore(b) }
+      else { cmp = a.port - b.port }
+      return cmp !== 0 ? cmp * sign : a.port - b.port || a.pid - b.pid
+    })
+  }, [netXray?.ports, devPortsOnly, portQuery, xrayPortSort.sortKey, xrayPortSort.sortDir])
 
   const selectedXrayPort = useMemo(() => {
     if (!selectedXrayPortKey) {
@@ -355,26 +405,33 @@ export function NetworkView({
       )
     })
 
+    const sign = netSort.sortDir === 'asc' ? 1 : -1
     return [...base].sort((a, b) => {
       if (hoveringList && frozenOrderRef.current.size > 0) {
         const ia = frozenOrderRef.current.get(a.appKey)
         const ib = frozenOrderRef.current.get(b.appKey)
         if (ia !== undefined && ib !== undefined) { return ia - ib }
       }
+      let cmp = 0
       if (sortBy === 'rate') {
-        return (
-          b.uploadBytesPerSec +
-          b.downloadBytesPerSec -
-          (a.uploadBytesPerSec + a.downloadBytesPerSec)
-        )
+        cmp =
+          a.uploadBytesPerSec +
+          a.downloadBytesPerSec -
+          (b.uploadBytesPerSec + b.downloadBytesPerSec)
+      } else if (sortBy === 'upload') {
+        cmp = a.uploadBytesPerSec - b.uploadBytesPerSec || a.bytesOutTotal - b.bytesOutTotal
+      } else if (sortBy === 'download') {
+        cmp = a.downloadBytesPerSec - b.downloadBytesPerSec || a.bytesInTotal - b.bytesInTotal
+      } else if (sortBy === 'conns') {
+        cmp = a.connections.length - b.connections.length
+      } else if (sortBy === 'name') {
+        cmp = compareStrings(a.displayName, b.displayName)
+      } else {
+        cmp = a.bytesOutTotal + a.bytesInTotal - (b.bytesOutTotal + b.bytesInTotal)
       }
-      if (sortBy === 'conns') { return b.connections.length - a.connections.length }
-      if (sortBy === 'name') { return a.displayName.localeCompare(b.displayName) }
-      const totB = b.bytesOutTotal + b.bytesInTotal
-      const totA = a.bytesOutTotal + a.bytesInTotal
-      return totB - totA || a.displayName.localeCompare(b.displayName)
+      return cmp !== 0 ? cmp * sign : compareStrings(a.displayName, b.displayName)
     })
-  }, [snapshot, filter, q, hoveringList, sortBy])
+  }, [snapshot, filter, q, hoveringList, sortBy, netSort.sortDir])
 
   useEffect(() => {
     if (!hoveringList) {
@@ -398,6 +455,10 @@ export function NetworkView({
     if (visibleAppsFlat.length === 0) { return null }
     return visibleAppsFlat.find((a) => a.appKey === selectedKey) ?? visibleAppsFlat[0]
   }, [visibleAppsFlat, selectedKey])
+
+  useEffect(() => {
+    setExpandedClusters({})
+  }, [activeApp?.appKey])
 
   useListKeyboardNav({
     items: visibleAppsFlat,
@@ -437,14 +498,34 @@ export function NetworkView({
         : fwSubFilter === 'allowed'
           ? allowedFirewallApps
           : firewallApps
-    if (!q) { return base }
-    return base.filter(
-      (a) =>
-        a.name.toLowerCase().includes(q) ||
-        a.path.toLowerCase().includes(q) ||
-        (a.bundleId?.toLowerCase().includes(q) ?? false)
-    )
-  }, [firewallApps, blockedFirewallApps, allowedFirewallApps, fwSubFilter, q])
+    const matched = !q
+      ? base
+      : base.filter(
+          (a) =>
+            a.name.toLowerCase().includes(q) ||
+            a.path.toLowerCase().includes(q) ||
+            (a.bundleId?.toLowerCase().includes(q) ?? false)
+        )
+    const sign = fwSort.sortDir === 'asc' ? 1 : -1
+    return [...matched].sort((a, b) => {
+      let cmp = 0
+      if (fwSort.sortKey === 'name') { cmp = compareStrings(a.name, b.name) }
+      else if (fwSort.sortKey === 'direction') {
+        cmp = (a.direction === 'both' ? 1 : 0) - (b.direction === 'both' ? 1 : 0)
+      } else {
+        cmp = (a.isBlocked ? 1 : 0) - (b.isBlocked ? 1 : 0)
+      }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.name, b.name)
+    })
+  }, [firewallApps, blockedFirewallApps, allowedFirewallApps, fwSubFilter, q, fwSort.sortKey, fwSort.sortDir])
+
+  const tabAppCounts = useMemo(() => {
+    const apps = snapshot?.apps ?? []
+    return {
+      publicApps: apps.filter((a) => a.hasPublicConnections).length,
+      proxyApps: apps.filter((a) => a.hasProxyConnections).length
+    }
+  }, [snapshot?.apps])
 
   const fwPickerCandidates = useMemo(() => {
     type Candidate = {
@@ -564,7 +645,7 @@ export function NetworkView({
             }`}
           >
             <UnderlineTabs
-              className="border-b-0"
+              className="border-b-0 min-w-0 gap-2.5"
               ariaLabel="筛选连接类型"
               value={filter}
               onChange={setFilter}
@@ -578,19 +659,19 @@ export function NetworkView({
                 {
                   value: 'public',
                   label: '公网直连',
-                  count: snapshot?.publicConnectionCount ?? 0,
+                  count: tabAppCounts.publicApps,
                   icon: <Radio className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
                   value: 'proxy',
                   label: '代理通道',
-                  count: snapshot?.proxyConnectionCount ?? 0,
+                  count: tabAppCounts.proxyApps,
                   icon: <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
                   value: 'firewall',
                   label: '网络管控',
-                  count: blockedFirewallApps.length,
+                  count: firewallApps.length,
                   icon: <Shield className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
@@ -607,47 +688,58 @@ export function NetworkView({
                 }
               ]}
             />
-            <div className="flex items-center gap-2.5 pb-1.5 text-xs font-num">
-              <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
+            <div className="flex shrink-0 items-center gap-1.5 pb-1.5 text-xs font-num">
+              <span className="hidden 2xl:inline-flex items-center gap-1 font-medium text-ink-primary">
                 <ArrowUp className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
                 {snapshot ? formatRate(snapshot.totalUploadBytesPerSec) : '0 B/s'}
               </span>
-              <span className="inline-flex items-center gap-1 font-medium text-ink-secondary">
+              <span className="hidden 2xl:inline-flex items-center gap-1 font-medium text-ink-secondary">
                 <ArrowDown className="h-3.5 w-3.5 text-emerald" strokeWidth={2} />
                 {snapshot ? formatRate(snapshot.totalDownloadBytesPerSec) : '0 B/s'}
               </span>
+              <div className="flex items-center gap-1 2xl:pl-1.5 2xl:border-l 2xl:border-line-hairline">
+                <IconButton
+                  surface="subtle"
+                  label={livePaused ? '恢复实时刷新' : '暂停实时刷新'}
+                  onClick={onToggleLivePaused}
+                >
+                  {livePaused ? (
+                    <Play className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                  ) : (
+                    <Pause className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </IconButton>
+                <IconButton
+                  surface="subtle"
+                  label="立即刷新联网雷达"
+                  disabled={loading}
+                  onClick={onRefresh}
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                    strokeWidth={1.75}
+                  />
+                </IconButton>
+              </div>
             </div>
           </div>
 
           {filter !== 'env' && filter !== 'weekly' && (
           <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3 py-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                  strokeWidth={1.75}
-                />
-                <input
-                  type="text"
-                  data-view-search="true"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && query) {
-                      e.preventDefault()
-                      setQuery('')
-                    }
-                  }}
-                  placeholder="筛选应用、IP 或服务商…"
-                  className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-                />
-              </div>
+              <SearchInput
+                dataViewSearch
+                value={query}
+                onChange={setQuery}
+                placeholder={filter === 'firewall' ? '筛选管控应用或路径…' : '筛选应用、IP 或服务商…'}
+                className="w-48"
+              />
               {filter === 'firewall' ? (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <div
                     role="tablist"
                     aria-label="筛选网络管控状态"
-                    className="flex flex-wrap items-center gap-1.5"
+                    className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
                   >
                     {(
                       [
@@ -662,10 +754,10 @@ export function NetworkView({
                         role="tab"
                         aria-selected={fwSubFilter === key}
                         onClick={() => setFwSubFilter(key)}
-                        className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-2xs transition-colors mg-focus tabular-nums ${
+                        className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
                           fwSubFilter === key
-                            ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                            : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                            ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                            : 'text-ink-secondary hover:text-ink-primary'
                         }`}
                       >
                         <span>{label}</span>
@@ -689,21 +781,38 @@ export function NetworkView({
                   </Button>
                 </div>
               ) : (
-                <DropdownSelect
-                  ariaLabel="联网排序方式"
-                  value={sortBy}
-                  options={[
-                    { value: 'traffic', label: '按总流量 ↓' },
-                    { value: 'rate', label: '按实时速率 ↓' },
-                    { value: 'conns', label: '按连接数 ↓' },
-                    { value: 'name', label: '按名称 A-Z' }
-                  ]}
-                  onChange={(next) => {
-                    frozenOrderRef.current.clear()
-                    setSortBy(next)
-                    savePersisted('network.sortBy', next)
-                  }}
-                />
+                <div className="flex items-center gap-1.5">
+                  <DropdownSelect
+                    ariaLabel="联网排序方式"
+                    value={sortBy}
+                    options={[
+                      { value: 'traffic', label: '按总流量' },
+                      { value: 'rate', label: '按实时速率' },
+                      { value: 'download', label: '按下载流量' },
+                      { value: 'upload', label: '按上传流量' },
+                      { value: 'conns', label: '按连接数' },
+                      { value: 'name', label: '按应用名称' }
+                    ]}
+                    onChange={(next) => {
+                      frozenOrderRef.current.clear()
+                      netSort.setSort(next)
+                    }}
+                  />
+                  <IconButton
+                    surface="subtle"
+                    label={netSort.sortDir === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+                    onClick={() => {
+                      frozenOrderRef.current.clear()
+                      netSort.toggleDir()
+                    }}
+                  >
+                    {netSort.sortDir === 'asc' ? (
+                      <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                </div>
               )}
             </div>
             {filter !== 'firewall' && (
@@ -831,20 +940,37 @@ export function NetworkView({
             <section className="mg-card overflow-hidden">
               <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
                 <h2 className="text-sm font-semibold text-ink-primary">每日流量走势</h2>
-                <span className="text-2xs text-ink-tertiary font-num">
-                  近 7 天本地持久化统计
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-2xs text-ink-tertiary font-num">
+                    近 7 天本地持久化统计
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setWeeklyDayDesc((v) => !v)}
+                  >
+                    {weeklyDayDesc ? (
+                      <ArrowDown className="h-3 w-3" strokeWidth={1.75} />
+                    ) : (
+                      <ArrowUp className="h-3 w-3" strokeWidth={1.75} />
+                    )}
+                    日期
+                  </Button>
+                </div>
               </div>
               {(weeklyStats?.days.length ?? 0) === 0 ? (
                 <div className="p-4 text-xs text-ink-tertiary">暂无近 7 天累计流量记录</div>
               ) : (
-                <div className="divide-y divide-line-hairline p-3 space-y-2 font-num">
+                <div className="divide-y divide-line-hairline font-num">
                   {(() => {
                     const maxDay = Math.max(
                       1,
                       ...(weeklyStats?.days.map((d) => d.bytesIn + d.bytesOut) ?? [1])
                     )
-                    return (weeklyStats?.days ?? []).map((d) => {
+                    const orderedDays = [...(weeklyStats?.days ?? [])].sort((a, b) =>
+                      weeklyDayDesc ? b.day.localeCompare(a.day) : a.day.localeCompare(b.day)
+                    )
+                    return orderedDays.map((d) => {
                       const tot = d.bytesIn + d.bytesOut
                       return (
                         <div
@@ -864,7 +990,7 @@ export function NetworkView({
                               }
                             ])
                           }
-                          className="space-y-1 pt-1.5 first:pt-0"
+                          className="space-y-1 px-3 py-2 hover:bg-hover transition-colors"
                         >
                           <div className="flex items-center justify-between text-xs">
                             <span className="font-mono-code text-ink-primary">{d.day}</span>
@@ -887,64 +1013,115 @@ export function NetworkView({
             <section className="mg-card overflow-hidden">
               <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
                 <h2 className="text-sm font-semibold text-ink-primary">7日应用流量排行</h2>
-                <span className="text-2xs text-ink-tertiary">Top 15</span>
+                <span className="text-2xs text-ink-tertiary font-num">
+                  共 {weeklyStats?.topApps.length ?? 0} 项
+                </span>
               </div>
               {(weeklyStats?.topApps.length ?? 0) === 0 ? (
                 <div className="p-4 text-xs text-ink-tertiary">暂无应用排行数据</div>
               ) : (
-                <div className="divide-y divide-line-hairline px-3 font-num">
-                  {(() => {
-                    const maxApp = Math.max(
-                      1,
-                      ...(weeklyStats?.topApps.map((a) => a.totalBytes) ?? [1])
-                    )
-                    return (weeklyStats?.topApps ?? []).map((a) => (
-                      <div
-                        key={a.appKey}
-                        onContextMenu={(e) =>
-                          openContextMenu(e, [
-                            {
-                              id: 'locate-weekly-app',
-                              label: '在实时外连中筛选此应用',
-                              icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                              tone: 'accent',
-                              onSelect: () => {
-                                setFilter('all')
-                                setQuery(a.displayName)
-                                setSelectedKey(a.appKey)
-                              }
-                            },
-                            {
-                              id: 'copy-weekly-app',
-                              label: '复制 7 日流量统计',
-                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                              onSelect: () =>
-                                void copyPlainText(
-                                  `${a.displayName}（7日）：↓ ${formatBytes(a.bytesIn)} · ↑ ${formatBytes(a.bytesOut)} · 合计 ${formatBytes(a.totalBytes)}`
-                                ).then((ok) =>
-                                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制流量统计' : '复制失败')
-                                )
-                            }
-                          ])
+                <>
+                  <div className="mg-grid-net h-7 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                    <SortableHeader
+                      label="应用"
+                      sortKey="name"
+                      activeKey={weeklyAppSort.sortKey}
+                      dir={weeklyAppSort.sortDir}
+                      onSort={weeklyAppSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="合计"
+                      sortKey="total"
+                      activeKey={weeklyAppSort.sortKey}
+                      dir={weeklyAppSort.sortDir}
+                      onSort={weeklyAppSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="上传"
+                      sortKey="upload"
+                      activeKey={weeklyAppSort.sortKey}
+                      dir={weeklyAppSort.sortDir}
+                      align="right"
+                      onSort={weeklyAppSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="下载"
+                      sortKey="download"
+                      activeKey={weeklyAppSort.sortKey}
+                      dir={weeklyAppSort.sortDir}
+                      align="right"
+                      onSort={weeklyAppSort.toggleSort}
+                    />
+                  </div>
+                  <div className="divide-y divide-line-hairline font-num">
+                    {(() => {
+                      const rawApps = weeklyStats?.topApps ?? []
+                      const maxApp = Math.max(1, ...rawApps.map((a) => a.totalBytes))
+                      const sign = weeklyAppSort.sortDir === 'asc' ? 1 : -1
+                      const orderedApps = [...rawApps].sort((a, b) => {
+                        let cmp = 0
+                        if (weeklyAppSort.sortKey === 'name') {
+                          cmp = compareStrings(a.displayName, b.displayName)
+                        } else if (weeklyAppSort.sortKey === 'download') {
+                          cmp = a.bytesIn - b.bytesIn
+                        } else if (weeklyAppSort.sortKey === 'upload') {
+                          cmp = a.bytesOut - b.bytesOut
+                        } else {
+                          cmp = a.totalBytes - b.totalBytes
                         }
-                        className="py-2 space-y-1 hover:bg-hover transition-colors"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
+                        return cmp !== 0 ? cmp * sign : compareStrings(a.displayName, b.displayName)
+                      })
+                      return orderedApps.map((a) => (
+                        <div
+                          key={a.appKey}
+                          onContextMenu={(e) =>
+                            openContextMenu(e, [
+                              {
+                                id: 'locate-weekly-app',
+                                label: '在实时外连中筛选此应用',
+                                icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'accent',
+                                onSelect: () => {
+                                  setFilter('all')
+                                  setQuery(a.displayName)
+                                  setSelectedKey(a.appKey)
+                                }
+                              },
+                              {
+                                id: 'copy-weekly-app',
+                                label: '复制 7 日流量统计',
+                                icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyPlainText(
+                                    `${a.displayName}（7日）：↓ ${formatBytes(a.bytesIn)} · ↑ ${formatBytes(a.bytesOut)} · 合计 ${formatBytes(a.totalBytes)}`
+                                  ).then((ok) =>
+                                    onNotify(ok ? 'ok' : 'danger', ok ? '已复制流量统计' : '复制失败')
+                                  )
+                              }
+                            ])
+                          }
+                          className="mg-grid-net px-3 py-2 text-xs hover:bg-hover transition-colors"
+                        >
                           <span className="truncate font-medium text-ink-primary">
                             {a.displayName}
                           </span>
-                          <span className="shrink-0 text-2xs text-ink-tertiary">
-                            ↓ {formatBytes(a.bytesIn)} · ↑ {formatBytes(a.bytesOut)} ·{' '}
-                            <span className="font-semibold text-ink-primary">
+                          <div className="space-y-0.5">
+                            <div className="font-semibold text-ink-primary">
                               {formatBytes(a.totalBytes)}
-                            </span>
+                            </div>
+                            <MicroBar percent={(a.totalBytes / maxApp) * 100} tone="ink" />
+                          </div>
+                          <span className="text-right text-2xs text-ink-secondary">
+                            {formatBytes(a.bytesOut)}
+                          </span>
+                          <span className="text-right text-2xs text-ink-secondary">
+                            {formatBytes(a.bytesIn)}
                           </span>
                         </div>
-                        <MicroBar percent={(a.totalBytes / maxApp) * 100} tone="ink" />
-                      </div>
-                    ))
-                  })()}
-                </div>
+                      ))
+                    })()}
+                  </div>
+                </>
               )}
             </section>
           </div>
@@ -1306,8 +1483,8 @@ export function NetworkView({
                       <button
                         key={preset}
                         type="button"
-                        role="option"
-                        aria-selected={diagInput === preset}
+                        data-composite-row="true"
+                        aria-pressed={diagInput === preset}
                         onClick={() => {
                           setDiagInput(preset)
                           void runDiagnosis(preset)
@@ -1646,13 +1823,12 @@ export function NetworkView({
                 />
                 {xraySubTab === 'ports' && (
                   <div className="flex items-center gap-2 py-1">
-                    <input
-                      type="text"
-                      data-view-search="true"
+                    <SearchInput
+                      dataViewSearch
                       value={portQuery}
-                      onChange={(e) => setPortQuery(e.target.value)}
+                      onChange={setPortQuery}
                       placeholder="筛选端口 / 进程 / 容器…"
-                      className="h-6 w-40 rounded-sm border border-line bg-input px-2 text-2xs text-ink-primary placeholder:text-ink-tertiary mg-focus focus:border-accent"
+                      className="w-44"
                     />
                     <div
                       role="tablist"
@@ -1697,7 +1873,40 @@ export function NetworkView({
                       {loadingXray ? '正在扫描本机监听端口…' : '当前筛选条件下没有监听端口'}
                     </div>
                   ) : (
-                    <div className="divide-y divide-line-hairline">
+                    <>
+                      <div className="mg-grid-xray-port h-7 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                        <SortableHeader
+                          label="端口"
+                          sortKey="port"
+                          activeKey={xrayPortSort.sortKey}
+                          dir={xrayPortSort.sortDir}
+                          onSort={xrayPortSort.toggleSort}
+                        />
+                        <SortableHeader
+                          label="所属进程"
+                          sortKey="process"
+                          activeKey={xrayPortSort.sortKey}
+                          dir={xrayPortSort.sortDir}
+                          onSort={xrayPortSort.toggleSort}
+                        />
+                        <SortableHeader
+                          label="连接数"
+                          sortKey="conns"
+                          activeKey={xrayPortSort.sortKey}
+                          dir={xrayPortSort.sortDir}
+                          align="right"
+                          onSort={xrayPortSort.toggleSort}
+                        />
+                        <SortableHeader
+                          label="状态"
+                          sortKey="state"
+                          activeKey={xrayPortSort.sortKey}
+                          dir={xrayPortSort.sortDir}
+                          align="right"
+                          onSort={xrayPortSort.toggleSort}
+                        />
+                      </div>
+                      <div className="divide-y divide-line-hairline">
                       {xrayPorts.map((item) => {
                         const rowKey = `${item.protocol}-${item.bindAddress}-${item.port}-${item.pid}`
                         const selected = selectedXrayPortKey === rowKey
@@ -1957,53 +2166,52 @@ export function NetworkView({
                               }
                               openContextMenu(e, items)
                             }}
-                            className={`flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer transition-colors ${
+                            className={`mg-grid-xray-port px-3 py-2 text-xs cursor-pointer transition-colors ${
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="w-14 shrink-0 font-mono-code font-semibold text-ink-primary tabular-nums">
-                                :{item.port}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="truncate font-medium text-ink-primary">
-                                    {item.processName}
-                                  </span>
-                                  <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
-                                    #{item.pid}
-                                  </span>
-                                  {item.dockerContainer && (
-                                    <Badge tone="info">容器 {item.dockerContainer}</Badge>
-                                  )}
-                                  {item.javaHint && (
-                                    <Badge tone="neutral">{item.javaHint}</Badge>
-                                  )}
-                                  {item.isConflict && <Badge tone="danger">冲突</Badge>}
-                                  {item.isZombie && <Badge tone="danger">僵尸</Badge>}
-                                  {item.isOrphan && <Badge tone="warn">孤儿</Badge>}
-                                  {item.closeWaitCount >= 50 && (
-                                    <Badge tone="warn">CW {item.closeWaitCount}</Badge>
-                                  )}
-                                </div>
-                                <div className="truncate font-mono-code text-2xs text-ink-tertiary">
-                                  {item.bindAddress} · 运行 {item.elapsed}
-                                  {item.parentName ? ` · 父进程 ${item.parentName}` : ''}
-                                </div>
+                            <span className="font-mono-code font-semibold text-ink-primary tabular-nums">
+                              :{item.port}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate font-medium text-ink-primary">
+                                  {item.processName}
+                                </span>
+                                <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                                  #{item.pid}
+                                </span>
+                                {item.dockerContainer && (
+                                  <Badge tone="info">容器 {item.dockerContainer}</Badge>
+                                )}
+                                {item.javaHint && (
+                                  <Badge tone="neutral">{item.javaHint}</Badge>
+                                )}
+                                {item.isConflict && <Badge tone="danger">冲突</Badge>}
+                                {item.isZombie && <Badge tone="danger">僵尸</Badge>}
+                                {item.isOrphan && <Badge tone="warn">孤儿</Badge>}
+                                {item.closeWaitCount >= 50 && (
+                                  <Badge tone="warn">CW {item.closeWaitCount}</Badge>
+                                )}
+                              </div>
+                              <div className="truncate font-mono-code text-2xs text-ink-tertiary">
+                                {item.bindAddress} · 运行 {item.elapsed}
+                                {item.parentName ? ` · 父进程 ${item.parentName}` : ''}
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {item.establishedCount > 0 && (
-                                <span className="font-num text-2xs text-ink-tertiary">
-                                  EST {item.establishedCount}
-                                </span>
-                              )}
+                            <div className="text-right font-num text-2xs text-ink-tertiary">
+                              {item.establishedCount > 0 || item.closeWaitCount > 0
+                                ? `EST ${item.establishedCount}${item.closeWaitCount > 0 ? ` · CW ${item.closeWaitCount}` : ''}`
+                                : '—'}
+                            </div>
+                            <div className="text-right">
                               <Badge tone={item.risk}>{item.exposure}</Badge>
                             </div>
                           </div>
                         )
                       })}
-                    </div>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -2027,8 +2235,7 @@ export function NetworkView({
                           <button
                             key={ip}
                             type="button"
-                            role="option"
-                            aria-selected={false}
+                            data-composite-row="true"
                             onClick={() => {
                               void copyPlainText(ip).then((ok) => {
                                 onNotify(
@@ -2132,8 +2339,7 @@ export function NetworkView({
                             {iface.ipv4 && (
                               <button
                                 type="button"
-                                role="option"
-                                aria-selected={false}
+                                data-composite-row="true"
                                 onClick={() => {
                                   void copyPlainText(iface.ipv4 ?? '').then((ok) => {
                                     onNotify(
@@ -2160,7 +2366,10 @@ export function NetworkView({
 
                   <div className="border-t border-line-hairline pt-2.5 space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-semibold text-ink-primary">自定义 Hosts 映射</h3>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-xs font-semibold text-ink-primary">自定义 Hosts 映射</h3>
+                        <Badge tone="neutral">{networkEnv?.hostsEntries.length ?? 0}</Badge>
+                      </div>
                       <div className="flex items-center gap-1.5">
                         {onSaveHostsEntries && !hostsEditOpen && (
                           <Button
@@ -2523,8 +2732,12 @@ export function NetworkView({
                           当前暂无活跃规则连接
                         </div>
                       ) : (
+                        <>
                         <div className="divide-y divide-line-hairline rounded-sm border border-line-hairline">
-                          {netXray.topology.clash.recentRules.slice(0, 20).map((hit, idx) => (
+                          {(expandClashRules
+                            ? netXray.topology.clash.recentRules
+                            : netXray.topology.clash.recentRules.slice(0, 20)
+                          ).map((hit, idx) => (
                             <div
                               key={`${hit.host}-${hit.destinationIp}-${idx}`}
                               onContextMenu={(e) => {
@@ -2627,6 +2840,20 @@ export function NetworkView({
                             </div>
                           ))}
                         </div>
+                        {netXray.topology.clash.recentRules.length > 20 && (
+                          <div className="pt-1 text-center">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setExpandClashRules((v) => !v)}
+                            >
+                              {expandClashRules
+                                ? '收起规则列表'
+                                : `展开全部规则 (${netXray.topology.clash.recentRules.length})`}
+                            </Button>
+                          </div>
+                        )}
+                        </>
                       )}
                     </>
                   ) : (
@@ -2686,12 +2913,11 @@ export function NetworkView({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
+                    <SearchInput
                       value={fwPickerQuery}
-                      onChange={(e) => setFwPickerQuery(e.target.value)}
+                      onChange={setFwPickerQuery}
                       placeholder="搜索应用名、Redis、服务路径…"
-                      className="h-7 w-52 rounded-sm border border-line bg-window px-2 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
+                      className="w-52"
                     />
                     <IconButton label="收起选择器" onClick={() => setFwPickerOpen(false)}>
                       <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -2888,8 +3114,33 @@ export function NetworkView({
                 }
               />
             ) : (
-              <div className="divide-y divide-line-hairline">
-                {filteredFirewallApps.map((rule) => {
+              <>
+                <div className="mg-grid-fw h-7 shrink-0 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                  <SortableHeader
+                    label="应用与路径"
+                    sortKey="name"
+                    activeKey={fwSort.sortKey}
+                    dir={fwSort.sortDir}
+                    onSort={fwSort.toggleSort}
+                  />
+                  <SortableHeader
+                    label="管控方向"
+                    sortKey="direction"
+                    activeKey={fwSort.sortKey}
+                    dir={fwSort.sortDir}
+                    onSort={fwSort.toggleSort}
+                  />
+                  <SortableHeader
+                    label="状态 / 操作"
+                    sortKey="status"
+                    activeKey={fwSort.sortKey}
+                    dir={fwSort.sortDir}
+                    align="right"
+                    onSort={fwSort.toggleSort}
+                  />
+                </div>
+                <div className="divide-y divide-line-hairline">
+                  {filteredFirewallApps.map((rule) => {
                   const controllable = isFirewallControllablePath(rule.path)
                   return (
                     <div
@@ -2980,7 +3231,7 @@ export function NetworkView({
                         }
                         openContextMenu(e, items)
                       }}
-                      className="flex min-h-11 items-center justify-between gap-3 px-3 py-1.5 hover:bg-hover transition-colors"
+                      className="mg-grid-fw min-h-11 px-3 py-1.5 hover:bg-hover transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <AppGlyph
@@ -2997,16 +3248,18 @@ export function NetworkView({
                             <Badge tone={rule.isBlocked ? 'danger' : 'safe'}>
                               {rule.isBlocked ? '已禁网' : '已放行'}
                             </Badge>
-                            <Badge tone="neutral">
-                              {rule.direction === 'both' ? '出入站全管控' : '入站管控'}
-                            </Badge>
                           </div>
                           <div className="truncate font-mono-code text-2xs text-ink-tertiary">
                             {rule.path}
                           </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="min-w-0">
+                        <Badge tone="neutral">
+                          {rule.direction === 'both' ? '出入站管控' : '入站管控'}
+                        </Badge>
+                      </div>
+                      <div className="flex shrink-0 items-center justify-end gap-2">
                         <div className="flex items-center gap-1.5">
                           <span className="text-2xs text-ink-tertiary">
                             {rule.isBlocked ? '已禁网' : '允许联网'}
@@ -3038,7 +3291,8 @@ export function NetworkView({
                     </div>
                   )
                 })}
-              </div>
+                </div>
+              </>
             )}
             </div>
           </section>
@@ -3064,17 +3318,55 @@ export function NetworkView({
               onMouseLeave={() => setHoveringList(false)}
             >
           <div className="mg-grid-net h-7 shrink-0 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-            <div className="flex items-center gap-2">
-              <span>联网应用</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <SortableHeader
+                label="联网应用"
+                sortKey="name"
+                activeKey={sortBy}
+                dir={netSort.sortDir}
+                onSort={(k) => {
+                  frozenOrderRef.current.clear()
+                  netSort.toggleSort(k)
+                }}
+              />
               {hoveringList && (
-                <span className="rounded-xs bg-subtle px-1.5 py-0.5 text-2xs text-ink-tertiary">
+                <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 text-2xs text-ink-tertiary">
                   已暂停排序
                 </span>
               )}
             </div>
-            <div>累计流量</div>
-            <div className="text-right">上传</div>
-            <div className="text-right">下载</div>
+            <SortableHeader
+              label="累计流量"
+              sortKey="traffic"
+              activeKey={sortBy}
+              dir={netSort.sortDir}
+              onSort={(k) => {
+                frozenOrderRef.current.clear()
+                netSort.toggleSort(k)
+              }}
+            />
+            <SortableHeader
+              label="上传"
+              sortKey="upload"
+              activeKey={sortBy}
+              dir={netSort.sortDir}
+              align="right"
+              onSort={(k) => {
+                frozenOrderRef.current.clear()
+                netSort.toggleSort(k)
+              }}
+            />
+            <SortableHeader
+              label="下载"
+              sortKey="download"
+              activeKey={sortBy}
+              dir={netSort.sortDir}
+              align="right"
+              onSort={(k) => {
+                frozenOrderRef.current.clear()
+                netSort.toggleSort(k)
+              }}
+            />
           </div>
 
           <div className="mg-scroll-pane flex-1">
@@ -3691,13 +3983,15 @@ export function NetworkView({
                     诊断此端口 ({selectedXrayPort.port})
                   </Button>
                   <div className="grid grid-cols-2 gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => void onOpenLocalPort(selectedXrayPort.port)}
-                    >
-                      浏览器打开
-                    </Button>
+                    {selectedXrayPort.protocol.toUpperCase() !== 'UDP' && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void onOpenLocalPort(selectedXrayPort.port)}
+                      >
+                        浏览器打开
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="secondary"
@@ -3872,8 +4166,12 @@ export function NetworkView({
                     哨兵每 60 秒自动记录代理开关、TUN 接管、VPN 接入、默认路由切换与代理内核退出，方便对照接口从何时开始超时。
                   </p>
                 ) : (
+                  <>
                   <div className="divide-y divide-line-hairline">
-                    {(netXray?.timeline ?? []).slice(0, 10).map((ev) => (
+                    {(expandTimeline
+                      ? netXray?.timeline ?? []
+                      : (netXray?.timeline ?? []).slice(0, 10)
+                    ).map((ev) => (
                       <div
                         key={ev.id}
                         onContextMenu={(e) =>
@@ -3919,6 +4217,20 @@ export function NetworkView({
                       </div>
                     ))}
                   </div>
+                  {(netXray?.timeline.length ?? 0) > 10 && (
+                    <div className="pt-1 text-center">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setExpandTimeline((v) => !v)}
+                      >
+                        {expandTimeline
+                          ? '收起时间线'
+                          : `展开全部记录 (${netXray?.timeline.length ?? 0})`}
+                      </Button>
+                    </div>
+                  )}
+                  </>
                 )}
               </div>
             </div>
@@ -4009,9 +4321,13 @@ export function NetworkView({
                 <Badge tone={activeApp.risk}>{activeApp.connections.length} 连接</Badge>
                 {isActiveAppBlocked && <Badge tone="danger">已拦截</Badge>}
               </div>
-              <div className="mt-0.5 text-2xs text-ink-tertiary font-num">
-                PID {activeApp.pids.join(', ')} · ↑ {formatBytes(activeApp.bytesOutTotal)} · ↓{' '}
-                {formatBytes(activeApp.bytesInTotal)}
+              <div
+                className="mt-0.5 text-2xs text-ink-tertiary font-num truncate"
+                title={`PID: ${activeApp.pids.join(', ')}`}
+              >
+                PID {activeApp.pids.slice(0, 3).join(', ')}
+                {activeApp.pids.length > 3 ? ` +${activeApp.pids.length - 3}` : ''} · ↑{' '}
+                {formatBytes(activeApp.bytesOutTotal)} · ↓ {formatBytes(activeApp.bytesInTotal)}
               </div>
 
               <UnderlineTabs
@@ -4283,7 +4599,7 @@ export function NetworkView({
               )}
             </div>
 
-            <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card px-3.5">
+            <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
               {isActiveAppBlocked &&
               activeAppRule &&
               isFirewallControllablePath(
@@ -4327,10 +4643,14 @@ export function NetworkView({
                   size="md"
                   variant="primary"
                   onClick={() =>
-                    setStopTarget({ pid: activeApp.pids[0], name: activeApp.displayName })
+                    setStopTarget({
+                      pid: activeApp.pids[0],
+                      pids: activeApp.pids,
+                      name: activeApp.displayName
+                    })
                   }
                 >
-                  退出进程
+                  {activeApp.pids.length > 1 ? `退出 (${activeApp.pids.length})` : '退出进程'}
                 </Button>
               )}
             </div>

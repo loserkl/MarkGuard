@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Archive,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -21,7 +23,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { formatBytes } from '../lib/format'
-import { copyPlainText, REVEAL_IN_FM_LABEL } from '../lib/platform'
+import { copyPlainText, IS_MAC, REVEAL_IN_FM_LABEL } from '../lib/platform'
 import type {
   DevArtifactItem,
   DirectoryUsageEntry,
@@ -41,6 +43,7 @@ import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton } from '../ui/IconButton'
+import { compareStrings, SearchInput, SortableHeader, useTableSort } from '../ui/TableKit'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type StorageTab = 'caches' | 'installers' | 'lens' | 'dev' | 'large'
@@ -114,6 +117,7 @@ export function StorageView({
   const [largeSubMode, setLargeSubMode] = useState<LargeSubMode>('large')
   const [checkedCats, setCheckedCats] = useState<Record<string, boolean>>({})
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({})
+  const [expandedCatFull, setExpandedCatFull] = useState<Record<string, boolean>>({})
   const [checkedDev, setCheckedDev] = useState<Record<string, boolean>>({})
   const [checkedInstallers, setCheckedInstallers] = useState<Record<string, boolean>>({})
   const [checkedLarge, setCheckedLarge] = useState<Record<string, boolean>>({})
@@ -123,8 +127,50 @@ export function StorageView({
   const [installerQuery, setInstallerQuery] = useState('')
   const [installerFilter, setInstallerFilter] = useState<InstallerFilter>('all')
   const [devFilter, setDevFilter] = useState<'all' | 'idle' | 'node' | 'rust'>('all')
-  const [largeSort, setLargeSort] = useState<'size' | 'date'>('size')
   const [largeTypeFilter, setLargeTypeFilter] = useState<'all' | 'installer' | 'archive' | 'media' | 'other'>('all')
+  const cacheSort = useTableSort<'name' | 'risk' | 'size'>({
+    defaultKey: 'size',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', risk: 'asc', size: 'desc' },
+    persistKey: 'storage.cacheSort',
+    validKeys: ['name', 'risk', 'size']
+  })
+  const installerSort = useTableSort<'name' | 'installed' | 'date' | 'size'>({
+    defaultKey: 'size',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', installed: 'desc', date: 'desc', size: 'desc' },
+    persistKey: 'storage.installerSort',
+    validKeys: ['name', 'installed', 'date', 'size']
+  })
+  const lensSort = useTableSort<'name' | 'kind' | 'size'>({
+    defaultKey: 'size',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', kind: 'asc', size: 'desc' },
+    persistKey: 'storage.lensSort',
+    validKeys: ['name', 'kind', 'size']
+  })
+  const devSort = useTableSort<'name' | 'kind' | 'idle' | 'size'>({
+    defaultKey: 'size',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', kind: 'asc', idle: 'desc', size: 'desc' },
+    persistKey: 'storage.devSort',
+    validKeys: ['name', 'kind', 'idle', 'size']
+  })
+  const largeSortState = useTableSort<'name' | 'date' | 'size'>({
+    defaultKey: 'size',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', date: 'desc', size: 'desc' },
+    persistKey: 'storage.largeSort',
+    validKeys: ['name', 'date', 'size']
+  })
+  const dupSort = useTableSort<'name' | 'count' | 'reclaimable'>({
+    defaultKey: 'reclaimable',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', count: 'desc', reclaimable: 'desc' },
+    persistKey: 'storage.dupSort',
+    validKeys: ['name', 'count', 'reclaimable']
+  })
+  const largeSort = largeSortState.sortKey === 'date' ? 'date' : 'size'
   const [confirmBatch, setConfirmBatch] = useState<{
     title: string
     label: string
@@ -215,7 +261,7 @@ export function StorageView({
   )
   const filteredInstallers = useMemo(() => {
     const q = installerQuery.trim().toLowerCase()
-    return (installerItems ?? []).filter((item) => {
+    const list = (installerItems ?? []).filter((item) => {
       if (installerFilter === 'installed' && !item.isInstalled) {
         return false
       }
@@ -231,19 +277,48 @@ export function StorageView({
         item.kind.toLowerCase().includes(q)
       )
     })
-  }, [installerItems, installerFilter, installerQuery])
+    const sign = installerSort.sortDir === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      let cmp = 0
+      if (installerSort.sortKey === 'name') { cmp = compareStrings(a.name, b.name) }
+      else if (installerSort.sortKey === 'installed') { cmp = (a.isInstalled ? 1 : 0) - (b.isInstalled ? 1 : 0) }
+      else if (installerSort.sortKey === 'date') { cmp = a.modifiedAt.localeCompare(b.modifiedAt) }
+      else { cmp = a.sizeBytes - b.sizeBytes }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.name, b.name)
+    })
+  }, [installerItems, installerFilter, installerQuery, installerSort.sortKey, installerSort.sortDir])
   const selectedInstallers = useMemo(
-    () => (installerItems ?? []).filter((item) => checkedInstallers[item.id]),
-    [installerItems, checkedInstallers]
+    () => filteredInstallers.filter((item) => checkedInstallers[item.id]),
+    [filteredInstallers, checkedInstallers]
   )
   const selectedInstallerBytes = useMemo(
     () => selectedInstallers.reduce((sum, item) => sum + item.sizeBytes, 0),
     [selectedInstallers]
   )
 
+  const filteredCategories = useMemo(() => {
+    const list = snapshot?.categories ?? []
+    const cq = cacheQuery.trim().toLowerCase()
+    const matched = !cq
+      ? list
+      : list.filter(
+          (c) =>
+            c.name.toLowerCase().includes(cq) ||
+            c.description.toLowerCase().includes(cq)
+        )
+    const sign = cacheSort.sortDir === 'asc' ? 1 : -1
+    return [...matched].sort((a, b) => {
+      let cmp = 0
+      if (cacheSort.sortKey === 'name') { cmp = compareStrings(a.name, b.name) }
+      else if (cacheSort.sortKey === 'risk') { cmp = (a.safeByDefault ? 0 : 1) - (b.safeByDefault ? 0 : 1) }
+      else { cmp = a.sizeBytes - b.sizeBytes }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.name, b.name)
+    })
+  }, [snapshot, cacheQuery, cacheSort.sortKey, cacheSort.sortDir])
+
   const selectedCategories = useMemo(
-    () => (snapshot?.categories ?? []).filter((c) => checkedCats[c.id]),
-    [snapshot, checkedCats]
+    () => filteredCategories.filter((c) => checkedCats[c.id]),
+    [filteredCategories, checkedCats]
   )
   const selectedCatBytes = useMemo(
     () => selectedCategories.reduce((sum, c) => sum + c.sizeBytes, 0),
@@ -254,23 +329,90 @@ export function StorageView({
     [selectedCategories]
   )
 
+  const filteredDevArtifacts = useMemo(() => {
+    const list = (devArtifacts ?? []).filter((d) => {
+      if (devFilter === 'idle') { return d.idleDays >= 14 }
+      if (devFilter === 'node') { return d.kind.toLowerCase().includes('node') }
+      if (devFilter === 'rust') { return d.kind.toLowerCase().includes('rust') }
+      return true
+    })
+    const sign = devSort.sortDir === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      let cmp = 0
+      if (devSort.sortKey === 'name') { cmp = compareStrings(a.projectName || a.path, b.projectName || b.path) }
+      else if (devSort.sortKey === 'kind') { cmp = compareStrings(a.kind, b.kind) }
+      else if (devSort.sortKey === 'idle') { cmp = a.idleDays - b.idleDays }
+      else { cmp = a.sizeBytes - b.sizeBytes }
+      return cmp !== 0 ? cmp * sign : b.sizeBytes - a.sizeBytes
+    })
+  }, [devArtifacts, devFilter, devSort.sortKey, devSort.sortDir])
+
   const selectedDevItems = useMemo(
-    () => (devArtifacts ?? []).filter((d) => checkedDev[d.id]),
-    [devArtifacts, checkedDev]
+    () => filteredDevArtifacts.filter((d) => checkedDev[d.id]),
+    [filteredDevArtifacts, checkedDev]
   )
   const selectedDevBytes = useMemo(
     () => selectedDevItems.reduce((sum, d) => sum + d.sizeBytes, 0),
     [selectedDevItems]
   )
 
+  const sortedLargeFiles = useMemo(() => {
+    const classifyLargeKind = (name: string): 'installer' | 'archive' | 'media' | 'other' => {
+      const lower = name.toLowerCase()
+      if (/\.(dmg|pkg|app|iso|exe|msi)$/.test(lower)) { return 'installer' }
+      if (/\.(zip|tar|gz|tgz|7z|rar|bz2|xz)$/.test(lower)) { return 'archive' }
+      if (/\.(mp4|mov|mkv|avi|webm|mp3|wav|flac|png|jpg|jpeg|psd|heic|raw)$/.test(lower)) { return 'media' }
+      return 'other'
+    }
+    const list = (snapshot?.largeFiles ?? []).filter((f) =>
+      largeTypeFilter === 'all' ? true : classifyLargeKind(f.name) === largeTypeFilter
+    )
+    const sign = largeSortState.sortDir === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      let cmp = 0
+      if (largeSortState.sortKey === 'name') { cmp = compareStrings(a.name, b.name) }
+      else if (largeSortState.sortKey === 'date') { cmp = a.modifiedAt.localeCompare(b.modifiedAt) }
+      else { cmp = a.sizeBytes - b.sizeBytes }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.name, b.name)
+    })
+  }, [snapshot, largeSortState.sortKey, largeSortState.sortDir, largeTypeFilter])
+
   const selectedLargeFiles = useMemo(
-    () => (snapshot?.largeFiles ?? []).filter((f) => checkedLarge[f.path]),
-    [snapshot, checkedLarge]
+    () => sortedLargeFiles.filter((f) => checkedLarge[f.path]),
+    [sortedLargeFiles, checkedLarge]
   )
   const selectedLargeBytes = useMemo(
     () => selectedLargeFiles.reduce((sum, f) => sum + f.sizeBytes, 0),
     [selectedLargeFiles]
   )
+
+  const sortedLensEntries = useMemo(() => {
+    const list = dirSnapshot?.entries ?? []
+    const sign = lensSort.sortDir === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      let cmp = 0
+      if (lensSort.sortKey === 'name') { cmp = compareStrings(a.name, b.name) }
+      else if (lensSort.sortKey === 'kind') { cmp = (a.isDir ? 1 : 0) - (b.isDir ? 1 : 0) }
+      else { cmp = a.sizeBytes - b.sizeBytes }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.name, b.name)
+    })
+  }, [dirSnapshot?.entries, lensSort.sortKey, lensSort.sortDir])
+
+  const sortedDuplicateGroups = useMemo(() => {
+    const list = duplicateSnap?.groups ?? []
+    const sign = dupSort.sortDir === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      let cmp = 0
+      if (dupSort.sortKey === 'name') { cmp = compareStrings(a.files[0]?.name ?? '', b.files[0]?.name ?? '') }
+      else if (dupSort.sortKey === 'count') { cmp = a.files.length - b.files.length }
+      else { cmp = a.reclaimableBytes - b.reclaimableBytes }
+      return cmp !== 0 ? cmp * sign : b.reclaimableBytes - a.reclaimableBytes
+    })
+  }, [duplicateSnap?.groups, dupSort.sortKey, dupSort.sortDir])
+
+  useEffect(() => {
+    setCheckedLarge({})
+  }, [largeScope, minLargeMb])
 
   const donutSlices: DonutSlice[] = useMemo(
     () =>
@@ -370,50 +512,12 @@ export function StorageView({
     [duplicateSnap]
   )
 
-  const filteredCategories = useMemo(() => {
-    const list = snapshot?.categories ?? []
-    const cq = cacheQuery.trim().toLowerCase()
-    if (!cq) { return list }
-    return list.filter(
-      (c) =>
-        c.name.toLowerCase().includes(cq) ||
-        c.description.toLowerCase().includes(cq)
-    )
-  }, [snapshot, cacheQuery])
-
-  const filteredDevArtifacts = useMemo(() => {
-    const list = devArtifacts ?? []
-    return list.filter((d) => {
-      if (devFilter === 'idle') { return d.idleDays >= 14 }
-      if (devFilter === 'node') { return d.kind.toLowerCase().includes('node') }
-      if (devFilter === 'rust') { return d.kind.toLowerCase().includes('rust') }
-      return true
-    })
-  }, [devArtifacts, devFilter])
-
-  const sortedLargeFiles = useMemo(() => {
-    const classifyLargeKind = (name: string): 'installer' | 'archive' | 'media' | 'other' => {
-      const lower = name.toLowerCase()
-      if (/\.(dmg|pkg|app|iso|exe|msi)$/.test(lower)) { return 'installer' }
-      if (/\.(zip|tar|gz|tgz|7z|rar|bz2|xz)$/.test(lower)) { return 'archive' }
-      if (/\.(mp4|mov|mkv|avi|webm|mp3|wav|flac|png|jpg|jpeg|psd|heic|raw)$/.test(lower)) { return 'media' }
-      return 'other'
-    }
-    const list = (snapshot?.largeFiles ?? []).filter((f) =>
-      largeTypeFilter === 'all' ? true : classifyLargeKind(f.name) === largeTypeFilter
-    )
-    return [...list].sort((a, b) =>
-      largeSort === 'date'
-        ? b.modifiedAt.localeCompare(a.modifiedAt)
-        : b.sizeBytes - a.sizeBytes
-    )
-  }, [snapshot, largeSort, largeTypeFilter])
-
   const selectAllCaches = () => {
-    if (!snapshot) { return }
-    const next: Record<string, boolean> = {}
-    for (const c of snapshot.categories) { next[c.id] = true }
-    setCheckedCats(next)
+    setCheckedCats((prev) => {
+      const next = { ...prev }
+      for (const c of filteredCategories) { next[c.id] = true }
+      return next
+    })
   }
 
   const clearAllCaches = () => {
@@ -526,8 +630,8 @@ export function StorageView({
           >
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'caches'}
+              data-composite-row="true"
+              aria-pressed={tab === 'caches'}
               onClick={() => setTab('caches')}
               className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
                 tab === 'caches' ? 'bg-selected' : ''
@@ -540,8 +644,8 @@ export function StorageView({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'installers'}
+              data-composite-row="true"
+              aria-pressed={tab === 'installers'}
               onClick={() => setTab('installers')}
               className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
                 tab === 'installers' ? 'bg-selected' : ''
@@ -556,8 +660,8 @@ export function StorageView({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'dev'}
+              data-composite-row="true"
+              aria-pressed={tab === 'dev'}
               onClick={() => setTab('dev')}
               className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
                 tab === 'dev' ? 'bg-selected' : ''
@@ -570,8 +674,8 @@ export function StorageView({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'large'}
+              data-composite-row="true"
+              aria-pressed={tab === 'large'}
               onClick={() => setTab('large')}
               className={`px-3 py-1.5 text-left transition-colors hover:bg-hover mg-focus ${
                 tab === 'large' ? 'bg-selected' : ''
@@ -585,9 +689,8 @@ export function StorageView({
             {snapshot?.trashSummary && (
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
-                title="在访达中打开废纸篓"
+                data-composite-row="true"
+                title={IS_MAC ? '在访达中打开废纸篓' : '在资源管理器中打开回收站'}
                 onClick={() => onRevealPath(snapshot.trashSummary?.path ?? '')}
                 onContextMenu={(e) => {
                   const trashPath = snapshot.trashSummary?.path ?? ''
@@ -645,7 +748,7 @@ export function StorageView({
                 {
                   value: 'installers',
                   label: '安装包专清',
-                  count: installerItems ? installedPkgItems.length : undefined,
+                  count: installerItems ? installerItems.length : undefined,
                   icon: <PackageCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
                 },
                 {
@@ -687,19 +790,13 @@ export function StorageView({
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-3.5 py-2">
                   <div className="flex flex-wrap items-center gap-2.5 text-xs text-ink-secondary font-num">
-                    <div className="relative">
-                      <Search
-                        className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                        strokeWidth={1.75}
-                      />
-                      <input
-                        type="text"
-                        value={cacheQuery}
-                        onChange={(e) => setCacheQuery(e.target.value)}
-                        placeholder="筛选缓存项…"
-                        className="h-7 w-40 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-                      />
-                    </div>
+                    <SearchInput
+                      dataViewSearch
+                      value={cacheQuery}
+                      onChange={setCacheQuery}
+                      placeholder="筛选缓存项…"
+                      className="w-44"
+                    />
                     <span>
                       已选{' '}
                       <span className="font-semibold text-ink-primary">
@@ -737,11 +834,45 @@ export function StorageView({
                       }
                     >
                       <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      移入隔离箱 ({formatBytes(selectedCatBytes)})
+                      <span className="font-num">移入隔离箱 ({formatBytes(selectedCatBytes)})</span>
                     </Button>
                   </div>
                 </div>
 
+                {filteredCategories.length === 0 ? (
+                  <EmptyState
+                    icon={<Search className="h-5 w-5" strokeWidth={1.75} />}
+                    title="未找到匹配的缓存项"
+                    description="清空搜索关键词即可查看全部缓存分类。"
+                  />
+                ) : (
+                <>
+                <div className="flex h-7 items-center justify-between border-b border-line bg-chrome px-3.5 text-2xs font-medium text-ink-tertiary select-none">
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="缓存项"
+                      sortKey="name"
+                      activeKey={cacheSort.sortKey}
+                      dir={cacheSort.sortDir}
+                      onSort={cacheSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="安全等级"
+                      sortKey="risk"
+                      activeKey={cacheSort.sortKey}
+                      dir={cacheSort.sortDir}
+                      onSort={cacheSort.toggleSort}
+                    />
+                  </div>
+                  <SortableHeader
+                    label="占用大小"
+                    sortKey="size"
+                    activeKey={cacheSort.sortKey}
+                    dir={cacheSort.sortDir}
+                    align="right"
+                    onSort={cacheSort.toggleSort}
+                  />
+                </div>
                 <div className="divide-y divide-line-hairline">
                   {filteredCategories.map((cat) => {
                     const checked = !!checkedCats[cat.id]
@@ -852,7 +983,7 @@ export function StorageView({
                             <span className="font-num text-sm font-semibold text-ink-primary">
                               {formatBytes(cat.sizeBytes)}
                             </span>
-                            <IconButton label="在访达中显示" onClick={() => onRevealPath(cat.path)}>
+                            <IconButton label={REVEAL_IN_FM_LABEL} onClick={() => onRevealPath(cat.path)}>
                               <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
                             </IconButton>
                             <Button
@@ -867,7 +998,7 @@ export function StorageView({
 
                         {expanded && hasDetails && (
                           <div className="border-t border-line-hairline bg-subtle/50 px-8 py-1.5 divide-y divide-line-hairline">
-                            {cat.entries.slice(0, 15).map((item) => (
+                            {(expandedCatFull[cat.id] ? cat.entries : cat.entries.slice(0, 15)).map((item) => (
                               <div
                                 key={item.path}
                                 onContextMenu={(e) =>
@@ -909,7 +1040,7 @@ export function StorageView({
                                     {formatBytes(item.sizeBytes)}
                                   </span>
                                   <IconButton
-                                    label="在访达中显示"
+                                    label={REVEAL_IN_FM_LABEL}
                                     onClick={() => onRevealPath(item.path)}
                                   >
                                     <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -924,12 +1055,32 @@ export function StorageView({
                                 </div>
                               </div>
                             ))}
+                            {cat.entries.length > 15 && (
+                              <div className="py-1.5 text-center">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setExpandedCatFull((prev) => ({
+                                      ...prev,
+                                      [cat.id]: !prev[cat.id]
+                                    }))
+                                  }
+                                >
+                                  {expandedCatFull[cat.id]
+                                    ? '收起部分子项'
+                                    : `展开其余 ${cat.entries.length - 15} 项`}
+                                </Button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
                     )
                   })}
                 </div>
+                </>
+                )}
               </div>
             ))}
 
@@ -951,26 +1102,18 @@ export function StorageView({
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-3.5 py-2">
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-secondary font-num">
-                    <div className="relative">
-                      <Search
-                        className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                        strokeWidth={1.75}
-                      />
-                      <input
-                        type="text"
-                        data-view-search="true"
-                        value={installerQuery}
-                        onChange={(e) => setInstallerQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape' && installerQuery) {
-                            e.preventDefault()
-                            setInstallerQuery('')
-                          }
-                        }}
-                        placeholder="筛选安装包或软件名…"
-                        className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-                      />
-                    </div>
+                    <SearchInput
+                      dataViewSearch
+                      value={installerQuery}
+                      onChange={setInstallerQuery}
+                      placeholder="筛选安装包或软件名…"
+                      className="w-44"
+                    />
+                    <div
+                      role="tablist"
+                      aria-label="筛选安装包状态"
+                      className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+                    >
                     {(
                       [
                         ['all', '全部', installerItems.length],
@@ -986,17 +1129,18 @@ export function StorageView({
                           role="tab"
                           aria-selected={active}
                           onClick={() => setInstallerFilter(key)}
-                          className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
+                          className={`inline-flex h-6 items-center gap-1 rounded-xs px-2 text-2xs transition-colors mg-focus tabular-nums ${
                             active
-                              ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                              : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                              ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                              : 'text-ink-secondary hover:text-ink-primary'
                           }`}
                         >
                           <span>{label}</span>
-                          <span className="font-num text-2xs text-ink-tertiary">{count}</span>
+                          <span className="font-num text-ink-tertiary">{count}</span>
                         </button>
                       )
                     })}
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -1044,11 +1188,55 @@ export function StorageView({
                       }
                     >
                       <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      移入隔离箱 ({formatBytes(selectedInstallerBytes)})
+                      <span className="font-num">移入隔离箱 ({formatBytes(selectedInstallerBytes)})</span>
                     </Button>
                   </div>
                 </div>
 
+                {filteredInstallers.length === 0 ? (
+                  <EmptyState
+                    icon={<Search className="h-5 w-5" strokeWidth={1.75} />}
+                    title="未找到匹配的安装包"
+                    description="请清空搜索条件或切换筛选状态。"
+                  />
+                ) : (
+                <>
+                <div className="flex h-7 items-center justify-between border-b border-line bg-chrome px-3.5 text-2xs font-medium text-ink-tertiary select-none">
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="安装包"
+                      sortKey="name"
+                      activeKey={installerSort.sortKey}
+                      dir={installerSort.sortDir}
+                      onSort={installerSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="安装状态"
+                      sortKey="installed"
+                      activeKey={installerSort.sortKey}
+                      dir={installerSort.sortDir}
+                      onSort={installerSort.toggleSort}
+                    />
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="修改时间"
+                      sortKey="date"
+                      activeKey={installerSort.sortKey}
+                      dir={installerSort.sortDir}
+                      align="right"
+                      onSort={installerSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="大小"
+                      sortKey="size"
+                      activeKey={installerSort.sortKey}
+                      dir={installerSort.sortDir}
+                      align="right"
+                      onSort={installerSort.toggleSort}
+                    />
+                  </div>
+                </div>
                 <div className="divide-y divide-line-hairline">
                   {filteredInstallers.map((item) => {
                     const checked = !!checkedInstallers[item.id]
@@ -1185,6 +1373,8 @@ export function StorageView({
                     )
                   })}
                 </div>
+                </>
+                )}
               </div>
             ))}
 
@@ -1226,15 +1416,19 @@ export function StorageView({
                     应用程序
                   </Button>
                   {dirSnapshot && (() => {
-                    const segs = dirSnapshot.currentPath.split('/').filter(Boolean)
+                    const isWinPath = /^[a-zA-Z]:[\\/]/.test(dirSnapshot.currentPath)
+                    const sep = isWinPath ? '\\' : '/'
+                    const segs = dirSnapshot.currentPath.split(/[\\/]+/).filter(Boolean)
                     return (
                       <div className="hidden md:flex items-center gap-1 min-w-0 font-mono-code text-2xs text-ink-tertiary">
                         {segs.map((seg, idx) => {
-                          const target = `/${segs.slice(0, idx + 1).join('/')}`
+                          const target = isWinPath
+                            ? segs.slice(0, idx + 1).join(sep)
+                            : `/${segs.slice(0, idx + 1).join('/')}`
                           const isLast = idx === segs.length - 1
                           return (
                             <span key={target} className="inline-flex items-center gap-1">
-                              <span>/</span>
+                              <span>{idx === 0 && isWinPath ? '' : sep}</span>
                               {isLast ? (
                                 <span className="font-medium text-ink-primary truncate max-w-40">
                                   {seg}
@@ -1242,8 +1436,7 @@ export function StorageView({
                               ) : (
                                 <button
                                   type="button"
-                                  role="option"
-                                  aria-selected={false}
+                                  data-composite-row="true"
                                   onClick={() => onInspectDir(target)}
                                   onContextMenu={(e) =>
                                     openContextMenu(e, [
@@ -1321,8 +1514,35 @@ export function StorageView({
                   </div>
 
                   {/* Right: Synchronized Interactive Directory List */}
-                  <div className="lg:col-span-7 divide-y divide-line-hairline max-h-96 overflow-y-auto">
-                    {dirSnapshot.entries.map((entry, idx) => {
+                  <div className="lg:col-span-7 flex flex-col min-w-0">
+                    <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome px-3.5 text-2xs font-medium text-ink-tertiary select-none">
+                      <div className="flex items-center gap-4">
+                        <SortableHeader
+                          label="名称"
+                          sortKey="name"
+                          activeKey={lensSort.sortKey}
+                          dir={lensSort.sortDir}
+                          onSort={lensSort.toggleSort}
+                        />
+                        <SortableHeader
+                          label="类型"
+                          sortKey="kind"
+                          activeKey={lensSort.sortKey}
+                          dir={lensSort.sortDir}
+                          onSort={lensSort.toggleSort}
+                        />
+                      </div>
+                      <SortableHeader
+                        label="占用大小"
+                        sortKey="size"
+                        activeKey={lensSort.sortKey}
+                        dir={lensSort.sortDir}
+                        align="right"
+                        onSort={lensSort.toggleSort}
+                      />
+                    </div>
+                    <div className="mg-scroll-pane divide-y divide-line-hairline max-h-96">
+                    {sortedLensEntries.map((entry, idx) => {
                       const isHighlighted = hoveredLensPath === entry.path
                       return (
                         <div
@@ -1437,7 +1657,7 @@ export function StorageView({
                               {formatBytes(entry.sizeBytes)}
                             </span>
                             <IconButton
-                              label="在访达中显示"
+                              label={REVEAL_IN_FM_LABEL}
                               onClick={() => onRevealPath(entry.path)}
                             >
                               <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1455,13 +1675,14 @@ export function StorageView({
                         </div>
                       )
                     })}
+                    </div>
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* Tab 3: Dormant Developer Artifacts Cleaner (node_modules / Rust target / venv / build) */}
+          {/* Tab 4: Dormant Developer Artifacts Cleaner (node_modules / Rust target / venv / build) */}
           {tab === 'dev' && (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-3.5 py-2">
@@ -1470,8 +1691,13 @@ export function StorageView({
                     type="text"
                     value={customDevRoot}
                     onChange={(e) => setCustomDevRoot(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !loadingDev) {
+                        onScanDevArtifacts(customDevRoot || undefined)
+                      }
+                    }}
                     placeholder="留空扫描常见代码目录，或输入路径…"
-                    className="h-7 w-60 rounded-sm border border-line bg-window px-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus font-mono-code"
+                    className="h-7 w-60 rounded-sm border border-line bg-input px-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus font-mono-code"
                   />
                   <Button
                     size="sm"
@@ -1481,6 +1707,11 @@ export function StorageView({
                   >
                     扫描
                   </Button>
+                  <div
+                    role="tablist"
+                    aria-label="筛选开发依赖类型"
+                    className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+                  >
                   {(
                     [
                       ['all', '全部'],
@@ -1495,15 +1726,16 @@ export function StorageView({
                       role="tab"
                       aria-selected={devFilter === key}
                       onClick={() => setDevFilter(key)}
-                      className={`inline-flex h-7 items-center rounded-sm border px-2 text-2xs transition-colors mg-focus ${
+                      className={`inline-flex h-6 items-center rounded-xs px-2 text-2xs transition-colors mg-focus ${
                         devFilter === key
-                          ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                          : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                          ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                          : 'text-ink-secondary hover:text-ink-primary'
                       }`}
                     >
                       {label}
                     </button>
                   ))}
+                  </div>
                   {filteredDevArtifacts.length > 0 && (
                     <Button size="sm" variant="ghost" onClick={toggleAllDev}>
                       全选当前
@@ -1544,7 +1776,50 @@ export function StorageView({
                   title="未发现超过 5 MB 的开发依赖目录"
                   description="你可以在上方输入你的代码工作区路径（如 ~/Work）定向扫描 node_modules、target 和 .venv。"
                 />
+              ) : filteredDevArtifacts.length === 0 ? (
+                <EmptyState
+                  icon={<Search className="h-5 w-5" strokeWidth={1.75} />}
+                  title="当前筛选条件下没有开发依赖目录"
+                  description="请切换回「全部」查看其余扫描结果。"
+                />
               ) : (
+                <>
+                <div className="flex h-7 items-center justify-between border-b border-line bg-chrome px-3.5 text-2xs font-medium text-ink-tertiary select-none">
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="项目 / 路径"
+                      sortKey="name"
+                      activeKey={devSort.sortKey}
+                      dir={devSort.sortDir}
+                      onSort={devSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="类型"
+                      sortKey="kind"
+                      activeKey={devSort.sortKey}
+                      dir={devSort.sortDir}
+                      onSort={devSort.toggleSort}
+                    />
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="闲置天数"
+                      sortKey="idle"
+                      activeKey={devSort.sortKey}
+                      dir={devSort.sortDir}
+                      align="right"
+                      onSort={devSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="占用大小"
+                      sortKey="size"
+                      activeKey={devSort.sortKey}
+                      dir={devSort.sortDir}
+                      align="right"
+                      onSort={devSort.toggleSort}
+                    />
+                  </div>
+                </div>
                 <div className="divide-y divide-line-hairline">
                   {filteredDevArtifacts.map((item) => {
                     const checked = !!checkedDev[item.id]
@@ -1632,7 +1907,7 @@ export function StorageView({
                           <span className="font-num text-xs font-semibold text-ink-primary">
                             {formatBytes(item.sizeBytes)}
                           </span>
-                          <IconButton label="在访达中显示" onClick={() => onRevealPath(item.path)}>
+                          <IconButton label={REVEAL_IN_FM_LABEL} onClick={() => onRevealPath(item.path)}>
                             <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
                           </IconButton>
                           <IconButton
@@ -1656,11 +1931,12 @@ export function StorageView({
                     )
                   })}
                 </div>
+                </>
               )}
             </div>
           )}
 
-          {/* Tab 4: Large Files & Exact Duplicate Finder */}
+          {/* Tab 5: Large Files & Exact Duplicate Finder */}
           {tab === 'large' && (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-hairline bg-chrome px-3.5 py-2">
@@ -1668,7 +1944,7 @@ export function StorageView({
                   <div
                     role="tablist"
                     aria-label="切换大文件与重复文件"
-                    className="inline-flex items-center rounded-sm border border-line bg-window p-0.5 text-xs"
+                    className="inline-flex items-center rounded-sm border border-line bg-segTrack p-0.5 text-xs"
                   >
                     <button
                       type="button"
@@ -1677,7 +1953,7 @@ export function StorageView({
                       onClick={() => setLargeSubMode('large')}
                       className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
                         largeSubMode === 'large'
-                          ? 'bg-selected text-ink-primary'
+                          ? 'bg-segActive text-ink-primary shadow-sm'
                           : 'text-ink-tertiary hover:text-ink-primary'
                       }`}
                     >
@@ -1693,7 +1969,7 @@ export function StorageView({
                       }}
                       className={`rounded-xs px-2.5 py-1 font-medium transition-colors mg-focus ${
                         largeSubMode === 'duplicates'
-                          ? 'bg-selected text-ink-primary'
+                          ? 'bg-segActive text-ink-primary shadow-sm'
                           : 'text-ink-tertiary hover:text-ink-primary'
                       }`}
                     >
@@ -1731,11 +2007,27 @@ export function StorageView({
                         ariaLabel="选择大文件排序方式"
                         value={largeSort}
                         options={[
-                          { value: 'size', label: '按体积 ↓' },
-                          { value: 'date', label: '按修改时间 ↓' }
+                          { value: 'size', label: '按体积' },
+                          { value: 'date', label: '按修改时间' }
                         ]}
-                        onChange={setLargeSort}
+                        onChange={(k) => largeSortState.setSort(k)}
                       />
+                      <IconButton
+                        surface="subtle"
+                        label={largeSortState.sortDir === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+                        onClick={largeSortState.toggleDir}
+                      >
+                        {largeSortState.sortDir === 'asc' ? (
+                          <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        ) : (
+                          <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        )}
+                      </IconButton>
+                      <div
+                        role="tablist"
+                        aria-label="筛选文件类型"
+                        className="inline-flex h-7 items-center rounded-sm border border-line bg-segTrack p-0.5"
+                      >
                       {(
                         [
                           ['all', '全部'],
@@ -1751,15 +2043,16 @@ export function StorageView({
                           role="tab"
                           aria-selected={largeTypeFilter === k}
                           onClick={() => setLargeTypeFilter(k)}
-                          className={`inline-flex h-7 items-center rounded-sm border px-2 text-2xs transition-colors mg-focus ${
+                          className={`inline-flex h-6 items-center rounded-xs px-2 text-2xs transition-colors mg-focus ${
                             largeTypeFilter === k
-                              ? 'border-ink-primary bg-selected font-medium text-ink-primary'
-                              : 'border-line bg-window text-ink-secondary hover:bg-hover'
+                              ? 'bg-segActive font-medium text-ink-primary shadow-sm'
+                              : 'text-ink-secondary hover:text-ink-primary'
                           }`}
                         >
                           {label}
                         </button>
                       ))}
+                      </div>
                       {sortedLargeFiles.length > 0 && (
                         <Button size="sm" variant="ghost" onClick={toggleAllLarge}>
                           全选
@@ -1823,7 +2116,41 @@ export function StorageView({
                     title={`当前目录没有超过 ${minLargeMb} MB 的大文件`}
                     description="可调小体积阈值或切换至「全部用户目录」继续排查。"
                   />
+                ) : sortedLargeFiles.length === 0 ? (
+                  <EmptyState
+                    icon={<Search className="h-5 w-5" strokeWidth={1.75} />}
+                    title="当前文件类型下没有匹配的大文件"
+                    description="请切换回「全部」查看其余大文件。"
+                  />
                 ) : (
+                  <>
+                  <div className="flex h-7 items-center justify-between border-b border-line bg-chrome px-3.5 text-2xs font-medium text-ink-tertiary select-none">
+                    <SortableHeader
+                      label="文件名"
+                      sortKey="name"
+                      activeKey={largeSortState.sortKey}
+                      dir={largeSortState.sortDir}
+                      onSort={largeSortState.toggleSort}
+                    />
+                    <div className="flex items-center gap-4">
+                      <SortableHeader
+                        label="修改时间"
+                        sortKey="date"
+                        activeKey={largeSortState.sortKey}
+                        dir={largeSortState.sortDir}
+                        align="right"
+                        onSort={largeSortState.toggleSort}
+                      />
+                      <SortableHeader
+                        label="大小"
+                        sortKey="size"
+                        activeKey={largeSortState.sortKey}
+                        dir={largeSortState.sortDir}
+                        align="right"
+                        onSort={largeSortState.toggleSort}
+                      />
+                    </div>
+                  </div>
                   <div className="divide-y divide-line-hairline">
                     {sortedLargeFiles.map((file) => {
                       const checked = !!checkedLarge[file.path]
@@ -1867,7 +2194,7 @@ export function StorageView({
                               }
                             ])
                           }
-                          className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-hover transition-colors"
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-hover transition-colors"
                         >
                           <div className="flex items-start gap-3 min-w-0 flex-1">
                             <input
@@ -1899,7 +2226,7 @@ export function StorageView({
                               {formatBytes(file.sizeBytes)}
                             </span>
                             <IconButton
-                              label="在访达中显示"
+                              label={REVEAL_IN_FM_LABEL}
                               onClick={() => onRevealPath(file.path)}
                             >
                               <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1916,6 +2243,7 @@ export function StorageView({
                       )
                     })}
                   </div>
+                  </>
                 )
               ) : loadingDup ? (
                 <div className="p-4 space-y-2">
@@ -1930,8 +2258,35 @@ export function StorageView({
                   description={`已核对 ${duplicateSnap?.scannedFiles ?? 0} 个文件，没有重复占用的冗余副本。`}
                 />
               ) : (
+                <>
+                <div className="flex h-7 items-center justify-between border-b border-line bg-chrome px-3.5 text-2xs font-medium text-ink-tertiary select-none">
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="文件组"
+                      sortKey="name"
+                      activeKey={dupSort.sortKey}
+                      dir={dupSort.sortDir}
+                      onSort={dupSort.toggleSort}
+                    />
+                    <SortableHeader
+                      label="份数"
+                      sortKey="count"
+                      activeKey={dupSort.sortKey}
+                      dir={dupSort.sortDir}
+                      onSort={dupSort.toggleSort}
+                    />
+                  </div>
+                  <SortableHeader
+                    label="可释放空间"
+                    sortKey="reclaimable"
+                    activeKey={dupSort.sortKey}
+                    dir={dupSort.sortDir}
+                    align="right"
+                    onSort={dupSort.toggleSort}
+                  />
+                </div>
                 <div className="divide-y divide-line">
-                  {duplicateSnap.groups.map((grp) => {
+                  {sortedDuplicateGroups.map((grp) => {
                     const dupPaths = grp.files.slice(1).map((f) => f.path)
                     return (
                       <div key={grp.sha256} className="px-4 py-3 space-y-2">
@@ -2085,7 +2440,7 @@ export function StorageView({
                                 </div>
                               </div>
                               <IconButton
-                                label="在访达中显示"
+                                label={REVEAL_IN_FM_LABEL}
                                 onClick={() => onRevealPath(member.path)}
                               >
                                 <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -2097,6 +2452,7 @@ export function StorageView({
                     )
                   })}
                 </div>
+                </>
               )}
             </div>
           )}

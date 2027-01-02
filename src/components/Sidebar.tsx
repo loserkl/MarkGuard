@@ -435,7 +435,7 @@ export function Sidebar({
 
   return (
     <aside
-      className={`flex shrink-0 flex-col overflow-hidden border-r border-line bg-sidebar select-none z-sidebar transition-[width] duration-200 ${
+      className={`flex shrink-0 flex-col overflow-hidden border-r border-line mg-sidebar-chrome select-none z-sidebar transition-[width] duration-200 ${
         railCollapsed ? 'w-12' : 'w-40'
       }`}
     >

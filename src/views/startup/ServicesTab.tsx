@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  ArrowUpDown,
+  ArrowDown,
+  ArrowUp,
   CheckSquare,
   Copy,
   FolderOpen,
@@ -12,7 +13,6 @@ import {
   PowerOff,
   RefreshCw,
   RotateCw,
-  Search,
   ShieldAlert,
   Square,
   Trash2,
@@ -45,6 +45,7 @@ import { DropdownSelect } from '../../ui/DropdownSelect'
 import { EmptyState } from '../../ui/EmptyState'
 import { IconButton } from '../../ui/IconButton'
 import { SectionHeader } from '../../ui/SectionHeader'
+import { SearchInput, SortableHeader, useTableSort } from '../../ui/TableKit'
 import { ServiceDrawer, type ServiceDrawerTab } from './ServiceDrawer'
 import { ServiceRow } from './ServiceRow'
 import {
@@ -55,8 +56,7 @@ import {
   matchesServiceQuery,
   type ServiceFilter,
   type ServiceGroupMode,
-  type ServiceSortKey,
-  type SortDir
+  type ServiceSortKey
 } from './serviceUtils'
 
 interface ServicesTabProps {
@@ -133,8 +133,15 @@ export function ServicesTab({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<ServiceFilter>('all')
   const [groupMode, setGroupMode] = useState<ServiceGroupMode>('status')
-  const [sortKey, setSortKey] = useState<ServiceSortKey>('state')
-  const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const serviceSort = useTableSort<ServiceSortKey>({
+    defaultKey: 'state',
+    defaultDir: 'asc',
+    defaultDirs: { state: 'asc', name: 'asc', port: 'asc', pid: 'asc' },
+    persistKey: 'startup.serviceSort',
+    validKeys: ['state', 'name', 'port', 'pid']
+  })
+  const sortKey = serviceSort.sortKey
+  const sortDir = serviceSort.sortDir
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [drawerTab, setDrawerTab] = useState<ServiceDrawerTab>('overview')
@@ -166,6 +173,8 @@ export function ServicesTab({
   const [loginItems, setLoginItems] = useState<LoginItemEntry[]>([])
   const [loadingLoginItems, setLoadingLoginItems] = useState(false)
   const [loginItemsError, setLoginItemsError] = useState<string | null>(null)
+  const [confirmRemoveLoginItem, setConfirmRemoveLoginItem] = useState<string | null>(null)
+  const [removingLoginBusy, setRemovingLoginBusy] = useState(false)
 
   const loadLoginItemsOnDemand = async () => {
     setLoadingLoginItems(true)
@@ -181,12 +190,16 @@ export function ServicesTab({
   }
 
   const handleRemoveLoginItem = async (name: string) => {
+    setRemovingLoginBusy(true)
     try {
       await guardApi.removeLoginItem(name)
       onNotify('ok', `已从登录项中移除「${name}」`)
+      setConfirmRemoveLoginItem(null)
       await loadLoginItemsOnDemand()
     } catch (err) {
       onNotify('danger', extractErrorMessage(err))
+    } finally {
+      setRemovingLoginBusy(false)
     }
   }
 
@@ -195,6 +208,9 @@ export function ServicesTab({
       setFilter(initialFilter)
     }
     if (initialServiceId) {
+      if (loading || services.length === 0) {
+        return
+      }
       setQuery('')
       setSelectedId(initialServiceId)
       const target = services.find((s) => s.id === initialServiceId)
@@ -205,7 +221,7 @@ export function ServicesTab({
     if (initialFilter || initialServiceId) {
       onClearInitialFocus?.()
     }
-  }, [initialFilter, initialServiceId, services, onClearInitialFocus])
+  }, [initialFilter, initialServiceId, loading, services, onClearInitialFocus])
 
   const pinnedSet = useMemo(() => new Set(pinnedServiceIds), [pinnedServiceIds])
   const timerMap = useMemo(() => {
@@ -238,23 +254,20 @@ export function ServicesTab({
   )
 
   const activeService = useMemo(() => {
-    if (!selectedId) { return visibleFlat[0] ?? null }
-    return (
-      visibleFlat.find((s) => s.id === selectedId) ??
-      services.find((s) => s.id === selectedId) ??
-      visibleFlat[0] ??
-      null
-    )
-  }, [selectedId, visibleFlat, services])
+    if (visibleFlat.length === 0) { return null }
+    if (!selectedId) { return visibleFlat[0] }
+    return visibleFlat.find((s) => s.id === selectedId) ?? visibleFlat[0]
+  }, [selectedId, visibleFlat])
 
   const activeIndex = useMemo(
     () => (activeService ? visibleFlat.findIndex((s) => s.id === activeService.id) : -1),
     [activeService, visibleFlat]
   )
 
+  const filteredIdSet = useMemo(() => new Set(filtered.map((s) => s.id)), [filtered])
   const selectedBatchIds = useMemo(
-    () => Object.entries(checkedIds).filter(([, v]) => v).map(([k]) => k),
-    [checkedIds]
+    () => Object.entries(checkedIds).filter(([k, v]) => v && filteredIdSet.has(k)).map(([k]) => k),
+    [checkedIds, filteredIdSet]
   )
 
   useListKeyboardNav({
@@ -361,8 +374,20 @@ export function ServicesTab({
   }
 
   const handleRunGroup = async (group: ServiceGroup, action: 'start' | 'stop') => {
-    // Pass group.serviceIds in definition order; backend reverses automatically on Stop
-    await onRunBatchAction([...group.serviceIds], action)
+    if (batchBusy) { return }
+    const validIds = group.serviceIds.filter((id) => {
+      const svc = services.find((s) => s.id === id)
+      return !!svc && !svc.isProtected
+    })
+    if (validIds.length === 0) {
+      onNotify('info', `服务组「${group.name}」中没有可操作的非受保护服务`)
+      return
+    }
+    if (action === 'stop') {
+      setConfirmBatch({ action: 'stop', ids: validIds })
+      return
+    }
+    await handleRunBatch(validIds, action)
   }
 
   const handleRunBatch = async (ids: string[], action: ServiceAction) => {
@@ -388,41 +413,17 @@ export function ServicesTab({
         {/* Toolbar row 1: search + sort + group mode + refresh */}
         <div className="shrink-0 space-y-1.5 border-b border-line-hairline bg-chrome px-3 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="relative min-w-44 flex-1">
-              <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-tertiary"
-                strokeWidth={1.75}
-              />
-              <input
-                type="text"
-                data-view-search="true"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && query) {
-                    e.preventDefault()
-                    setQuery('')
-                  }
-                }}
-                placeholder="搜索服务名、标签、端口 (:6379)、PID…"
-                className="h-7 w-full rounded-sm border border-line bg-window pl-8 pr-7 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-              />
-              {query && (
-                <button
-                  type="button"
-                  data-composite-row="true"
-                  aria-label="清空搜索"
-                  onClick={() => setQuery('')}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-tertiary hover:text-ink-primary"
-                >
-                  <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </button>
-              )}
-            </div>
+            <SearchInput
+              dataViewSearch
+              value={query}
+              onChange={setQuery}
+              placeholder="搜索服务名、标签、端口 (:6379)、PID…"
+              className="min-w-44 flex-1"
+            />
 
             <DropdownSelect
               value={sortKey}
-              onChange={(v) => setSortKey(v as ServiceSortKey)}
+              onChange={(v) => serviceSort.setSort(v as ServiceSortKey)}
               ariaLabel="排序方式"
               options={[
                 { value: 'state', label: '按运行状态' },
@@ -435,9 +436,13 @@ export function ServicesTab({
             <IconButton
               label={sortDir === 'asc' ? '当前正序，点击反转' : '当前倒序，点击反转'}
               surface="subtle"
-              onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+              onClick={serviceSort.toggleDir}
             >
-              <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {sortDir === 'asc' ? (
+                <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+              ) : (
+                <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+              )}
             </IconButton>
 
             <Button
@@ -565,7 +570,7 @@ export function ServicesTab({
                             label: '从登录项中移除',
                             icon: <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />,
                             tone: 'danger',
-                            onSelect: () => void handleRemoveLoginItem(li.name)
+                            onSelect: () => setConfirmRemoveLoginItem(li.name)
                           }
                         ])
                       }
@@ -585,7 +590,7 @@ export function ServicesTab({
                       <IconButton
                         label={`移除登录项 ${li.name}`}
                         tone="danger"
-                        onClick={() => void handleRemoveLoginItem(li.name)}
+                        onClick={() => setConfirmRemoveLoginItem(li.name)}
                       >
                         <Trash2 className="h-3 w-3" strokeWidth={1.75} />
                       </IconButton>
@@ -806,6 +811,10 @@ export function ServicesTab({
                     onChange={(e) => setNewGroupName(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') { handleCreateGroupFromSelection() }
+                      else if (e.key === 'Escape') {
+                        setGroupCreatorOpen(false)
+                        setNewGroupName('')
+                      }
                     }}
                     placeholder="输入服务组名称（例如：本地开发栈）"
                     className="h-7 flex-1 rounded-sm border border-line bg-window px-2 text-xs text-ink-primary mg-focus"
@@ -819,12 +828,48 @@ export function ServicesTab({
           )}
         </div>
 
+        {/* Sortable table column header */}
+        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+          <div className="flex items-center gap-3 min-w-0">
+            <SortableHeader
+              label="服务名称"
+              sortKey="name"
+              activeKey={sortKey}
+              dir={sortDir}
+              onSort={serviceSort.toggleSort}
+            />
+            <SortableHeader
+              label="运行状态"
+              sortKey="state"
+              activeKey={sortKey}
+              dir={sortDir}
+              onSort={serviceSort.toggleSort}
+            />
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            <SortableHeader
+              label="端口"
+              sortKey="port"
+              activeKey={sortKey}
+              dir={sortDir}
+              onSort={serviceSort.toggleSort}
+            />
+            <SortableHeader
+              label="PID"
+              sortKey="pid"
+              activeKey={sortKey}
+              dir={sortDir}
+              onSort={serviceSort.toggleSort}
+            />
+          </div>
+        </div>
+
         {/* Service list */}
         <div className="mg-scroll-pane flex-1">
           {loading && services.length === 0 ? (
             <div className="space-y-2 p-4">
               {[0, 1, 2, 3, 4, 5].map((idx) => (
-                <div key={idx} className="h-10 animate-pulse rounded-sm bg-hover" />
+                <div key={idx} className="mg-skeleton h-10 w-full" />
               ))}
               <div className="pt-2 text-center text-xs text-ink-tertiary">
                 正在扫描后台服务、守护进程与开机自启配置…
@@ -1038,7 +1083,7 @@ export function ServicesTab({
       </section>
 
       {/* Right detail drawer */}
-      <aside className="mg-inspector-deck flex w-96 shrink-0 flex-col">
+      <aside className="mg-inspector-deck flex w-80 shrink-0 flex-col">
         <ServiceDrawer
           service={activeService}
           activeTab={drawerTab}
@@ -1228,6 +1273,22 @@ export function ServicesTab({
           }
         }}
         onCancel={() => setConfirmNetTarget(null)}
+      />
+
+      {/* Confirm Login Item Removal */}
+      <ConfirmDialog
+        open={!!confirmRemoveLoginItem}
+        title={`确认移除登录项 · ${confirmRemoveLoginItem ?? ''}`}
+        description="将从系统登录项列表中移除该条目（不会删除应用程序本体），后续可在系统设置中重新添加。"
+        confirmLabel="移除登录项"
+        danger
+        busy={removingLoginBusy}
+        onConfirm={() => {
+          if (confirmRemoveLoginItem) {
+            void handleRemoveLoginItem(confirmRemoveLoginItem)
+          }
+        }}
+        onCancel={() => setConfirmRemoveLoginItem(null)}
       />
     </div>
   )

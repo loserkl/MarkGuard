@@ -280,13 +280,20 @@ export function sortServicesList(
       case 'name':
         cmp = a.displayName.localeCompare(b.displayName, 'zh-Hans-CN', { sensitivity: 'base' })
         break
-      case 'pid':
-        cmp = (a.pid ?? Number.MAX_SAFE_INTEGER) - (b.pid ?? Number.MAX_SAFE_INTEGER)
+      case 'pid': {
+        const aMissing = a.pid === null || a.pid === undefined
+        const bMissing = b.pid === null || b.pid === undefined
+        if (aMissing !== bMissing) { return aMissing ? 1 : -1 }
+        cmp = (a.pid ?? 0) - (b.pid ?? 0)
         break
+      }
       case 'port': {
-        const aPort = a.listeningPorts[0] ?? Number.MAX_SAFE_INTEGER
-        const bPort = b.listeningPorts[0] ?? Number.MAX_SAFE_INTEGER
-        cmp = aPort - bPort
+        const aPort = a.listeningPorts[0]
+        const bPort = b.listeningPorts[0]
+        const aMissing = aPort === undefined
+        const bMissing = bPort === undefined
+        if (aMissing !== bMissing) { return aMissing ? 1 : -1 }
+        cmp = (aPort ?? 0) - (bPort ?? 0)
         break
       }
       case 'state':

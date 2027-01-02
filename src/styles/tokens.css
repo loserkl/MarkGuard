@@ -9,28 +9,34 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* 4-Tier Porcelain Depth Hierarchy (aligned with MavltBackup Studio Light) */
-  --bg-shell: #e8ecf3;
-  --bg-sidebar: #edf0f5;
-  --bg-stage: #edf0f5;
-  --bg-window: #fcfcfd;
-  --bg-inspector: #f5f7fb;
-  --bg-chrome: #f5f7fb;
-  --bg-elevated: #fcfcfd;
-  --bg-stone: #eff2f7;
-  --bg-putty: #e4e8f0;
-  --bg-subtle: #eff2f7;
+  /* 4-Tier Frosted Porcelain Depth Hierarchy */
+  --bg-shell: #f5f7fa;
+  --bg-sidebar: #f8f9fc;
+  --bg-stage: #f7f8fb;
+  --bg-window: #ffffff;
+  --bg-inspector: rgba(250, 251, 254, 0.86);
+  --bg-chrome: rgba(250, 251, 254, 0.78);
+  --bg-elevated: rgba(255, 255, 255, 0.82);
+  --bg-stone: #f4f6f9;
+  --bg-putty: #eaeef4;
+  --bg-subtle: #f3f5f8;
   --bg-hover: rgba(15, 23, 42, 0.042);
   --bg-selected: rgba(37, 99, 235, 0.085);
-  --bg-nav-active: #fcfcfd;
-  --bg-seg-track: #edf0f5;
-  --bg-seg-active: #fcfcfd;
-  --bg-input: #ffffff;
-  --bg-popover: rgba(252, 252, 253, 0.96);
+  --bg-nav-active: rgba(255, 255, 255, 0.94);
+  --bg-seg-track: rgba(241, 244, 249, 0.82);
+  --bg-seg-active: #ffffff;
+  --bg-input: rgba(255, 255, 255, 0.9);
+  --bg-popover: rgba(255, 255, 255, 0.84);
 
-  /* Ambient Stage Halo & Plate Gradients */
-  --ambient-stage: none;
-  --hero-plate-bg: linear-gradient(180deg, #fcfcfd 0%, #f8fafc 100%);
+  /* Ambient Frosted Stage Halo, Micro-Grain & Plate Gradients */
+  --frost-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.028'/%3E%3C/svg%3E");
+  --ambient-stage:
+    radial-gradient(62% 52% at 12% 0%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0) 70%),
+    radial-gradient(48% 44% at 88% 4%, rgba(219, 234, 254, 0.44) 0%, rgba(219, 234, 254, 0) 72%),
+    radial-gradient(54% 46% at 52% 100%, rgba(232, 238, 255, 0.36) 0%, rgba(232, 238, 255, 0) 74%),
+    linear-gradient(180deg, #fafbfe 0%, #f6f7fb 52%, #f9fafc 100%);
+  --sidebar-frost-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(248, 250, 253, 0.84) 100%);
+  --hero-plate-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(249, 250, 253, 0.82) 100%);
   --btn-primary-bg: linear-gradient(180deg, #222631 0%, #14171f 100%);
   --btn-accent-bg: linear-gradient(180deg, #2f6ef0 0%, #2563eb 100%);
   --backdrop-scrim: rgba(15, 23, 42, 0.28);
@@ -58,9 +64,9 @@
 
   /* Razor-Fine Optical Hairlines */
   --line-hairline: rgba(15, 23, 42, 0.055);
-  --line-default: rgba(15, 23, 42, 0.095);
+  --line-default: rgba(15, 23, 42, 0.082);
   --line-strong: rgba(15, 23, 42, 0.165);
-  --card-border-subtle: rgba(15, 23, 42, 0.075);
+  --card-border-subtle: rgba(15, 23, 42, 0.065);
 
   /* Crisp Editorial Typography */
   --ink-primary: #14171f;
@@ -148,9 +154,9 @@
   --bg-sidebar: #0e1117;
   --bg-stage: #12151c;
   --bg-window: #181c25;
-  --bg-inspector: #151922;
-  --bg-chrome: #151922;
-  --bg-elevated: #181c25;
+  --bg-inspector: rgba(21, 25, 34, 0.84);
+  --bg-chrome: rgba(21, 25, 34, 0.78);
+  --bg-elevated: rgba(24, 28, 37, 0.82);
   --bg-stone: #1e232f;
   --bg-putty: #252c3b;
   --bg-subtle: #1e232f;
@@ -160,10 +166,16 @@
   --bg-seg-track: #10141d;
   --bg-seg-active: #242c3e;
   --bg-input: #131720;
-  --bg-popover: rgba(27, 32, 43, 0.96);
+  --bg-popover: rgba(27, 32, 43, 0.84);
 
-  /* Subtle Atmospheric Glow & Plate Gradients */
-  --ambient-stage: none;
+  /* Subtle Atmospheric Frosted Glow, Micro-Grain & Plate Gradients */
+  --frost-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
+  --ambient-stage:
+    radial-gradient(60% 48% at 14% 0%, rgba(96, 165, 250, 0.08) 0%, rgba(96, 165, 250, 0) 70%),
+    radial-gradient(48% 42% at 86% 6%, rgba(129, 140, 248, 0.06) 0%, rgba(129, 140, 248, 0) 72%),
+    radial-gradient(52% 46% at 50% 100%, rgba(56, 189, 248, 0.04) 0%, rgba(56, 189, 248, 0) 74%),
+    linear-gradient(180deg, #131720 0%, #10141c 100%);
+  --sidebar-frost-bg: linear-gradient(180deg, rgba(20, 24, 34, 0.92) 0%, rgba(14, 17, 23, 0.86) 100%);
   --hero-plate-bg: linear-gradient(180deg, #1b2230 0%, #161b26 100%);
   --btn-primary-bg: linear-gradient(180deg, #4b8df8 0%, #2f73e8 100%);
   --btn-accent-bg: linear-gradient(180deg, #4b8df8 0%, #2f73e8 100%);

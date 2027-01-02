@@ -32,10 +32,23 @@ export function SectionHeader({
   return (
     <div
       data-composite-row="true"
+      role={onToggle ? 'button' : undefined}
+      tabIndex={onToggle ? 0 : undefined}
+      aria-expanded={onToggle ? !collapsed : undefined}
       onClick={onToggle}
+      onKeyDown={
+        onToggle
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onToggle()
+              }
+            }
+          : undefined
+      }
       onContextMenu={onContextMenu}
-      className={`flex h-7 items-center justify-between gap-2 border-b border-line-hairline bg-stage/90 px-3.5 select-none ${
-        onToggle ? 'cursor-pointer hover:bg-hover transition-colors' : ''
+      className={`flex h-7 items-center justify-between gap-2 border-b border-line-hairline bg-stage/90 px-3 select-none ${
+        onToggle ? 'cursor-pointer hover:bg-hover transition-colors mg-focus' : ''
       }`}
     >
       <div className="flex items-center gap-2 min-w-0">

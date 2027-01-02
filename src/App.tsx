@@ -1592,6 +1592,7 @@ export function App() {
     } else if (view === 'startup') {
       void loadInstalledApps()
       void loadStartup()
+      void loadResidues()
       void loadServices(true)
       void loadServiceTimers()
       void loadFirewallApps()
@@ -1845,8 +1846,8 @@ export function App() {
             </div>
           </header>
 
-          <main className="min-h-0 flex-1 overflow-hidden bg-stage">
-            <Suspense fallback={<div className="h-full w-full bg-stage" />}>
+          <main className="min-h-0 flex-1 overflow-hidden mg-stage-canvas">
+            <Suspense fallback={<div className="h-full w-full mg-stage-canvas" />}>
             {view === 'overview' && (
               <OverviewView
                 overview={overview}

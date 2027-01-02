@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BatteryCharging,
   BatteryFull,
@@ -37,6 +37,13 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { EmptyState } from '../ui/EmptyState'
 import { Switch } from '../ui/Switch'
+import {
+  compareStrings,
+  parseDurationToSeconds,
+  SortableHeader,
+  TablePagination,
+  useTableSort
+} from '../ui/TableKit'
 
 interface PowerPoint {
   label: string
@@ -111,6 +118,40 @@ export function BatteryView({
     serviceId?: string | null
   } | null>(null)
   const [busyStop, setBusyStop] = useState(false)
+  const tableCardRef = useRef<HTMLDivElement | null>(null)
+  const [pageSize, setPageSize] = useState(6)
+  const [cpuPage, setCpuPage] = useState(1)
+  const [sleepPage, setSleepPage] = useState(1)
+  const cpuSort = useTableSort<'name' | 'memory' | 'cpu'>({
+    defaultKey: 'cpu',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', memory: 'desc', cpu: 'desc' },
+    persistKey: 'battery.cpuSort',
+    validKeys: ['name', 'memory', 'cpu']
+  })
+  const sleepSort = useTableSort<'process' | 'pid' | 'type' | 'duration'>({
+    defaultKey: 'duration',
+    defaultDir: 'desc',
+    defaultDirs: { process: 'asc', pid: 'asc', type: 'asc', duration: 'desc' },
+    persistKey: 'battery.sleepSort',
+    validKeys: ['process', 'pid', 'type', 'duration']
+  })
+
+  useEffect(() => {
+    const el = tableCardRef.current
+    if (!el) return
+    const updateSize = () => {
+      // Card header (37px) + table header (28px) + pagination footer (32px) + borders (3px) = 100px
+      const bodyHeight = el.clientHeight - 100
+      const next = Math.max(4, Math.floor(bodyHeight / 40))
+      setPageSize((prev) => (prev === next ? prev : next))
+    }
+    updateSize()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(updateSize)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const copyBatteryHealthReport = () => {
     if (!snapshot) { return }
@@ -177,17 +218,57 @@ export function BatteryView({
     }
   }
 
-  const topCpuApps = useMemo(
-    () =>
-      [...topAppGroups]
-        .sort((a, b) => b.totalCpuPercent - a.totalCpuPercent)
-        .filter((g) => g.totalCpuPercent >= 0.5)
-        .slice(0, 5),
-    [topAppGroups]
-  )
+  const topCpuApps = useMemo(() => {
+    const sign = cpuSort.sortDir === 'asc' ? 1 : -1
+    return [...topAppGroups]
+      .filter((g) => g.totalCpuPercent >= 0.5)
+      .sort((a, b) => {
+        let cmp = 0
+        if (cpuSort.sortKey === 'name') {
+          cmp = compareStrings(a.displayName, b.displayName)
+        } else if (cpuSort.sortKey === 'memory') {
+          cmp = a.totalMemoryBytes - b.totalMemoryBytes
+        } else {
+          cmp = a.totalCpuPercent - b.totalCpuPercent
+        }
+        return cmp !== 0 ? cmp * sign : compareStrings(a.displayName, b.displayName)
+      })
+  }, [topAppGroups, cpuSort.sortKey, cpuSort.sortDir])
   const maxCpu = useMemo(
     () => Math.max(10, ...topCpuApps.map((a) => a.totalCpuPercent)),
     [topCpuApps]
+  )
+
+  const sleepAssertions = useMemo(() => {
+    const raw = snapshot?.sleepAssertions ?? []
+    const sign = sleepSort.sortDir === 'asc' ? 1 : -1
+    return [...raw].sort((a, b) => {
+      let cmp = 0
+      if (sleepSort.sortKey === 'process') {
+        cmp = compareStrings(a.processName, b.processName)
+      } else if (sleepSort.sortKey === 'pid') {
+        cmp = a.pid - b.pid
+      } else if (sleepSort.sortKey === 'type') {
+        cmp = compareStrings(a.assertionType, b.assertionType)
+      } else {
+        cmp = parseDurationToSeconds(a.duration) - parseDurationToSeconds(b.duration)
+      }
+      return cmp !== 0 ? cmp * sign : a.pid - b.pid
+    })
+  }, [snapshot?.sleepAssertions, sleepSort.sortKey, sleepSort.sortDir])
+  const totalCpuPages = Math.max(1, Math.ceil(topCpuApps.length / pageSize))
+  const safeCpuPage = Math.min(cpuPage, totalCpuPages)
+  const cpuStart = topCpuApps.length === 0 ? 0 : (safeCpuPage - 1) * pageSize + 1
+  const cpuEnd = Math.min(topCpuApps.length, safeCpuPage * pageSize)
+  const pagedCpuApps = topCpuApps.slice((safeCpuPage - 1) * pageSize, safeCpuPage * pageSize)
+
+  const totalSleepPages = Math.max(1, Math.ceil(sleepAssertions.length / pageSize))
+  const safeSleepPage = Math.min(sleepPage, totalSleepPages)
+  const sleepStart = sleepAssertions.length === 0 ? 0 : (safeSleepPage - 1) * pageSize + 1
+  const sleepEnd = Math.min(sleepAssertions.length, safeSleepPage * pageSize)
+  const pagedSleepAssertions = sleepAssertions.slice(
+    (safeSleepPage - 1) * pageSize,
+    safeSleepPage * pageSize
   )
 
   const charge = snapshot?.chargePercent ?? 0
@@ -217,9 +298,9 @@ export function BatteryView({
 
   return (
     <div className="mg-scroll-pane h-full mg-stage-canvas">
-      <div className="w-full px-2 py-1.5 space-y-2">
+      <div className="mg-battery-stage w-full gap-2 px-2 py-1.5">
         {/* Unified Top Power Telemetry Deck */}
-        <section className="mg-deck">
+        <section className="mg-deck shrink-0">
           <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line-hairline">
             <div
               onContextMenu={(e) =>
@@ -475,7 +556,7 @@ export function BatteryView({
         </section>
 
         {/* Row 2: Balanced 6:6 Keep-Awake Control + Live Power Curve */}
-        <section className="grid grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
+        <section className="grid shrink-0 grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
           <div className="mg-card p-3 lg:col-span-6 flex flex-col justify-between space-y-2">
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -866,199 +947,254 @@ export function BatteryView({
         </section>
 
         {/* Row 3: Balanced 6:6 Top Energy Consumers + Sleep Assertions */}
-        <section className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 items-stretch">
-          <div className="mg-card flex flex-col overflow-hidden lg:col-span-6">
-            <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
+        <section className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
+          <div className="mg-card flex min-h-72 lg:min-h-0 flex-col overflow-hidden lg:col-span-6">
+            <div className="flex shrink-0 items-center justify-between border-b border-line bg-chrome px-3 py-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
                 <h2 className="text-sm font-semibold text-ink-primary">高耗电应用</h2>
+                <Badge tone="neutral">{topCpuApps.length}</Badge>
               </div>
               <span className="text-2xs text-ink-tertiary">按 CPU 占比</span>
             </div>
 
-            <div className="flex-1 divide-y divide-line-hairline">
-              {topCpuApps.length === 0 ? (
+            {topCpuApps.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center">
                 <EmptyState
                   icon={<Cpu className="h-5 w-5" strokeWidth={1.75} />}
                   title="当前无高负载应用"
                   description="处理器负载平稳"
                 />
-              ) : (
-                topCpuApps.map((app) => (
-                  <div
-                    key={app.groupId}
-                    data-composite-row="true"
-                    onClick={() => onOpenApp(app.groupId)}
-                    onContextMenu={(e) => {
-                      const mainPid = app.processes[0]?.pid
-                      const revealPath = app.bundlePath || app.processes[0]?.exePath || ''
-                      const items: ContextMenuEntry[] = [
-                        {
-                          id: 'locate-cpu-app',
-                          label: '在运行页定位应用',
-                          icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          tone: 'accent',
-                          onSelect: () => onOpenApp(app.groupId)
+              </div>
+            ) : (
+              <>
+                <div className="mg-grid-power-app h-7 shrink-0 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                  <SortableHeader
+                    label="应用"
+                    sortKey="name"
+                    activeKey={cpuSort.sortKey}
+                    dir={cpuSort.sortDir}
+                    onSort={(k) => {
+                      cpuSort.toggleSort(k)
+                      setCpuPage(1)
+                    }}
+                  />
+                  <SortableHeader
+                    label="内存"
+                    sortKey="memory"
+                    activeKey={cpuSort.sortKey}
+                    dir={cpuSort.sortDir}
+                    align="right"
+                    onSort={(k) => {
+                      cpuSort.toggleSort(k)
+                      setCpuPage(1)
+                    }}
+                  />
+                  <SortableHeader
+                    label="CPU 占比"
+                    sortKey="cpu"
+                    activeKey={cpuSort.sortKey}
+                    dir={cpuSort.sortDir}
+                    align="right"
+                    onSort={(k) => {
+                      cpuSort.toggleSort(k)
+                      setCpuPage(1)
+                    }}
+                  />
+                  <div aria-hidden="true" />
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-hidden divide-y divide-line-hairline">
+                  {pagedCpuApps.map((app) => (
+                    <div
+                      key={app.groupId}
+                      data-composite-row="true"
+                      onClick={() => onOpenApp(app.groupId)}
+                      onContextMenu={(e) => {
+                        const mainPid = app.processes[0]?.pid
+                        const revealPath = app.bundlePath || app.processes[0]?.exePath || ''
+                        const items: ContextMenuEntry[] = [
+                          {
+                            id: 'locate-cpu-app',
+                            label: '在运行页定位应用',
+                            icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: 'accent',
+                            onSelect: () => onOpenApp(app.groupId)
+                          }
+                        ]
+                        if (app.serviceId && onOpenService) {
+                          items.push({
+                            id: 'cpu-open-svc',
+                            label: '前往托管服务管理',
+                            icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => onOpenService(app.serviceId!)
+                          })
                         }
-                      ]
-                      if (app.serviceId && onOpenService) {
-                        items.push({
-                          id: 'cpu-open-svc',
-                          label: '前往托管服务管理',
-                          icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () => onOpenService(app.serviceId!)
-                        })
-                      }
-                      if (!app.isProtected && IS_MAC && onSuspendAppGroup) {
-                        items.push({
-                          id: 'suspend-cpu-app',
-                          label: app.isSuspended ? '恢复运行' : '冻结暂停省电',
-                          icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          tone: app.isSuspended ? 'ok' : 'default',
-                          onSelect: () =>
-                            void onSuspendAppGroup(app.displayName, app.pids, !app.isSuspended)
-                        })
-                      }
-                      if (revealPath && onRevealPath) {
-                        items.push({
-                          id: 'reveal-cpu-app',
-                          label: REVEAL_IN_FM_LABEL,
-                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () => onRevealPath(revealPath)
-                        })
-                      }
-                      items.push(
-                        { type: 'separator' },
-                        {
-                          id: 'copy-cpu-name',
-                          label: '复制应用名称',
-                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () =>
-                            void copyPlainText(app.displayName).then((ok) =>
-                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制应用名称' : '复制失败')
-                            )
+                        if (!app.isProtected && IS_MAC && onSuspendAppGroup) {
+                          items.push({
+                            id: 'suspend-cpu-app',
+                            label: app.isSuspended ? '恢复运行' : '冻结暂停省电',
+                            icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            tone: app.isSuspended ? 'ok' : 'default',
+                            onSelect: () =>
+                              void onSuspendAppGroup(app.displayName, app.pids, !app.isSuspended)
+                          })
                         }
-                      )
-                      if (mainPid) {
-                        items.push({
-                          id: 'copy-cpu-pid',
-                          label:
-                            app.pids.length > 1
-                              ? `复制全部 PID (${app.pids.length})`
-                              : `复制主 PID ${mainPid}`,
-                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () =>
-                            void copyPlainText(app.pids.join(', ')).then((ok) =>
-                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制 PID' : '复制失败')
-                            )
-                        })
-                      }
-                      if (revealPath) {
-                        items.push({
-                          id: 'copy-cpu-path',
-                          label: '复制程序路径',
-                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () =>
-                            void copyPlainText(revealPath).then((ok) =>
-                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
-                            )
-                        })
-                      }
-                      if (!app.isProtected && mainPid) {
+                        if (revealPath && onRevealPath) {
+                          items.push({
+                            id: 'reveal-cpu-app',
+                            label: REVEAL_IN_FM_LABEL,
+                            icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () => onRevealPath(revealPath)
+                          })
+                        }
                         items.push(
                           { type: 'separator' },
                           {
-                            id: 'stop-cpu-app',
-                            label:
-                              app.pids.length > 1
-                                ? `温和退出全部进程 (${app.pids.length})`
-                                : `温和退出进程 (PID ${mainPid})`,
-                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                            tone: 'warn',
+                            id: 'copy-cpu-name',
+                            label: '复制应用名称',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
                             onSelect: () =>
-                              setStopTarget({
-                                pid: mainPid,
-                                pids: app.pids,
-                                name: app.displayName,
-                                kind: 'cpu',
-                                force: false
-                              })
-                          },
-                          {
-                            id: 'kill-cpu-app',
-                            label: '强制结束进程',
-                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                            tone: 'danger',
-                            onSelect: () =>
-                              setStopTarget({
-                                pid: mainPid,
-                                pids: app.pids,
-                                name: app.displayName,
-                                kind: 'cpu',
-                                force: true
-                              })
+                              void copyPlainText(app.displayName).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制应用名称' : '复制失败')
+                              )
                           }
                         )
-                      }
-                      openContextMenu(e, items)
-                    }}
-                    className="flex cursor-pointer items-center justify-between gap-2.5 px-3 py-2 hover:bg-hover transition-colors"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <AppGlyph
-                        name={app.displayName}
-                        category={app.category}
-                        iconPath={app.bundlePath || app.processes[0]?.exePath}
-                        size="sm"
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-medium text-ink-primary">
-                            {app.displayName}
-                          </span>
-                          <span className="text-2xs text-ink-tertiary font-num">
-                            {formatBytes(app.totalMemoryBytes)}
-                          </span>
-                        </div>
-                        <div className="w-40">
+                        if (mainPid) {
+                          items.push({
+                            id: 'copy-cpu-pid',
+                            label:
+                              app.pids.length > 1
+                                ? `复制全部 PID (${app.pids.length})`
+                                : `复制主 PID ${mainPid}`,
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(app.pids.join(', ')).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制 PID' : '复制失败')
+                              )
+                          })
+                        }
+                        if (revealPath) {
+                          items.push({
+                            id: 'copy-cpu-path',
+                            label: '复制程序路径',
+                            icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                            onSelect: () =>
+                              void copyPlainText(revealPath).then((ok) =>
+                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制程序路径' : '复制失败')
+                              )
+                          })
+                        }
+                        if (!app.isProtected && mainPid) {
+                          items.push(
+                            { type: 'separator' },
+                            {
+                              id: 'stop-cpu-app',
+                              label:
+                                app.pids.length > 1
+                                  ? `温和退出全部进程 (${app.pids.length})`
+                                  : `温和退出进程 (PID ${mainPid})`,
+                              icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'warn',
+                              onSelect: () =>
+                                setStopTarget({
+                                  pid: mainPid,
+                                  pids: app.pids,
+                                  name: app.displayName,
+                                  kind: 'cpu',
+                                  force: false
+                                })
+                            },
+                            {
+                              id: 'kill-cpu-app',
+                              label: '强制结束进程',
+                              icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'danger',
+                              onSelect: () =>
+                                setStopTarget({
+                                  pid: mainPid,
+                                  pids: app.pids,
+                                  name: app.displayName,
+                                  kind: 'cpu',
+                                  force: true
+                                })
+                            }
+                          )
+                        }
+                        openContextMenu(e, items)
+                      }}
+                      className="mg-grid-power-app h-10 cursor-pointer px-3 hover:bg-hover transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AppGlyph
+                          name={app.displayName}
+                          category={app.category}
+                          iconPath={app.bundlePath || app.processes[0]?.exePath}
+                          size="sm"
+                        />
+                        <span
+                          className="truncate text-xs font-medium text-ink-primary"
+                          title={app.displayName}
+                        >
+                          {app.displayName}
+                        </span>
+                      </div>
+
+                      <div className="text-right font-num text-2xs text-ink-secondary">
+                        {formatBytes(app.totalMemoryBytes)}
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 font-num">
+                        <div className="w-14 shrink-0">
                           <MicroBar
                             percent={(app.totalCpuPercent / maxCpu) * 100}
                             tone={app.totalCpuPercent >= 35 ? 'danger' : 'accent'}
                           />
                         </div>
+                        <span
+                          className={`w-12 text-right text-xs font-semibold ${
+                            app.totalCpuPercent >= 35 ? 'text-warn' : 'text-ink-primary'
+                          }`}
+                        >
+                          {formatPercent(app.totalCpuPercent)}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
                       </div>
                     </div>
+                  ))}
+                </div>
 
-                    <div className="flex shrink-0 items-center gap-2 font-num">
-                      <span
-                        className={`text-xs font-semibold ${
-                          app.totalCpuPercent >= 35 ? 'text-warn' : 'text-ink-primary'
-                        }`}
-                      >
-                        {formatPercent(app.totalCpuPercent)}
-                      </span>
-                      <ChevronRight className="h-3.5 w-3.5 text-ink-tertiary" strokeWidth={1.75} />
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+                <TablePagination
+                  page={safeCpuPage}
+                  totalPages={totalCpuPages}
+                  totalItems={topCpuApps.length}
+                  startIndex={cpuStart}
+                  endIndex={cpuEnd}
+                  onPageChange={setCpuPage}
+                />
+              </>
+            )}
           </div>
 
-        {/* Right: Live Sleep Assertions List */}
-        <div className="mg-card flex flex-col overflow-hidden lg:col-span-6">
-          <div className="flex items-center justify-between border-b border-line bg-chrome px-3 py-2">
-            <div className="flex items-center gap-2">
-              <Moon className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
-              <h2 className="text-sm font-semibold text-ink-primary">阻止休眠的进程</h2>
-              <Badge tone="neutral">{snapshot?.sleepAssertions.length ?? 0}</Badge>
+          {/* Right: Live Sleep Assertions Table */}
+          <div
+            ref={tableCardRef}
+            className="mg-card flex min-h-72 lg:min-h-0 flex-col overflow-hidden lg:col-span-6"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-line bg-chrome px-3 py-2">
+              <div className="flex items-center gap-2">
+                <Moon className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
+                <h2 className="text-sm font-semibold text-ink-primary">阻止休眠的进程</h2>
+                <Badge tone="neutral">{sleepAssertions.length}</Badge>
+              </div>
+              <span className="text-2xs text-ink-tertiary">合盖掉电排查</span>
             </div>
-            <span className="text-2xs text-ink-tertiary">合盖掉电排查</span>
-          </div>
 
-          <div className="flex-1 divide-y divide-line-hairline">
-            {!snapshot || snapshot.sleepAssertions.length === 0 ? (
-              <div className="flex flex-col justify-between h-full">
+            {sleepAssertions.length === 0 ? (
+              <div className="flex flex-1 flex-col justify-between">
                 <EmptyState
                   icon={<Moon className="h-5 w-5" strokeWidth={1.75} />}
                   title="无进程阻止休眠"
@@ -1082,185 +1218,255 @@ export function BatteryView({
                 )}
               </div>
             ) : (
-              snapshot.sleepAssertions.map((s) => {
-                const matchedGroup = pidToGroupMap.get(s.pid)
-                const groupId = findGroupIdByPid(s.pid)
-                const prot = isPidProtected(s.pid)
-                const sleepPath = matchedGroup?.bundlePath || matchedGroup?.processes[0]?.exePath || ''
-                return (
-                  <div
-                    key={`${s.pid}-${s.assertionType}-${s.reason}`}
-                    onContextMenu={(e) => {
-                      const items: ContextMenuEntry[] = []
-                      if (groupId) {
-                        items.push({
-                          id: 'locate-sleep',
-                          label: '在运行页定位进程',
-                          icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          tone: 'accent',
-                          onSelect: () => onOpenApp(groupId)
-                        })
-                      }
-                      if (onOpenSleepTab) {
-                        items.push({
-                          id: 'open-sleep-tab',
-                          label: '查看全部阻止休眠进程',
-                          icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: onOpenSleepTab
-                        })
-                      }
-                      if (matchedGroup?.serviceId) {
-                        if (onOpenService) {
-                          items.push({
-                            id: 'batt-sleep-svc',
-                            label: '前往托管服务管理',
-                            icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                            onSelect: () => onOpenService(matchedGroup.serviceId!)
-                          })
-                        }
-                        if (onRunServiceAction && !prot) {
-                          items.push({
-                            id: 'batt-sleep-stop-svc',
-                            label: '停止托管服务',
-                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                            tone: 'danger',
-                            onSelect: () =>
-                              setStopTarget({
-                                pid: s.pid,
-                                name: s.processName,
-                                kind: 'service',
-                                serviceId: matchedGroup.serviceId
-                              })
-                          })
-                        }
-                      }
-                      if (sleepPath && onRevealPath) {
-                        items.push({
-                          id: 'reveal-batt-sleep',
-                          label: REVEAL_IN_FM_LABEL,
-                          icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () => onRevealPath(sleepPath)
-                        })
-                      }
-                      items.push(
-                        { type: 'separator' },
-                        {
-                          id: 'copy-sleep-pid',
-                          label: `复制 PID ${s.pid}`,
-                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () =>
-                            void copyPlainText(String(s.pid)).then((ok) =>
-                              onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${s.pid}` : '复制失败')
-                            )
-                        },
-                        {
-                          id: 'copy-sleep-reason',
-                          label: '复制休眠锁详情',
-                          icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                          onSelect: () =>
-                            void copyPlainText(
-                              `${s.processName} (PID ${s.pid}) [${s.assertionType}]: ${s.reason}`
-                            ).then((ok) =>
-                              onNotify(ok ? 'ok' : 'danger', ok ? '已复制休眠锁详情' : '复制失败')
-                            )
-                        }
-                      )
-                      if (!prot) {
-                        items.push(
-                          {
-                            id: 'copy-sleep-kill-cmd',
-                            label: '复制终止命令',
-                            icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                            onSelect: () =>
-                              void copyPlainText(buildTerminatePidCommand(s.pid)).then((ok) =>
-                                onNotify(ok ? 'ok' : 'danger', ok ? '已复制终止命令' : '复制失败')
-                              )
-                          },
-                          { type: 'separator' },
-                          ...(IS_MAC && onSuspendAppGroup
-                            ? (() => {
-                                const isSusp = !!matchedGroup?.isSuspended
-                                return [
-                                  {
-                                    id: 'suspend-batt-sleep',
-                                    label: isSusp ? '恢复运行进程' : '冻结暂停进程',
-                                    icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                                    tone: isSusp ? ('ok' as const) : ('default' as const),
-                                    onSelect: () =>
-                                      void onSuspendAppGroup(s.processName, [s.pid], !isSusp)
-                                  }
-                                ]
-                              })()
-                            : []),
-                          {
-                            id: 'stop-sleep',
-                            label: '温和退出释放休眠锁',
-                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                            tone: 'warn',
-                            onSelect: () =>
-                              setStopTarget({
-                                pid: s.pid,
-                                name: s.processName,
-                                kind: 'sleep',
-                                force: false
-                              })
-                          },
-                          {
-                            id: 'kill-sleep',
-                            label: '强制结束进程',
-                            icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
-                            tone: 'danger',
-                            onSelect: () =>
-                              setStopTarget({
-                                pid: s.pid,
-                                name: s.processName,
-                                kind: 'sleep',
-                                force: true
-                              })
-                          }
-                        )
-                      }
-                      openContextMenu(e, items)
+              <>
+                <div className="mg-grid-sleep h-7 shrink-0 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                  <SortableHeader
+                    label="进程 / 原因"
+                    sortKey="process"
+                    activeKey={sleepSort.sortKey}
+                    dir={sleepSort.sortDir}
+                    onSort={(k) => {
+                      sleepSort.toggleSort(k)
+                      setSleepPage(1)
                     }}
-                    className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-hover transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-ink-primary">{s.processName}</span>
-                        <span className="font-mono-code text-2xs text-ink-tertiary">
-                          PID {s.pid}
-                        </span>
-                        <Badge tone="warn">{s.assertionType}</Badge>
-                      </div>
-                      <p className="mt-0.5 truncate text-2xs text-ink-secondary">{s.reason}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="font-num text-2xs text-ink-tertiary">
-                        {s.duration}
-                      </span>
-                      {groupId && (
-                        <Button size="sm" variant="ghost" onClick={() => onOpenApp(groupId)}>
-                          定位
-                        </Button>
-                      )}
-                      {!prot && (
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          onClick={() =>
-                            setStopTarget({ pid: s.pid, name: s.processName, kind: 'sleep' })
+                  />
+                  <SortableHeader
+                    label="PID"
+                    sortKey="pid"
+                    activeKey={sleepSort.sortKey}
+                    dir={sleepSort.sortDir}
+                    onSort={(k) => {
+                      sleepSort.toggleSort(k)
+                      setSleepPage(1)
+                    }}
+                  />
+                  <SortableHeader
+                    label="休眠锁类型"
+                    sortKey="type"
+                    activeKey={sleepSort.sortKey}
+                    dir={sleepSort.sortDir}
+                    onSort={(k) => {
+                      sleepSort.toggleSort(k)
+                      setSleepPage(1)
+                    }}
+                  />
+                  <SortableHeader
+                    label="持续时长"
+                    sortKey="duration"
+                    activeKey={sleepSort.sortKey}
+                    dir={sleepSort.sortDir}
+                    align="right"
+                    onSort={(k) => {
+                      sleepSort.toggleSort(k)
+                      setSleepPage(1)
+                    }}
+                  />
+                  <div className="text-right">操作</div>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-hidden divide-y divide-line-hairline">
+                  {pagedSleepAssertions.map((s) => {
+                    const matchedGroup = pidToGroupMap.get(s.pid)
+                    const groupId = findGroupIdByPid(s.pid)
+                    const prot = isPidProtected(s.pid)
+                    const sleepPath = matchedGroup?.bundlePath || matchedGroup?.processes[0]?.exePath || ''
+                    return (
+                      <div
+                        key={`${s.pid}-${s.assertionType}-${s.reason}`}
+                        onContextMenu={(e) => {
+                          const items: ContextMenuEntry[] = []
+                          if (groupId) {
+                            items.push({
+                              id: 'locate-sleep',
+                              label: '在运行页定位进程',
+                              icon: <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              tone: 'accent',
+                              onSelect: () => onOpenApp(groupId)
+                            })
                           }
+                          if (onOpenSleepTab) {
+                            items.push({
+                              id: 'open-sleep-tab',
+                              label: '查看全部阻止休眠进程',
+                              icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: onOpenSleepTab
+                            })
+                          }
+                          if (matchedGroup?.serviceId) {
+                            if (onOpenService) {
+                              items.push({
+                                id: 'batt-sleep-svc',
+                                label: '前往托管服务管理',
+                                icon: <Server className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () => onOpenService(matchedGroup.serviceId!)
+                              })
+                            }
+                            if (onRunServiceAction && !prot) {
+                              items.push({
+                                id: 'batt-sleep-stop-svc',
+                                label: '停止托管服务',
+                                icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger',
+                                onSelect: () =>
+                                  setStopTarget({
+                                    pid: s.pid,
+                                    name: s.processName,
+                                    kind: 'service',
+                                    serviceId: matchedGroup.serviceId
+                                  })
+                              })
+                            }
+                          }
+                          if (sleepPath && onRevealPath) {
+                            items.push({
+                              id: 'reveal-batt-sleep',
+                              label: REVEAL_IN_FM_LABEL,
+                              icon: <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () => onRevealPath(sleepPath)
+                            })
+                          }
+                          items.push(
+                            { type: 'separator' },
+                            {
+                              id: 'copy-sleep-pid',
+                              label: `复制 PID ${s.pid}`,
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyPlainText(String(s.pid)).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? `已复制 PID ${s.pid}` : '复制失败')
+                                )
+                            },
+                            {
+                              id: 'copy-sleep-reason',
+                              label: '复制休眠锁详情',
+                              icon: <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                              onSelect: () =>
+                                void copyPlainText(
+                                  `${s.processName} (PID ${s.pid}) [${s.assertionType}]: ${s.reason}`
+                                ).then((ok) =>
+                                  onNotify(ok ? 'ok' : 'danger', ok ? '已复制休眠锁详情' : '复制失败')
+                                )
+                            }
+                          )
+                          if (!prot) {
+                            items.push(
+                              {
+                                id: 'copy-sleep-kill-cmd',
+                                label: '复制终止命令',
+                                icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                onSelect: () =>
+                                  void copyPlainText(buildTerminatePidCommand(s.pid)).then((ok) =>
+                                    onNotify(ok ? 'ok' : 'danger', ok ? '已复制终止命令' : '复制失败')
+                                  )
+                              },
+                              { type: 'separator' },
+                              ...(IS_MAC && onSuspendAppGroup
+                                ? (() => {
+                                    const isSusp = !!matchedGroup?.isSuspended
+                                    return [
+                                      {
+                                        id: 'suspend-batt-sleep',
+                                        label: isSusp ? '恢复运行进程' : '冻结暂停进程',
+                                        icon: <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                        tone: isSusp ? ('ok' as const) : ('default' as const),
+                                        onSelect: () =>
+                                          void onSuspendAppGroup(s.processName, [s.pid], !isSusp)
+                                      }
+                                    ]
+                                  })()
+                                : []),
+                              {
+                                id: 'stop-sleep',
+                                label: '温和退出释放休眠锁',
+                                icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'warn',
+                                onSelect: () =>
+                                  setStopTarget({
+                                    pid: s.pid,
+                                    name: s.processName,
+                                    kind: 'sleep',
+                                    force: false
+                                  })
+                              },
+                              {
+                                id: 'kill-sleep',
+                                label: '强制结束进程',
+                                icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} />,
+                                tone: 'danger',
+                                onSelect: () =>
+                                  setStopTarget({
+                                    pid: s.pid,
+                                    name: s.processName,
+                                    kind: 'sleep',
+                                    force: true
+                                  })
+                              }
+                            )
+                          }
+                          openContextMenu(e, items)
+                        }}
+                        className="mg-grid-sleep h-10 px-3 hover:bg-hover transition-colors"
+                      >
+                        <div
+                          className="min-w-0"
+                          title={`${s.processName} (PID ${s.pid})\n${s.reason}`}
                         >
-                          退出
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )
-              })
+                          <div className="truncate text-xs font-medium leading-tight text-ink-primary">
+                            {s.processName}
+                          </div>
+                          <div className="truncate text-2xs leading-tight text-ink-tertiary">
+                            {s.reason}
+                          </div>
+                        </div>
+
+                        <div className="text-left font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                          {s.pid}
+                        </div>
+
+                        <div className="min-w-0" title={s.assertionType}>
+                          <Badge tone="warn" className="max-w-full">
+                            <span className="truncate">{s.assertionType}</span>
+                          </Badge>
+                        </div>
+
+                        <div className="text-right font-num text-2xs text-ink-secondary">
+                          {s.duration}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1">
+                          {groupId && (
+                            <Button size="sm" variant="ghost" onClick={() => onOpenApp(groupId)}>
+                              定位
+                            </Button>
+                          )}
+                          {!prot && (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() =>
+                                setStopTarget({ pid: s.pid, name: s.processName, kind: 'sleep' })
+                              }
+                            >
+                              退出
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <TablePagination
+                  page={safeSleepPage}
+                  totalPages={totalSleepPages}
+                  totalItems={sleepAssertions.length}
+                  startIndex={sleepStart}
+                  endIndex={sleepEnd}
+                  onPageChange={setSleepPage}
+                />
+              </>
             )}
           </div>
-        </div>
         </section>
       </div>
 

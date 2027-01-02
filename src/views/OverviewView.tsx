@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
   BatteryMedium,
   ChevronRight,
   ClipboardX,
@@ -54,6 +56,8 @@ import { Button } from '../ui/Button'
 import { MemoryBreakdownBar, MercuryAreaChart, MicroBar } from '../ui/Charts'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
+import { EmptyState } from '../ui/EmptyState'
+import { IconButton } from '../ui/IconButton'
 
 interface OverviewViewProps {
   overview: SystemOverview | null
@@ -141,6 +145,8 @@ export function OverviewView({
   const [chartMode, setChartMode] = useState<'memory' | 'network'>('memory')
   const [chartSlots, setChartSlots] = useState<30 | 60>(30)
   const [rankMode, setRankMode] = useState<'memory' | 'cpu'>('memory')
+  const [rankDir, setRankDir] = useState<'desc' | 'asc'>('desc')
+  const [issuesOnly, setIssuesOnly] = useState(false)
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null)
   const [confirmStopTarget, setConfirmStopTarget] = useState<{
     name: string
@@ -168,13 +174,17 @@ export function OverviewView({
   }, [cpuSeries, chartSlots])
 
   const topSix = useMemo(() => {
-    if (rankMode === 'cpu') {
-      return [...topAppGroups]
-        .sort((a, b) => b.totalCpuPercent - a.totalCpuPercent)
-        .slice(0, 6)
-    }
-    return topAppGroups.slice(0, 6)
-  }, [topAppGroups, rankMode])
+    const sign = rankDir === 'asc' ? 1 : -1
+    return [...topAppGroups]
+      .sort((a, b) => {
+        const cmp =
+          rankMode === 'cpu'
+            ? a.totalCpuPercent - b.totalCpuPercent
+            : a.totalMemoryBytes - b.totalMemoryBytes
+        return cmp !== 0 ? cmp * sign : a.displayName.localeCompare(b.displayName, 'zh-Hans-CN')
+      })
+      .slice(0, 6)
+  }, [topAppGroups, rankMode, rankDir])
   const topMaxMem = useMemo(
     () => Math.max(1, ...(topSix.map((g) => g.totalMemoryBytes) ?? [1])),
     [topSix]
@@ -204,8 +214,18 @@ export function OverviewView({
   const memParts = splitMetricParts(overview ? formatBytes(overview.memoryUsedBytes) : '—')
   const diskParts = splitMetricParts(overview ? formatBytes(overview.diskAvailableBytes) : '—')
 
-  const findings = checkup?.findings ?? []
-  const actionableCount = findings.filter((f) => f.risk === 'warn' || f.risk === 'danger').length
+  const findings = useMemo(() => {
+    const weight: Record<string, number> = { danger: 0, warn: 1, info: 2, safe: 3 }
+    const sorted = [...(checkup?.findings ?? [])].sort(
+      (a, b) => (weight[a.risk] ?? 4) - (weight[b.risk] ?? 4)
+    )
+    if (!issuesOnly) { return sorted }
+    return sorted.filter((f) => f.risk === 'warn' || f.risk === 'danger')
+  }, [checkup?.findings, issuesOnly])
+  const totalFindingsCount = checkup?.findings?.length ?? 0
+  const actionableCount = (checkup?.findings ?? []).filter(
+    (f) => f.risk === 'warn' || f.risk === 'danger'
+  ).length
 
   const copyHealthReport = () => {
     const topLines = topSix.slice(0, 5).map(
@@ -248,7 +268,10 @@ export function OverviewView({
               tabIndex={0}
               onClick={() => onNavigate('processes')}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') { onNavigate('processes') }
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onNavigate('processes')
+                }
               }}
               onContextMenu={(e) =>
                 openContextMenu(e, [
@@ -291,7 +314,7 @@ export function OverviewView({
                     : [])
                 ])
               }
-              className="cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
+              className="group cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
@@ -300,21 +323,24 @@ export function OverviewView({
                   </span>
                   物理内存
                 </span>
-                {overview ? (
-                  <Badge
-                    tone={
-                      overview.memoryPressureLevel === '紧张'
-                        ? 'danger'
-                        : overview.memoryPressureLevel === '偏高'
-                          ? 'warn'
-                          : 'safe'
-                    }
-                  >
-                    {overview.memoryPressureLevel}
-                  </Badge>
-                ) : (
-                  <span className="text-2xs text-ink-tertiary">—</span>
-                )}
+                <span className="inline-flex items-center gap-1">
+                  {overview ? (
+                    <Badge
+                      tone={
+                        overview.memoryPressureLevel === '紧张'
+                          ? 'danger'
+                          : overview.memoryPressureLevel === '偏高'
+                            ? 'warn'
+                            : 'safe'
+                      }
+                    >
+                      {overview.memoryPressureLevel}
+                    </Badge>
+                  ) : (
+                    <span className="text-2xs text-ink-tertiary">—</span>
+                  )}
+                  <ChevronRight className="h-3 w-3 text-ink-tertiary group-hover:text-ink-primary transition-colors" strokeWidth={1.75} />
+                </span>
               </div>
               <div className="flex items-baseline font-display font-num">
                 <span className="text-xl font-semibold text-ink-primary">
@@ -348,7 +374,10 @@ export function OverviewView({
               tabIndex={0}
               onClick={() => onNavigate('storage')}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') { onNavigate('storage') }
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onNavigate('storage')
+                }
               }}
               onContextMenu={(e) =>
                 openContextMenu(e, [
@@ -420,7 +449,10 @@ export function OverviewView({
               tabIndex={0}
               onClick={() => onNavigate('battery')}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') { onNavigate('battery') }
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onNavigate('battery')
+                }
               }}
               onContextMenu={(e) =>
                 openContextMenu(e, [
@@ -508,7 +540,10 @@ export function OverviewView({
               tabIndex={0}
               onClick={onRunCheckup}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') { onRunCheckup() }
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onRunCheckup()
+                }
               }}
               onContextMenu={(e) =>
                 openContextMenu(e, [
@@ -546,7 +581,7 @@ export function OverviewView({
                   }
                 ])
               }
-              className="cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
+              className="group cursor-pointer px-3 py-2.5 flex flex-col justify-between gap-1.5 transition-colors hover:bg-hover mg-focus"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
@@ -555,8 +590,9 @@ export function OverviewView({
                   </span>
                   本机安全
                 </span>
-                <span className="text-2xs text-ink-tertiary font-num">
+                <span className="inline-flex items-center gap-0.5 text-2xs text-ink-tertiary font-num group-hover:text-ink-primary transition-colors">
                   {checkup ? formatTimeShort(checkup.checkedAt).slice(6, 11) : '—'}
+                  <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
                 </span>
               </div>
               <div className="flex items-baseline gap-1 font-display">
@@ -584,8 +620,8 @@ export function OverviewView({
             <div className="mg-btn-group divide-x divide-line-hairline flex-wrap">
               <button
                 type="button"
-                role="option"
-                aria-selected={caffeinateActive}
+                data-composite-row="true"
+                aria-pressed={caffeinateActive}
                 onClick={() => void onToggleKeepAwake()}
                 className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
                   caffeinateActive
@@ -598,8 +634,8 @@ export function OverviewView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={pureDesktopActive}
+                data-composite-row="true"
+                aria-pressed={pureDesktopActive}
                 onClick={() => onExecuteQuickAction('toggle_desktop_icons')}
                 className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
                   pureDesktopActive
@@ -612,8 +648,7 @@ export function OverviewView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 onClick={() => onExecuteQuickAction('clear_clipboard')}
                 className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
               >
@@ -622,8 +657,7 @@ export function OverviewView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 onClick={() => onExecuteQuickAction('flush_dns')}
                 className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
               >
@@ -632,8 +666,8 @@ export function OverviewView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={systemDarkMode}
+                data-composite-row="true"
+                aria-pressed={systemDarkMode}
                 onClick={() => onExecuteQuickAction('toggle_system_dark_mode')}
                 className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
                   systemDarkMode
@@ -650,8 +684,8 @@ export function OverviewView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={systemMuted}
+                data-composite-row="true"
+                aria-pressed={systemMuted}
                 onClick={() => onExecuteQuickAction('toggle_mute')}
                 className={`inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium transition-colors mg-focus ${
                   systemMuted
@@ -668,8 +702,7 @@ export function OverviewView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 onClick={() => onExecuteQuickAction('sleep_display')}
                 className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink-primary mg-focus"
               >
@@ -678,8 +711,7 @@ export function OverviewView({
               </button>
               <button
                 type="button"
-                role="option"
-                aria-selected={false}
+                data-composite-row="true"
                 onClick={() => onNavigate('storage')}
                 className="inline-flex h-6 items-center gap-1 px-2 text-2xs font-medium text-accent-ink transition-colors hover:bg-accent-soft mg-focus"
               >
@@ -690,17 +722,17 @@ export function OverviewView({
           </div>
         </section>
 
-        {/* Row 2: Equal-Height 7:5 Bento (Real-time Trend + Top 6 Memory Apps) */}
+        {/* Row 2: Equal-Height 7:5 Bento (Real-time Trend + Top 6 Resource Ranking) */}
         <section className="grid grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
-          <div className="mg-card p-3 lg:col-span-7 flex flex-col justify-between">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-ink-primary">实时走势</h2>
-                <div className="mt-0.5 text-2xs text-ink-tertiary font-num">
+          <div className="mg-card overflow-hidden lg:col-span-7 flex flex-col">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-3 py-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-semibold text-ink-primary whitespace-nowrap">实时走势</h2>
+                <span className="hidden sm:inline truncate text-2xs text-ink-tertiary font-num">
                   {chartMode === 'memory'
                     ? `内存 ${memPct.toFixed(1)}% · CPU 均 ${cpuStats.avg.toFixed(0)}% / 峰 ${cpuStats.peak.toFixed(0)}%`
                     : `上传 ${overview ? formatRate(overview.uploadBytesPerSec) : '0 B/s'} · 下载 ${overview ? formatRate(overview.downloadBytesPerSec) : '0 B/s'}`}
-                </div>
+                </span>
               </div>
 
               <div className="flex items-center gap-2">
@@ -762,7 +794,7 @@ export function OverviewView({
               </div>
             </div>
 
-            <div className="mt-2.5 space-y-2">
+            <div className="flex-1 p-3 space-y-2 flex flex-col justify-between">
               {chartMode === 'memory' ? (
                 <>
                   <MercuryAreaChart
@@ -819,8 +851,8 @@ export function OverviewView({
             </div>
           </div>
 
-          <div className="mg-card p-3 lg:col-span-5 flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2 border-b border-line-hairline pb-2">
+          <div className="mg-card overflow-hidden lg:col-span-5 flex flex-col">
+            <div className="flex items-center justify-between gap-2 border-b border-line-hairline bg-chrome px-3 py-2">
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="text-sm font-semibold text-ink-primary whitespace-nowrap">
                   {rankMode === 'memory' ? '内存排行' : 'CPU 排行'}
@@ -857,6 +889,16 @@ export function OverviewView({
                     CPU
                   </button>
                 </div>
+                <IconButton
+                  label={rankDir === 'desc' ? '当前降序，点击切换升序' : '当前升序，点击切换降序'}
+                  onClick={() => setRankDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+                >
+                  {rankDir === 'asc' ? (
+                    <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </IconButton>
               </div>
               <Button size="sm" variant="ghost" onClick={() => onNavigate('processes')}>
                 查看全部
@@ -864,23 +906,38 @@ export function OverviewView({
               </Button>
             </div>
 
-            <div className="mt-1 flex-1 divide-y divide-line-hairline">
-              {topSix.map((group, idx) => {
-                const parts = splitMetricParts(formatBytes(group.totalMemoryBytes))
-                const relPct =
-                  rankMode === 'cpu'
-                    ? (group.totalCpuPercent / topMaxCpu) * 100
-                    : (group.totalMemoryBytes / topMaxMem) * 100
-                const share = ((group.totalMemoryBytes / memDenom) * 100).toFixed(1)
-                const isHovered = hoveredGroupId === group.groupId
-                const placeBelow = idx < 2
-                return (
-                  <div
-                    key={group.groupId}
-                    data-composite-row="true"
-                    onMouseEnter={() => setHoveredGroupId(group.groupId)}
-                    onMouseLeave={() => setHoveredGroupId(null)}
-                    onClick={() => onOpenApp(group.groupId)}
+            <div className="flex-1 divide-y divide-line-hairline">
+              {topSix.length === 0 ? (
+                <EmptyState
+                  icon={<Cpu className="h-5 w-5" strokeWidth={1.75} />}
+                  title="暂无运行中应用"
+                  description="等待进程采样完成"
+                />
+              ) : (
+                topSix.map((group, idx) => {
+                  const parts = splitMetricParts(formatBytes(group.totalMemoryBytes))
+                  const relPct =
+                    rankMode === 'cpu'
+                      ? (group.totalCpuPercent / topMaxCpu) * 100
+                      : (group.totalMemoryBytes / topMaxMem) * 100
+                  const share = ((group.totalMemoryBytes / memDenom) * 100).toFixed(1)
+                  const isHovered = hoveredGroupId === group.groupId
+                  const placeBelow = idx < 2
+                  return (
+                    <div
+                      key={group.groupId}
+                      data-composite-row="true"
+                      role="button"
+                      tabIndex={0}
+                      onMouseEnter={() => setHoveredGroupId(group.groupId)}
+                      onMouseLeave={() => setHoveredGroupId(null)}
+                      onClick={() => onOpenApp(group.groupId)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          onOpenApp(group.groupId)
+                        }
+                      }}
                     onContextMenu={(e) => {
                       const mainProc = group.processes[0]
                       const mainPid = mainProc?.pid
@@ -1022,7 +1079,7 @@ export function OverviewView({
                       }
                       openContextMenu(e, items)
                     }}
-                    className="relative flex h-8 cursor-pointer items-center justify-between gap-2 px-1.5 -mx-1.5 rounded-xs transition-colors hover:bg-hover"
+                    className="relative flex h-8 cursor-pointer items-center justify-between gap-2 px-3 transition-colors hover:bg-hover mg-focus"
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="w-3 shrink-0 text-center font-num text-2xs text-ink-tertiary">
@@ -1088,10 +1145,11 @@ export function OverviewView({
                     )}
                   </div>
                 )
-              })}
+              })
+              )}
             </div>
 
-            <div className="mt-2 flex items-center justify-between border-t border-line-hairline pt-2 text-2xs text-ink-tertiary font-num">
+            <div className="flex items-center justify-between border-t border-line-hairline bg-chrome px-3 py-1.5 text-2xs text-ink-tertiary font-num">
               <span>共 {topAppGroups.length} 个应用</span>
               <span>总占用 {overview ? formatBytes(overview.memoryUsedBytes) : '—'}</span>
             </div>
@@ -1102,11 +1160,22 @@ export function OverviewView({
         <section className="grid grid-cols-1 gap-2 lg:grid-cols-12 items-stretch">
           <div className="mg-card overflow-hidden lg:col-span-7 flex flex-col">
             <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
-              <h2 className="text-sm font-semibold text-ink-primary">安全检查</h2>
               <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-ink-primary">安全检查</h2>
                 <Badge tone={actionableCount > 0 ? 'warn' : 'safe'}>
                   {actionableCount > 0 ? `${actionableCount} 项需关注` : '状态正常'}
                 </Badge>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {actionableCount > 0 && actionableCount < totalFindingsCount && (
+                  <Button
+                    size="sm"
+                    variant={issuesOnly ? 'soft' : 'ghost'}
+                    onClick={() => setIssuesOnly((v) => !v)}
+                  >
+                    {issuesOnly ? '显示全部' : '仅看异常'}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="secondary"
@@ -1167,7 +1236,12 @@ export function OverviewView({
                         }
                       ])
                     }
-                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-hover transition-colors"
+                    onClick={() => {
+                      if (f.targetView === 'processes') { onOpenPorts() }
+                      else if (f.targetView === 'startup') { onOpenOrphanStartups() }
+                      else { onNavigate(f.targetView) }
+                    }}
+                    className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-hover transition-colors"
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
                       <span
@@ -1204,7 +1278,7 @@ export function OverviewView({
               )}
             </div>
             <div className="flex items-center justify-between border-t border-line-hairline bg-chrome px-3 py-1.5 text-2xs text-ink-tertiary font-num">
-              <span>共 {findings.length} 项检测</span>
+              <span>共 {totalFindingsCount} 项检测{issuesOnly ? ` · 当前显示 ${findings.length} 项` : ''}</span>
               <span>纯本地离线扫描</span>
             </div>
           </div>
@@ -1212,16 +1286,32 @@ export function OverviewView({
           <div className="mg-card overflow-hidden lg:col-span-5 flex flex-col">
             <div className="flex items-center justify-between border-b border-line-hairline bg-chrome px-3 py-2">
               <h2 className="text-sm font-semibold text-ink-primary">本机状态</h2>
-              <span className="text-2xs text-ink-tertiary">{livePaused ? '已暂停' : '实时'}</span>
+              {onToggleLivePaused ? (
+                <Button size="sm" variant="ghost" onClick={onToggleLivePaused}>
+                  {livePaused ? (
+                    <Play className="h-3 w-3 text-accent" strokeWidth={1.75} />
+                  ) : (
+                    <Pause className="h-3 w-3 text-ok-dot" strokeWidth={1.75} />
+                  )}
+                  {livePaused ? '已暂停' : '实时'}
+                </Button>
+              ) : (
+                <span className="text-2xs text-ink-tertiary">{livePaused ? '已暂停' : '实时'}</span>
+              )}
             </div>
 
-            <div className="flex-1 divide-y divide-line-hairline px-3 text-xs font-num">
+            <div className="flex-1 divide-y divide-line-hairline text-xs font-num">
               <div
                 data-composite-row="true"
                 role="button"
                 tabIndex={0}
                 onClick={() => onOpenSystemPane('privacy')}
-                onKeyDown={(e) => e.key === 'Enter' && onOpenSystemPane('privacy')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onOpenSystemPane('privacy')
+                  }
+                }}
                 onContextMenu={(e) =>
                   openContextMenu(e, [
                     ...(onOpenFirewallTab
@@ -1243,7 +1333,7 @@ export function OverviewView({
                     }
                   ])
                 }
-                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between px-3 py-2 hover:bg-hover hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">系统防火墙</span>
                 <span className="inline-flex items-center gap-1">
@@ -1271,7 +1361,12 @@ export function OverviewView({
                 role="button"
                 tabIndex={0}
                 onClick={() => onOpenSystemPane('privacy')}
-                onKeyDown={(e) => e.key === 'Enter' && onOpenSystemPane('privacy')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onOpenSystemPane('privacy')
+                  }
+                }}
                 onContextMenu={(e) =>
                   openContextMenu(e, [
                     {
@@ -1289,7 +1384,7 @@ export function OverviewView({
                     }
                   ])
                 }
-                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between px-3 py-2 hover:bg-hover hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">磁盘加密 (FileVault)</span>
                 <span className="inline-flex items-center gap-1">
@@ -1317,7 +1412,12 @@ export function OverviewView({
                 role="button"
                 tabIndex={0}
                 onClick={onOpenPorts}
-                onKeyDown={(e) => e.key === 'Enter' && onOpenPorts()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onOpenPorts()
+                  }
+                }}
                 onContextMenu={(e) =>
                   openContextMenu(e, [
                     {
@@ -1335,7 +1435,7 @@ export function OverviewView({
                     }
                   ])
                 }
-                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between px-3 py-2 hover:bg-hover hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">监听端口</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
@@ -1355,7 +1455,8 @@ export function OverviewView({
                 tabIndex={0}
                 onClick={() => (onOpenServices ? onOpenServices() : onNavigate('startup'))}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
                     if (onOpenServices) { onOpenServices() }
                     else { onNavigate('startup') }
                   }
@@ -1377,7 +1478,7 @@ export function OverviewView({
                     }
                   ])
                 }
-                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between px-3 py-2 hover:bg-hover hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">服务与开机自启</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary font-num">
@@ -1399,7 +1500,12 @@ export function OverviewView({
                 role="button"
                 tabIndex={0}
                 onClick={() => onNavigate('network')}
-                onKeyDown={(e) => e.key === 'Enter' && onNavigate('network')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onNavigate('network')
+                  }
+                }}
                 onContextMenu={(e) =>
                   openContextMenu(e, [
                     {
@@ -1442,7 +1548,7 @@ export function OverviewView({
                       : [])
                   ])
                 }
-                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between px-3 py-2 hover:bg-hover hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">实时联网</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
@@ -1459,7 +1565,12 @@ export function OverviewView({
                 role="button"
                 tabIndex={0}
                 onClick={() => onNavigate('battery')}
-                onKeyDown={(e) => e.key === 'Enter' && onNavigate('battery')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onNavigate('battery')
+                  }
+                }}
                 onContextMenu={(e) =>
                   openContextMenu(e, [
                     ...(onOpenSleepTab
@@ -1487,7 +1598,7 @@ export function OverviewView({
                     }
                   ])
                 }
-                className="flex cursor-pointer items-center justify-between py-2 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between px-3 py-2 hover:bg-hover hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary">防休眠状态</span>
                 <span className="inline-flex items-center gap-1 font-medium text-ink-primary">
@@ -1517,7 +1628,8 @@ export function OverviewView({
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
                     if (proxySummary) {
                       void copyPlainText(proxySummary).then((ok) => {
                         onNotify(
@@ -1569,7 +1681,7 @@ export function OverviewView({
                     }
                   ])
                 }
-                className="flex cursor-pointer items-center justify-between gap-2 py-2 hover:text-accent-ink transition-colors mg-focus"
+                className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-hover hover:text-accent-ink transition-colors mg-focus"
               >
                 <span className="text-ink-secondary shrink-0">网络代理</span>
                 <span className="inline-flex items-center gap-1 min-w-0 font-medium text-ink-primary">

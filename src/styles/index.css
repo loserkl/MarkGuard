@@ -71,19 +71,22 @@
   box-shadow: var(--brand-shadow);
 }
 
-/* Porcelain dashboard stage with whisper top ambient halo */
+/* Frosted porcelain dashboard stage with luminous ambient glow and micro-grain */
 .mg-stage-canvas {
   background-color: var(--bg-stage);
-  background-image: var(--ambient-stage);
-  background-repeat: no-repeat;
+  background-image: var(--frost-grain), var(--ambient-stage);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 160px 160px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
 }
 
-/* Tactile porcelain card with top optical sheen & architectural depth */
+/* Tactile frosted card with top optical sheen & architectural depth */
 .mg-card {
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--surface-sheen), var(--shadow-card);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
 }
 
 /* Unified seamless upper deck (fuses KPIs, tabs, and action strips with 1px hairlines) */
@@ -91,16 +94,20 @@
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--surface-sheen), var(--shadow-card);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
   overflow: hidden;
 }
 
-/* Tinted right inspector deck matching porcelain stage card framing */
+/* Tinted right inspector deck matching frosted porcelain stage card framing */
 .mg-inspector-deck {
   background-color: var(--bg-inspector);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--surface-sheen), var(--shadow-card);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
   overflow: hidden;
 }
 
@@ -114,11 +121,17 @@
   background-color: var(--bg-window);
 }
 
+.mg-btn-group.grid {
+  display: grid;
+}
+
 .mg-hero-plate {
   background: var(--hero-plate-bg);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--surface-sheen), var(--shadow-card);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
 }
 
 .mg-inset-card {
@@ -139,10 +152,20 @@
   box-shadow: var(--nav-active-shadow);
 }
 
+.mg-sidebar-chrome {
+  background-color: var(--bg-sidebar);
+  background-image: var(--frost-grain), var(--sidebar-frost-bg);
+  background-repeat: repeat, no-repeat;
+  background-size: 160px 160px, 100% 100%;
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+}
+
 .mg-topbar-chrome {
   background-color: var(--bg-popover);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--surface-sheen);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
 }
 
 .mg-backdrop {
@@ -182,7 +205,9 @@
   background-color: var(--bg-elevated);
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--surface-sheen), var(--shadow-card);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
   transition:
     box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -190,7 +215,7 @@
 
 .mg-card-interactive:hover {
   border-color: var(--line-strong);
-  box-shadow: var(--shadow-card-hover);
+  box-shadow: var(--surface-sheen), var(--shadow-card-hover);
 }
 
 .mg-btn-primary {
@@ -216,8 +241,8 @@
   border: 1px solid var(--line-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--surface-sheen), var(--shadow-modal);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
 }
 
 .mg-popover-menu {
@@ -225,6 +250,8 @@
   border: 1px solid var(--line-default);
   border-radius: var(--radius-md);
   box-shadow: var(--surface-sheen), var(--shadow-popover);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
 }
 
 .mg-row-selected {
@@ -243,6 +270,13 @@
   scrollbar-gutter: stable;
   overflow-anchor: none;
   contain: layout style;
+}
+
+.mg-battery-stage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 680px;
 }
 
 .mg-grid-proc {
@@ -282,9 +316,36 @@
 
 .mg-grid-sleep {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) 56px minmax(0, 0.95fr) 66px 92px;
+  grid-template-columns: minmax(0, 1.05fr) 54px minmax(0, 1.1fr) 68px 88px;
+  align-items: center;
+  column-gap: 10px;
+}
+
+.mg-grid-fw {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 140px;
   align-items: center;
   column-gap: 8px;
+}
+
+.mg-grid-xray-port {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 92px 104px;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.mg-grid-rollback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 132px;
+  align-items: center;
+  column-gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .mg-grid-rollback {
+    grid-template-columns: minmax(0, 1fr) 92px 84px 132px;
+  }
 }
 
 @keyframes mgFadeIn {

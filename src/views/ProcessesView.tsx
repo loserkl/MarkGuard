@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   Check,
   Copy,
   Cpu,
@@ -71,14 +73,23 @@ import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
 import { SectionHeader } from '../ui/SectionHeader'
 import { Switch } from '../ui/Switch'
+import {
+  compareStrings,
+  parseDurationToSeconds,
+  SearchInput,
+  SortableHeader,
+  useTableSort
+} from '../ui/TableKit'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'ports' | 'sleep'
 type BucketFilter = 'all' | 'heavy' | ProcessBucketKey
 type PortFilter = 'all' | 'exposed' | 'local'
 type PortProtoFilter = 'all' | 'tcp' | 'udp'
-type PortSortBy = 'port' | 'pid' | 'risk'
-type SortBy = 'memory' | 'cpu' | 'name'
+type PortSortBy = 'port' | 'process' | 'address' | 'risk' | 'pid'
+type SortBy = 'memory' | 'cpu' | 'name' | 'count'
+type SleepSortBy = 'process' | 'pid' | 'type' | 'duration'
+type ChildSortBy = 'memory' | 'cpu' | 'pid'
 type DrawerTab = 'about' | 'children'
 
 interface ProcessesViewProps {
@@ -155,16 +166,33 @@ export function ProcessesView({
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all')
   const [portFilter, setPortFilter] = useState<PortFilter>('all')
   const [portProto, setPortProto] = useState<PortProtoFilter>('all')
-  const [portSort, setPortSort] = useState<PortSortBy>('port')
   const [expandedAppSections, setExpandedAppSections] = useState<Record<string, boolean>>({})
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('about')
-  const [sortBy, setSortBy] = useState<SortBy>(() =>
-    readPersisted<SortBy>(
-      'processes.sortBy',
-      'memory',
-      (v): v is SortBy => v === 'memory' || v === 'cpu' || v === 'name'
-    )
-  )
+  const [expandDrawerPorts, setExpandDrawerPorts] = useState(false)
+  const [childSort, setChildSort] = useState<ChildSortBy>('memory')
+  const appSort = useTableSort<SortBy>({
+    defaultKey: 'memory',
+    defaultDir: 'desc',
+    defaultDirs: { memory: 'desc', cpu: 'desc', count: 'desc', name: 'asc' },
+    persistKey: 'processes.appSort',
+    validKeys: ['memory', 'cpu', 'name', 'count']
+  })
+  const portSortState = useTableSort<PortSortBy>({
+    defaultKey: 'port',
+    defaultDir: 'asc',
+    defaultDirs: { port: 'asc', process: 'asc', address: 'asc', risk: 'desc', pid: 'asc' },
+    persistKey: 'processes.portSort',
+    validKeys: ['port', 'process', 'address', 'risk', 'pid']
+  })
+  const sleepSort = useTableSort<SleepSortBy>({
+    defaultKey: 'duration',
+    defaultDir: 'desc',
+    defaultDirs: { process: 'asc', pid: 'asc', type: 'asc', duration: 'desc' },
+    persistKey: 'processes.sleepSort',
+    validKeys: ['process', 'pid', 'type', 'duration']
+  })
+  const sortBy = appSort.sortKey
+  const portSort = portSortState.sortKey
   const portInsightMap = useMemo(() => {
     const map = new Map<string, PortOwnerInsight>()
     for (const item of netXrayPorts ?? []) {
@@ -291,17 +319,21 @@ export function ProcessesView({
       )
     })
 
+    const sign = appSort.sortDir === 'asc' ? 1 : -1
     return [...filtered].sort((a, b) => {
       if (hoveringList && frozenOrderRef.current.size > 0) {
         const ia = frozenOrderRef.current.get(a.groupId)
         const ib = frozenOrderRef.current.get(b.groupId)
         if (ia !== undefined && ib !== undefined) { return ia - ib }
       }
-      if (sortBy === 'cpu') { return b.totalCpuPercent - a.totalCpuPercent }
-      if (sortBy === 'name') { return a.displayName.localeCompare(b.displayName) }
-      return b.totalMemoryBytes - a.totalMemoryBytes
+      let cmp = 0
+      if (sortBy === 'cpu') { cmp = a.totalCpuPercent - b.totalCpuPercent }
+      else if (sortBy === 'count') { cmp = a.processCount - b.processCount }
+      else if (sortBy === 'name') { cmp = compareStrings(a.displayName, b.displayName) }
+      else { cmp = a.totalMemoryBytes - b.totalMemoryBytes }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.displayName, b.displayName)
     })
-  }, [allGroups, bucketFilter, q, sortBy, hoveringList])
+  }, [allGroups, bucketFilter, q, sortBy, appSort.sortDir, hoveringList])
 
   useEffect(() => {
     if (!hoveringList) {
@@ -359,11 +391,16 @@ export function ProcessesView({
         )
       })
       .sort((a, b) => {
-        if (portSort === 'pid') { return a.pid - b.pid || a.port - b.port }
-        if (portSort === 'risk') { return riskWeight(b.risk) - riskWeight(a.risk) || a.port - b.port }
-        return a.port - b.port || a.pid - b.pid
+        const sign = portSortState.sortDir === 'asc' ? 1 : -1
+        let cmp = 0
+        if (portSort === 'pid') { cmp = a.pid - b.pid }
+        else if (portSort === 'process') { cmp = compareStrings(a.processName, b.processName) }
+        else if (portSort === 'address') { cmp = compareStrings(a.bindAddress, b.bindAddress) }
+        else if (portSort === 'risk') { cmp = riskWeight(a.risk) - riskWeight(b.risk) }
+        else { cmp = a.port - b.port }
+        return cmp !== 0 ? cmp * sign : a.port - b.port || a.pid - b.pid
       })
-  }, [snapshot, portFilter, portProto, portSort, q])
+  }, [snapshot, portFilter, portProto, portSort, portSortState.sortDir, q])
 
   const portSections = useMemo(() => buildPortSections(filteredPorts), [filteredPorts])
   const visiblePortsFlat = useMemo(
@@ -382,15 +419,29 @@ export function ProcessesView({
 
   const sleepList = useMemo(() => {
     const raw = snapshot?.sleepAssertions ?? []
-    if (!q) { return raw }
-    return raw.filter(
-      (s) =>
-        s.processName.toLowerCase().includes(q) ||
-        s.reason.toLowerCase().includes(q) ||
-        s.assertionType.toLowerCase().includes(q) ||
-        String(s.pid).includes(q)
-    )
-  }, [snapshot, q])
+    const filtered = !q
+      ? raw
+      : raw.filter(
+          (s) =>
+            s.processName.toLowerCase().includes(q) ||
+            s.reason.toLowerCase().includes(q) ||
+            s.assertionType.toLowerCase().includes(q) ||
+            String(s.pid).includes(q)
+        )
+    const sign = sleepSort.sortDir === 'asc' ? 1 : -1
+    return [...filtered].sort((a, b) => {
+      let cmp = 0
+      if (sleepSort.sortKey === 'process') { cmp = compareStrings(a.processName, b.processName) }
+      else if (sleepSort.sortKey === 'pid') { cmp = a.pid - b.pid }
+      else if (sleepSort.sortKey === 'type') { cmp = compareStrings(a.assertionType, b.assertionType) }
+      else { cmp = parseDurationToSeconds(a.duration) - parseDurationToSeconds(b.duration) }
+      return cmp !== 0 ? cmp * sign : a.pid - b.pid
+    })
+  }, [snapshot, q, sleepSort.sortKey, sleepSort.sortDir])
+
+  useEffect(() => {
+    setExpandDrawerPorts(false)
+  }, [selectedGroupId])
 
   const activePid = activeGroup?.processes[0]?.pid ?? 0
   useEffect(() => {
@@ -519,39 +570,96 @@ export function ProcessesView({
                 {
                   value: 'sleep',
                   label: '阻止休眠',
-                  count: sleepList.length,
+                  count: snapshot?.sleepAssertions.length ?? 0,
                   icon: <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
                 }
               ]}
             />
             <div className="flex items-center gap-1.5 pb-1.5">
               {tab === 'apps' && (
-                <DropdownSelect
-                  ariaLabel="排序方式"
-                  value={sortBy}
-                  options={[
-                    { value: 'memory', label: '按物理内存 ↓' },
-                    { value: 'cpu', label: '按 CPU 占比 ↓' },
-                    { value: 'name', label: '按名称 A-Z' }
-                  ]}
-                  onChange={(next) => {
-                    frozenOrderRef.current.clear()
-                    setSortBy(next)
-                    savePersisted('processes.sortBy', next)
-                  }}
-                />
+                <>
+                  <DropdownSelect
+                    ariaLabel="排序方式"
+                    value={sortBy}
+                    options={[
+                      { value: 'memory', label: '按物理内存' },
+                      { value: 'cpu', label: '按 CPU 占比' },
+                      { value: 'count', label: '按进程数' },
+                      { value: 'name', label: '按应用名称' }
+                    ]}
+                    onChange={(next) => {
+                      frozenOrderRef.current.clear()
+                      appSort.setSort(next)
+                    }}
+                  />
+                  <IconButton
+                    surface="subtle"
+                    label={appSort.sortDir === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+                    onClick={() => {
+                      frozenOrderRef.current.clear()
+                      appSort.toggleDir()
+                    }}
+                  >
+                    {appSort.sortDir === 'asc' ? (
+                      <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                </>
               )}
               {tab === 'ports' && (
-                <DropdownSelect
-                  ariaLabel="端口排序方式"
-                  value={portSort}
-                  options={[
-                    { value: 'port', label: '按端口号 ↑' },
-                    { value: 'risk', label: '按暴露面优先' },
-                    { value: 'pid', label: '按 PID ↑' }
-                  ]}
-                  onChange={setPortSort}
-                />
+                <>
+                  <DropdownSelect
+                    ariaLabel="端口排序方式"
+                    value={portSort}
+                    options={[
+                      { value: 'port', label: '按端口号' },
+                      { value: 'process', label: '按所属进程' },
+                      { value: 'address', label: '按监听地址' },
+                      { value: 'risk', label: '按暴露范围' },
+                      { value: 'pid', label: '按 PID' }
+                    ]}
+                    onChange={(next) => portSortState.setSort(next)}
+                  />
+                  <IconButton
+                    surface="subtle"
+                    label={portSortState.sortDir === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+                    onClick={portSortState.toggleDir}
+                  >
+                    {portSortState.sortDir === 'asc' ? (
+                      <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                </>
+              )}
+              {tab === 'sleep' && (
+                <>
+                  <DropdownSelect
+                    ariaLabel="休眠锁排序方式"
+                    value={sleepSort.sortKey}
+                    options={[
+                      { value: 'duration', label: '按持续时长' },
+                      { value: 'process', label: '按进程名' },
+                      { value: 'pid', label: '按 PID' },
+                      { value: 'type', label: '按锁类型' }
+                    ]}
+                    onChange={(next) => sleepSort.setSort(next)}
+                  />
+                  <IconButton
+                    surface="subtle"
+                    label={sleepSort.sortDir === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+                    onClick={sleepSort.toggleDir}
+                  >
+                    {sleepSort.sortDir === 'asc' ? (
+                      <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                </>
               )}
               <IconButton
                 surface="subtle"
@@ -579,26 +687,13 @@ export function ProcessesView({
           </div>
 
           <div className="flex min-h-10 flex-wrap items-center gap-2 px-3 py-1.5">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                strokeWidth={1.75}
-              />
-              <input
-                type="text"
-                data-view-search="true"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && query) {
-                    e.preventDefault()
-                    setQuery('')
-                  }
-                }}
-                placeholder="筛选应用、端口或 PID…"
-                className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-              />
-            </div>
+            <SearchInput
+              dataViewSearch
+              value={query}
+              onChange={setQuery}
+              placeholder="筛选应用、端口或 PID…"
+              className="w-48"
+            />
 
             {tab === 'apps' && (
               <div
@@ -725,8 +820,8 @@ export function ProcessesView({
             </div>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'ports' && portFilter === 'exposed'}
+              data-composite-row="true"
+              aria-pressed={tab === 'ports' && portFilter === 'exposed'}
               onClick={() => {
                 setTab('ports')
                 setPortFilter('exposed')
@@ -751,17 +846,55 @@ export function ProcessesView({
             onMouseLeave={() => setHoveringList(false)}
           >
             <div className="mg-grid-proc h-7 shrink-0 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-              <div className="flex items-center gap-2">
-                <span>应用</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <SortableHeader
+                  label="应用"
+                  sortKey="name"
+                  activeKey={sortBy}
+                  dir={appSort.sortDir}
+                  onSort={(k) => {
+                    frozenOrderRef.current.clear()
+                    appSort.toggleSort(k)
+                  }}
+                />
                 {hoveringList && (
-                  <span className="rounded-xs bg-subtle px-1.5 py-0.5 text-2xs text-ink-tertiary">
+                  <span className="shrink-0 rounded-xs bg-subtle px-1.5 py-0.5 text-2xs text-ink-tertiary">
                     已暂停排序
                   </span>
                 )}
               </div>
-              <div>物理内存</div>
-              <div className="text-right">CPU</div>
-              <div className="text-right">进程</div>
+              <SortableHeader
+                label="物理内存"
+                sortKey="memory"
+                activeKey={sortBy}
+                dir={appSort.sortDir}
+                onSort={(k) => {
+                  frozenOrderRef.current.clear()
+                  appSort.toggleSort(k)
+                }}
+              />
+              <SortableHeader
+                label="CPU"
+                sortKey="cpu"
+                activeKey={sortBy}
+                dir={appSort.sortDir}
+                align="right"
+                onSort={(k) => {
+                  frozenOrderRef.current.clear()
+                  appSort.toggleSort(k)
+                }}
+              />
+              <SortableHeader
+                label="进程"
+                sortKey="count"
+                activeKey={sortBy}
+                dir={appSort.sortDir}
+                align="right"
+                onSort={(k) => {
+                  frozenOrderRef.current.clear()
+                  appSort.toggleSort(k)
+                }}
+              />
             </div>
 
             <div className="mg-scroll-pane flex-1">
@@ -1306,10 +1439,35 @@ export function ProcessesView({
         {tab === 'ports' && (
           <section className="mg-deck flex min-h-0 flex-1 flex-col">
             <div className="mg-grid-port h-7 shrink-0 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-              <div>端口</div>
-              <div>所属进程</div>
-              <div>监听地址</div>
-              <div className="text-right">访问范围</div>
+              <SortableHeader
+                label="端口"
+                sortKey="port"
+                activeKey={portSort}
+                dir={portSortState.sortDir}
+                onSort={portSortState.toggleSort}
+              />
+              <SortableHeader
+                label="所属进程"
+                sortKey="process"
+                activeKey={portSort}
+                dir={portSortState.sortDir}
+                onSort={portSortState.toggleSort}
+              />
+              <SortableHeader
+                label="监听地址"
+                sortKey="address"
+                activeKey={portSort}
+                dir={portSortState.sortDir}
+                onSort={portSortState.toggleSort}
+              />
+              <SortableHeader
+                label="访问范围"
+                sortKey="risk"
+                activeKey={portSort}
+                dir={portSortState.sortDir}
+                align="right"
+                onSort={portSortState.toggleSort}
+              />
             </div>
 
             <div className="mg-scroll-pane flex-1">
@@ -1654,8 +1812,11 @@ export function ProcessesView({
                               selected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
                           >
-                            <div className="flex items-center gap-1.5 font-mono-code font-semibold text-ink-primary tabular-nums">
+                            <div className="flex items-center gap-1 font-mono-code font-semibold text-ink-primary tabular-nums">
                               <span>:{item.port}</span>
+                              <span className="rounded-xs bg-subtle px-1 text-2xs font-normal text-ink-tertiary">
+                                {item.protocol.toUpperCase()}
+                              </span>
                             </div>
                             <div className="flex items-center gap-2 min-w-0">
                               <AppGlyph
@@ -1712,9 +1873,37 @@ export function ProcessesView({
         {/* Tab 3: Sleep Blockers */}
         {tab === 'sleep' && (
           <section className="mg-deck flex min-h-0 flex-1 flex-col">
-            <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-              <span>进程与休眠锁原因</span>
-              <span>持续时间 / 操作</span>
+            <div className="mg-grid-sleep h-7 shrink-0 border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
+              <SortableHeader
+                label="进程 / 原因"
+                sortKey="process"
+                activeKey={sleepSort.sortKey}
+                dir={sleepSort.sortDir}
+                onSort={sleepSort.toggleSort}
+              />
+              <SortableHeader
+                label="PID"
+                sortKey="pid"
+                activeKey={sleepSort.sortKey}
+                dir={sleepSort.sortDir}
+                onSort={sleepSort.toggleSort}
+              />
+              <SortableHeader
+                label="休眠锁类型"
+                sortKey="type"
+                activeKey={sleepSort.sortKey}
+                dir={sleepSort.sortDir}
+                onSort={sleepSort.toggleSort}
+              />
+              <SortableHeader
+                label="持续时长"
+                sortKey="duration"
+                activeKey={sleepSort.sortKey}
+                dir={sleepSort.sortDir}
+                align="right"
+                onSort={sleepSort.toggleSort}
+              />
+              <div className="text-right">操作</div>
             </div>
             <div className="mg-scroll-pane flex-1">
             {sleepList.length === 0 ? (
@@ -1890,22 +2079,31 @@ export function ProcessesView({
                         }
                         openContextMenu(e, items)
                       }}
-                      className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-hover transition-colors"
+                      className="mg-grid-sleep h-10 px-3 hover:bg-hover transition-colors"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-ink-primary">
-                            {s.processName}
-                          </span>
-                          <span className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
-                            PID {s.pid}
-                          </span>
-                          <Badge tone="warn">{s.assertionType}</Badge>
+                      <div
+                        className="min-w-0"
+                        title={`${s.processName} (PID ${s.pid})\n${s.reason}`}
+                      >
+                        <div className="truncate text-xs font-semibold leading-tight text-ink-primary">
+                          {s.processName}
                         </div>
-                        <p className="mt-0.5 truncate text-2xs text-ink-secondary">{s.reason}</p>
+                        <div className="truncate text-2xs leading-tight text-ink-tertiary">
+                          {s.reason}
+                        </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-num text-2xs text-ink-tertiary">{s.duration}</span>
+                      <div className="font-mono-code text-2xs text-ink-tertiary tabular-nums">
+                        {s.pid}
+                      </div>
+                      <div className="min-w-0" title={s.assertionType}>
+                        <Badge tone="warn" className="max-w-full">
+                          <span className="truncate">{s.assertionType}</span>
+                        </Badge>
+                      </div>
+                      <div className="text-right font-num text-2xs text-ink-secondary">
+                        {s.duration}
+                      </div>
+                      <div className="flex shrink-0 items-center justify-end gap-1">
                         {matchedGroup && (
                           <Button
                             size="sm"
@@ -1920,34 +2118,21 @@ export function ProcessesView({
                           </Button>
                         )}
                         {!isProt && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() =>
-                                setConfirmTarget({
-                                  pid: s.pid,
-                                  name: s.processName,
-                                  force: false
-                                })
-                              }
-                            >
-                              退出
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onClick={() =>
-                                setConfirmTarget({
-                                  pid: s.pid,
-                                  name: s.processName,
-                                  force: true
-                                })
-                              }
-                            >
-                              强制
-                            </Button>
-                          </>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() =>
+                              setConfirmTarget({
+                                pid: s.pid,
+                                name: s.processName,
+                                force: false,
+                                serviceId: matchedGroup?.serviceId,
+                                serviceKeepAlive: matchedGroup?.serviceKeepAlive
+                              })
+                            }
+                          >
+                            退出
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -2253,7 +2438,7 @@ export function ProcessesView({
                               <Badge tone="neutral">{groupPorts.length}</Badge>
                             </div>
                             <div className="divide-y divide-line-hairline">
-                              {groupPorts.slice(0, 6).map((p) => (
+                              {(expandDrawerPorts ? groupPorts : groupPorts.slice(0, 6)).map((p) => (
                                 <div
                                   key={`${p.protocol}-${p.bindAddress}-${p.port}-${p.pid}`}
                                   onContextMenu={(e) =>
@@ -2343,16 +2528,33 @@ export function ProcessesView({
                                     </span>
                                     <Badge tone={p.risk}>{p.exposure}</Badge>
                                   </div>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => void onOpenLocalPort(p.port)}
-                                  >
-                                    浏览器打开
-                                  </Button>
+                                  {p.protocol.toUpperCase() !== 'UDP' ? (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => void onOpenLocalPort(p.port)}
+                                    >
+                                      浏览器打开
+                                    </Button>
+                                  ) : (
+                                    <span className="text-2xs text-ink-tertiary">UDP</span>
+                                  )}
                                 </div>
                               ))}
                             </div>
+                            {groupPorts.length > 6 && (
+                              <div className="pt-1 text-center">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setExpandDrawerPorts((v) => !v)}
+                                >
+                                  {expandDrawerPorts
+                                    ? '收起部分端口'
+                                    : `展开全部端口 (${groupPorts.length})`}
+                                </Button>
+                              </div>
+                            )}
                           </div>
                         )
                       })()}
@@ -2600,30 +2802,48 @@ export function ProcessesView({
                     </div>
                   ) : (
                     <div className="mg-inset-card divide-y divide-line-hairline px-3">
-                      <div className="flex items-center justify-between py-2 text-2xs">
+                      <div className="flex items-center justify-between gap-2 py-2 text-2xs">
                         <span className="font-medium text-ink-tertiary">
                           共 {activeGroup.processes.length} 个子进程
                         </span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            const pidText = activeGroup.pids.join(', ')
-                            void copyPlainText(pidText).then((ok) => {
-                              onNotify(
-                                ok ? 'ok' : 'danger',
-                                ok
-                                  ? `已复制全部 PID（${activeGroup.pids.length} 个）`
-                                  : '复制 PID 失败'
-                              )
-                            })
-                          }}
-                        >
-                          <Copy className="h-3 w-3" strokeWidth={1.75} />
-                          复制全部 PID
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          <DropdownSelect
+                            ariaLabel="子进程排序"
+                            value={childSort}
+                            options={[
+                              { value: 'memory', label: '按内存' },
+                              { value: 'cpu', label: '按 CPU' },
+                              { value: 'pid', label: '按 PID' }
+                            ]}
+                            onChange={setChildSort}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              const pidText = activeGroup.pids.join(', ')
+                              void copyPlainText(pidText).then((ok) => {
+                                onNotify(
+                                  ok ? 'ok' : 'danger',
+                                  ok
+                                    ? `已复制全部 PID（${activeGroup.pids.length} 个）`
+                                    : '复制 PID 失败'
+                                )
+                              })
+                            }}
+                          >
+                            <Copy className="h-3 w-3" strokeWidth={1.75} />
+                            复制 PID
+                          </Button>
+                        </div>
                       </div>
-                      {activeGroup.processes.map((proc) => {
+                      {[...activeGroup.processes]
+                        .sort((a, b) => {
+                          if (childSort === 'cpu') { return b.cpuPercent - a.cpuPercent }
+                          if (childSort === 'pid') { return a.pid - b.pid }
+                          return b.memoryBytes - a.memoryBytes
+                        })
+                        .map((proc) => {
                         const share =
                           activeGroup.totalMemoryBytes > 0
                             ? (proc.memoryBytes / activeGroup.totalMemoryBytes) * 100
@@ -2761,7 +2981,7 @@ export function ProcessesView({
                               }
                               openContextMenu(e, items)
                             }}
-                            className="space-y-1 py-2 text-2xs"
+                            className="-mx-3 space-y-1 px-3 py-2 text-2xs hover:bg-hover transition-colors"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0">
@@ -2814,7 +3034,7 @@ export function ProcessesView({
                   )}
                 </div>
 
-                <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
+                <div className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-t border-line bg-card/90 px-3">
                   {activeGroup.isProtected ? (
                     <span className="text-2xs text-ink-tertiary flex items-center gap-1.5">
                       <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -2822,96 +3042,101 @@ export function ProcessesView({
                     </span>
                   ) : (
                     <>
-                      <Button
-                        size="md"
-                        variant="ghost"
-                        onClick={() => {
-                          const p = activeGroup.bundlePath || activeGroup.processes[0]?.exePath
-                          if (p) { onRevealPath(p) }
-                        }}
-                      >
-                        {REVEAL_SHORT_LABEL}
-                      </Button>
-                      {IS_MAC && onSuspendAppGroup && (
-                        <Button
-                          size="md"
-                          variant="secondary"
-                          disabled={busySuspend}
-                          onClick={async () => {
-                            setBusySuspend(true)
-                            try {
-                              await onSuspendAppGroup(
+                      <div className="flex shrink-0 items-center gap-1">
+                        <IconButton
+                          surface="subtle"
+                          label={REVEAL_SHORT_LABEL}
+                          onClick={() => {
+                            const p = activeGroup.bundlePath || activeGroup.processes[0]?.exePath
+                            if (p) { onRevealPath(p) }
+                          }}
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </IconButton>
+                        {IS_MAC && onSuspendAppGroup && (
+                          <IconButton
+                            surface="subtle"
+                            label={activeGroup.isSuspended ? '恢复运行' : '冻结暂停省电'}
+                            disabled={busySuspend}
+                            onClick={async () => {
+                              setBusySuspend(true)
+                              try {
+                                await onSuspendAppGroup(
+                                  activeGroup.displayName,
+                                  activeGroup.pids,
+                                  !activeGroup.isSuspended
+                                )
+                              } finally {
+                                setBusySuspend(false)
+                              }
+                            }}
+                          >
+                            <Snowflake
+                              className={`h-3.5 w-3.5 ${activeGroup.isSuspended ? 'text-accent' : ''}`}
+                              strokeWidth={1.75}
+                            />
+                          </IconButton>
+                        )}
+                        {activeGroup.bundlePath && activeGroup.bundlePath.endsWith('.app') && (
+                          <IconButton
+                            surface="subtle"
+                            label="重启应用"
+                            onClick={async () => {
+                              const bundle = activeGroup.bundlePath ?? ''
+                              const res = await onStopAppGroup(
                                 activeGroup.displayName,
                                 activeGroup.pids,
-                                !activeGroup.isSuspended
+                                false,
+                                true
                               )
-                            } finally {
-                              setBusySuspend(false)
-                            }
-                          }}
-                        >
-                          <Snowflake className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          {activeGroup.isSuspended ? '恢复运行' : '冻结暂停'}
-                        </Button>
-                      )}
-                      {activeGroup.bundlePath && activeGroup.bundlePath.endsWith('.app') && (
+                              if (!res || res.ok) {
+                                window.setTimeout(() => onOpenAppBundle(bundle), 650)
+                                onNotify('ok', `正在重启「${activeGroup.displayName}」…`)
+                              } else {
+                                onNotify('danger', res.error ?? '退出应用失败，无法重启')
+                              }
+                            }}
+                          >
+                            <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <Button
-                          size="md"
-                          variant="secondary"
-                          onClick={async () => {
-                            const bundle = activeGroup.bundlePath ?? ''
-                            const res = await onStopAppGroup(
-                              activeGroup.displayName,
-                              activeGroup.pids,
-                              false,
-                              true
-                            )
-                            if (!res || res.ok) {
-                              window.setTimeout(() => onOpenAppBundle(bundle), 650)
-                              onNotify('ok', `正在重启「${activeGroup.displayName}」…`)
-                            } else {
-                              onNotify('danger', res.error ?? '退出应用失败，无法重启')
-                            }
-                          }}
+                          size="sm"
+                          variant="danger"
+                          onClick={() =>
+                            setConfirmTarget({
+                              pid: activeGroup.processes[0]?.pid ?? 0,
+                              pids: activeGroup.pids,
+                              name: activeGroup.displayName,
+                              force: true,
+                              serviceId: activeGroup.serviceId,
+                              serviceKeepAlive: activeGroup.serviceKeepAlive
+                            })
+                          }
                         >
-                          <RotateCw className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          重启应用
+                          强制结束
                         </Button>
-                      )}
-                      <Button
-                        size="md"
-                        variant="danger"
-                        onClick={() =>
-                          setConfirmTarget({
-                            pid: activeGroup.processes[0]?.pid ?? 0,
-                            pids: activeGroup.pids,
-                            name: activeGroup.displayName,
-                            force: true,
-                            serviceId: activeGroup.serviceId,
-                            serviceKeepAlive: activeGroup.serviceKeepAlive
-                          })
-                        }
-                      >
-                        强制结束
-                      </Button>
-                      <Button
-                        size="md"
-                        variant="primary"
-                        onClick={() =>
-                          setConfirmTarget({
-                            pid: activeGroup.processes[0]?.pid ?? 0,
-                            pids: activeGroup.pids,
-                            name: activeGroup.displayName,
-                            force: false,
-                            serviceId: activeGroup.serviceId,
-                            serviceKeepAlive: activeGroup.serviceKeepAlive
-                          })
-                        }
-                      >
-                        {activeGroup.processCount > 1
-                          ? `退出全部 (${activeGroup.processCount})`
-                          : '退出进程'}
-                      </Button>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() =>
+                            setConfirmTarget({
+                              pid: activeGroup.processes[0]?.pid ?? 0,
+                              pids: activeGroup.pids,
+                              name: activeGroup.displayName,
+                              force: false,
+                              serviceId: activeGroup.serviceId,
+                              serviceKeepAlive: activeGroup.serviceKeepAlive
+                            })
+                          }
+                        >
+                          {activeGroup.processCount > 1
+                            ? `退出 (${activeGroup.processCount})`
+                            : '退出'}
+                        </Button>
+                      </div>
                     </>
                   )}
                 </div>
@@ -3053,9 +3278,9 @@ export function ProcessesView({
                   }}
                   className="mg-inset-card p-3 space-y-2"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="space-y-2">
                     <h3 className="text-xs font-semibold text-ink-primary">监听信息</h3>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -3089,13 +3314,15 @@ export function ProcessesView({
                           分流诊断
                         </Button>
                       )}
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => void onOpenLocalPort(activePort.port)}
-                      >
-                        浏览器打开
-                      </Button>
+                      {activePort.protocol.toUpperCase() !== 'UDP' && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void onOpenLocalPort(activePort.port)}
+                        >
+                          浏览器打开
+                        </Button>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-[84px_1fr] items-center gap-2">
@@ -3269,7 +3496,10 @@ export function ProcessesView({
 
               <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
                 {activePort.isProtected ? (
-                  <span className="text-2xs text-ink-tertiary">系统内置服务端口，禁止关闭</span>
+                  <span className="inline-flex items-center gap-1.5 text-2xs text-ink-tertiary">
+                    <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    系统内置服务端口，禁止关闭
+                  </span>
                 ) : (
                   <>
                     <Button

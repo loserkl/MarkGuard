@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   Archive,
+  ArrowDown,
+  ArrowUp,
   Check,
   CheckSquare,
   Copy,
@@ -9,7 +11,6 @@ import {
   HardDrive,
   Package,
   Play,
-  Search,
   Shield,
   ShieldOff,
   Square,
@@ -22,6 +23,7 @@ import {
   copyPlainText,
   findFirewallRuleForTarget,
   FIREWALL_SCOPE_DESC,
+  IS_MAC,
   isFirewallControllablePath,
   readPersisted,
   resolveControllableFirewallPath,
@@ -52,13 +54,24 @@ import { openContextMenu } from '../ui/ContextMenu'
 import { DropdownSelect } from '../ui/DropdownSelect'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
+import {
+  compareStrings,
+  SearchInput,
+  SortableHeader,
+  TablePagination,
+  useTableSort
+} from '../ui/TableKit'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type SubTab = 'apps' | 'startup' | 'residue' | 'profiles'
 type ProfileMode = 'purge' | 'launch'
 type StartupFilter = 'all' | 'running' | 'orphan' | 'user'
 type AppFilter = 'all' | 'running' | 'with_data'
-type AppSort = 'size' | 'name' | 'running'
+type AppSort = 'size' | 'name' | 'running' | 'related'
+type ResidueSort = 'size' | 'count' | 'name'
+type PurgeSort = 'name' | 'cpu' | 'memory'
+type LaunchSort = 'name' | 'running' | 'pinned'
+const RESIDUE_PAGE_SIZE = 50
 
 interface PinnedLaunchApp {
   name: string
@@ -175,13 +188,37 @@ export function StartupView({
   const [tab, setTab] = useState<SubTab>('apps')
   const [appFilter, setAppFilter] = useState<AppFilter>('all')
   const [residueOrphanOnly, setResidueOrphanOnly] = useState(false)
-  const [appSort, setAppSort] = useState<AppSort>(() =>
-    readPersisted<AppSort>(
-      'startup.appSort',
-      'size',
-      (v): v is AppSort => v === 'size' || v === 'name' || v === 'running'
-    )
-  )
+  const appSortState = useTableSort<AppSort>({
+    defaultKey: 'size',
+    defaultDir: 'desc',
+    defaultDirs: { size: 'desc', name: 'asc', running: 'desc', related: 'desc' },
+    persistKey: 'startup.appSort',
+    validKeys: ['size', 'name', 'running', 'related']
+  })
+  const residueSortState = useTableSort<ResidueSort>({
+    defaultKey: 'size',
+    defaultDir: 'desc',
+    defaultDirs: { size: 'desc', count: 'desc', name: 'asc' },
+    persistKey: 'startup.residueSort',
+    validKeys: ['size', 'count', 'name']
+  })
+  const purgeSortState = useTableSort<PurgeSort>({
+    defaultKey: 'memory',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', cpu: 'desc', memory: 'desc' },
+    persistKey: 'startup.purgeSort',
+    validKeys: ['name', 'cpu', 'memory']
+  })
+  const launchSortState = useTableSort<LaunchSort>({
+    defaultKey: 'pinned',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', running: 'desc', pinned: 'desc' },
+    persistKey: 'startup.launchSort',
+    validKeys: ['name', 'running', 'pinned']
+  })
+  const [residuePage, setResiduePage] = useState(1)
+  const appSort = appSortState.sortKey
+  const residueSort = residueSortState.sortKey
   const [profileMode, setProfileMode] = useState<ProfileMode>('purge')
   const [purgeSelection, setPurgeSelection] = useState<Record<string, boolean>>({})
   const [savedPurgeIds, setSavedPurgeIds] = useState<string[]>(() =>
@@ -251,7 +288,7 @@ export function StartupView({
     }
     if (
       (initialSubTab !== 'startup' && !initialStartupId && !initialFilter) ||
-      (initialSubTab === 'startup' && !initialStartupId && (!initialFilter || initialFilter === 'user'))
+      (initialSubTab === 'startup' && !initialStartupId && !initialFilter)
     ) {
       onClearInitialFocus?.()
     }
@@ -279,14 +316,20 @@ export function StartupView({
         a.appPath.toLowerCase().includes(q)
       )
     })
+    const sign = appSortState.sortDir === 'asc' ? 1 : -1
     return [...base].sort((a, b) => {
-      if (appSort === 'name') { return a.name.localeCompare(b.name) }
-      if (appSort === 'running') {
-        return Number(b.isRunning) - Number(a.isRunning) || b.totalSizeBytes - a.totalSizeBytes
+      let cmp = 0
+      if (appSort === 'name') { cmp = compareStrings(a.name, b.name) }
+      else if (appSort === 'running') {
+        cmp = Number(a.isRunning) - Number(b.isRunning) || a.totalSizeBytes - b.totalSizeBytes
+      } else if (appSort === 'related') {
+        cmp = a.relatedEntries.length - b.relatedEntries.length || a.dataSizeBytes - b.dataSizeBytes
+      } else {
+        cmp = a.totalSizeBytes - b.totalSizeBytes
       }
-      return b.totalSizeBytes - a.totalSizeBytes
+      return cmp !== 0 ? cmp * sign : compareStrings(a.name, b.name)
     })
-  }, [installedApps, q, appSort, appFilter])
+  }, [installedApps, q, appSort, appSortState.sortDir, appFilter])
 
   const totalAppsSize = useMemo(
     () => installedApps.reduce((sum, a) => sum + a.totalSizeBytes, 0),
@@ -341,9 +384,6 @@ export function StartupView({
     enabled: tab === 'apps'
   })
 
-  const [residueSort, setResidueSort] = useState<'size' | 'name' | 'count'>('size')
-  const [showAllResidues, setShowAllResidues] = useState(false)
-
   const filteredResidues = useMemo(() => {
     const base = residueGroups.filter((g) => {
       if (residueOrphanOnly && !g.isOrphan) { return false }
@@ -353,16 +393,30 @@ export function StartupView({
         (g.bundleId?.toLowerCase().includes(q) ?? false)
       )
     })
+    const sign = residueSortState.sortDir === 'asc' ? 1 : -1
     return [...base].sort((a, b) => {
-      if (residueSort === 'name') { return a.appName.localeCompare(b.appName) }
-      if (residueSort === 'count') { return b.entries.length - a.entries.length || b.totalSizeBytes - a.totalSizeBytes }
-      return b.totalSizeBytes - a.totalSizeBytes
+      let cmp = 0
+      if (residueSort === 'name') { cmp = compareStrings(a.appName, b.appName) }
+      else if (residueSort === 'count') {
+        cmp = a.entries.length - b.entries.length || a.totalSizeBytes - b.totalSizeBytes
+      } else {
+        cmp = a.totalSizeBytes - b.totalSizeBytes
+      }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.appName, b.appName)
     })
-  }, [residueGroups, residueOrphanOnly, q, residueSort])
+  }, [residueGroups, residueOrphanOnly, q, residueSort, residueSortState.sortDir])
 
-  const visibleResidues = useMemo(
-    () => (showAllResidues ? filteredResidues : filteredResidues.slice(0, 100)),
-    [filteredResidues, showAllResidues]
+  const totalResiduePages = Math.max(1, Math.ceil(filteredResidues.length / RESIDUE_PAGE_SIZE))
+  const safeResiduePage = Math.min(residuePage, totalResiduePages)
+  const residueStart = filteredResidues.length === 0 ? 0 : (safeResiduePage - 1) * RESIDUE_PAGE_SIZE + 1
+  const residueEnd = Math.min(filteredResidues.length, safeResiduePage * RESIDUE_PAGE_SIZE)
+  const pagedResidues = useMemo(
+    () =>
+      filteredResidues.slice(
+        (safeResiduePage - 1) * RESIDUE_PAGE_SIZE,
+        safeResiduePage * RESIDUE_PAGE_SIZE
+      ),
+    [filteredResidues, safeResiduePage]
   )
 
   const runningGroupMaps = useMemo(
@@ -370,18 +424,30 @@ export function StartupView({
     [runningAppGroups]
   )
 
+  const runningPurgeBaseGroups = useMemo(
+    () =>
+      runningAppGroups.filter(
+        (g) => !g.isProtected && !g.displayName.toLowerCase().includes('markguard')
+      ),
+    [runningAppGroups]
+  )
+
   const purgeCandidateGroups = useMemo(() => {
-    const base = runningAppGroups.filter(
-      (g) => !g.isProtected && !g.displayName.toLowerCase().includes('markguard')
-    )
     const filtered = q
-      ? base.filter(
+      ? runningPurgeBaseGroups.filter(
           (g) =>
             g.displayName.toLowerCase().includes(q) || g.category.toLowerCase().includes(q)
         )
-      : base
-    return [...filtered].sort((a, b) => b.totalMemoryBytes - a.totalMemoryBytes)
-  }, [runningAppGroups, q])
+      : runningPurgeBaseGroups
+    const sign = purgeSortState.sortDir === 'asc' ? 1 : -1
+    return [...filtered].sort((a, b) => {
+      let cmp = 0
+      if (purgeSortState.sortKey === 'name') { cmp = compareStrings(a.displayName, b.displayName) }
+      else if (purgeSortState.sortKey === 'cpu') { cmp = a.totalCpuPercent - b.totalCpuPercent }
+      else { cmp = a.totalMemoryBytes - b.totalMemoryBytes }
+      return cmp !== 0 ? cmp * sign : compareStrings(a.displayName, b.displayName)
+    })
+  }, [runningPurgeBaseGroups, q, purgeSortState.sortKey, purgeSortState.sortDir])
 
   const isPurgeGroupChecked = (g: AppProcessGroup): boolean => {
     if (g.groupId in purgeSelection) {
@@ -394,9 +460,9 @@ export function StartupView({
   }
 
   const selectedPurgeGroups = useMemo(
-    () => purgeCandidateGroups.filter((g) => isPurgeGroupChecked(g)),
+    () => runningPurgeBaseGroups.filter((g) => isPurgeGroupChecked(g)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [purgeCandidateGroups, purgeSelection, savedPurgeIds]
+    [runningPurgeBaseGroups, purgeSelection, savedPurgeIds]
   )
 
   const selectedPurgeBytes = useMemo(
@@ -425,15 +491,31 @@ export function StartupView({
         (app.bundleId?.toLowerCase().includes(q) ?? false)
       )
     })
+    const sign = launchSortState.sortDir === 'asc' ? 1 : -1
     return [...base].sort((a, b) => {
-      const pa = launchPathSet.has(a.appPath.toLowerCase()) ? 1 : 0
-      const pb = launchPathSet.has(b.appPath.toLowerCase()) ? 1 : 0
-      if (pa !== pb) {
-        return pb - pa
+      let cmp = 0
+      if (launchSortState.sortKey === 'pinned') {
+        const pa = launchPathSet.has(a.appPath.toLowerCase()) ? 1 : 0
+        const pb = launchPathSet.has(b.appPath.toLowerCase()) ? 1 : 0
+        cmp = pa - pb
+      } else if (launchSortState.sortKey === 'running') {
+        const ra =
+          runningGroupMaps.byPathMap.get(a.appPath.toLowerCase()) ??
+          runningGroupMaps.byNameMap.get(a.name.toLowerCase())
+            ? 1
+            : 0
+        const rb =
+          runningGroupMaps.byPathMap.get(b.appPath.toLowerCase()) ??
+          runningGroupMaps.byNameMap.get(b.name.toLowerCase())
+            ? 1
+            : 0
+        cmp = ra - rb
+      } else {
+        cmp = compareStrings(a.name, b.name)
       }
-      return a.name.localeCompare(b.name)
+      return cmp !== 0 ? cmp * sign : compareStrings(a.name, b.name)
     })
-  }, [installedApps, launchPinnedOnly, launchPathSet, q])
+  }, [installedApps, launchPinnedOnly, launchPathSet, q, launchSortState.sortKey, launchSortState.sortDir, runningGroupMaps])
 
   const pendingLaunchApps = useMemo(
     () =>
@@ -521,14 +603,14 @@ export function StartupView({
   }
 
   const activeResidue = useMemo(() => {
-    if (filteredResidues.length === 0) {
+    if (pagedResidues.length === 0) {
       return null
     }
-    return filteredResidues.find((g) => g.id === selectedResidueId) ?? filteredResidues[0]
-  }, [filteredResidues, selectedResidueId])
+    return pagedResidues.find((g) => g.id === selectedResidueId) ?? pagedResidues[0]
+  }, [pagedResidues, selectedResidueId])
 
   useListKeyboardNav({
-    items: visibleResidues,
+    items: pagedResidues,
     activeId: activeResidue?.id ?? null,
     getId: (g) => g.id,
     onSelect: (g) => setSelectedResidueId(g.id),
@@ -568,11 +650,19 @@ export function StartupView({
 
   const handleConfirmQuarantine = async () => {
     if (!confirmQuarantine) { return }
+    const quarantinedPaths = confirmQuarantine.paths
     setBusy(true)
     try {
-      const ok = await onQuarantineResidues(confirmQuarantine.appName, confirmQuarantine.paths)
+      const ok = await onQuarantineResidues(confirmQuarantine.appName, quarantinedPaths)
       setConfirmQuarantine(null)
       if (ok) {
+        setSelectedPaths((prev) => {
+          const next = { ...prev }
+          for (const p of quarantinedPaths) {
+            delete next[p]
+          }
+          return next
+        })
         if (tab === 'apps') { onRefreshApps() }
         else if (tab === 'residue') { onScanResidues() }
       }
@@ -635,28 +725,22 @@ export function StartupView({
 
           {tab !== 'startup' && (
           <div className="flex min-h-10 flex-wrap items-center gap-1.5 px-3 py-1.5">
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                strokeWidth={1.75}
-              />
-              <input
-                type="text"
-                data-view-search="true"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && query) {
-                    e.preventDefault()
-                    setQuery('')
-                  }
-                }}
-                placeholder={
-                  tab === 'apps' ? '筛选已安装应用名称或标识…' : '筛选软件名或服务标识…'
-                }
-                className="h-7 w-48 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-              />
-            </div>
+            <SearchInput
+              dataViewSearch
+              value={query}
+              onChange={(v) => {
+                setQuery(v)
+                setResiduePage(1)
+              }}
+              placeholder={
+                tab === 'apps'
+                  ? '筛选已安装应用名称或标识…'
+                  : tab === 'residue'
+                    ? '筛选卸载残留应用名或标识…'
+                    : '筛选应用名称或分类…'
+              }
+              className="w-48"
+            />
 
             {tab === 'apps' && (
               <>
@@ -664,15 +748,24 @@ export function StartupView({
                   ariaLabel="应用排序方式"
                   value={appSort}
                   options={[
-                    { value: 'size', label: '按总占用 ↓' },
-                    { value: 'name', label: '按名称 A-Z' },
+                    { value: 'size', label: '按总占用' },
+                    { value: 'related', label: '按关联数据' },
+                    { value: 'name', label: '按名称' },
                     { value: 'running', label: '运行中优先' }
                   ]}
-                  onChange={(next) => {
-                    setAppSort(next)
-                    savePersisted('startup.appSort', next)
-                  }}
+                  onChange={(next) => appSortState.setSort(next)}
                 />
+                <IconButton
+                  surface="subtle"
+                  label={appSortState.sortDir === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+                  onClick={appSortState.toggleDir}
+                >
+                  {appSortState.sortDir === 'asc' ? (
+                    <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </IconButton>
                 <div
                   role="tablist"
                   aria-label="筛选已安装应用"
@@ -701,18 +794,18 @@ export function StartupView({
                     </button>
                   ))}
                 </div>
-                {installedApps.length > 0 && (
+                {filteredApps.length > 0 && (
                   <Button
                     size="sm"
                     variant="ghost"
                     className="ml-auto"
                     onClick={() => {
-                      const rows = installedApps.map(
+                      const rows = filteredApps.map(
                         (a) =>
                           `| ${a.name} | ${a.version ?? '—'} | ${formatBytes(a.appSizeBytes)} | ${formatBytes(a.dataSizeBytes)} | ${formatBytes(a.totalSizeBytes)} |`
                       )
                       const md = [
-                        `# 已安装应用清单 (${installedApps.length} 款)`,
+                        `# 已安装应用清单 (${filteredApps.length} 款)`,
                         ``,
                         `| 应用 | 版本 | 本体 | 数据 | 合计 |`,
                         `| --- | --- | ---: | ---: | ---: |`,
@@ -720,7 +813,7 @@ export function StartupView({
                       ].join('\n')
                       void copyPlainText(md).then((ok) => {
                         if (ok) {
-                          onNotify('ok', `已复制 ${installedApps.length} 款应用清单`)
+                          onNotify('ok', `已复制 ${filteredApps.length} 款应用清单`)
                         }
                       })
                     }}
@@ -735,9 +828,12 @@ export function StartupView({
               <>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={residueOrphanOnly}
-                  onClick={() => setResidueOrphanOnly((v) => !v)}
+                  data-composite-row="true"
+                  aria-pressed={residueOrphanOnly}
+                  onClick={() => {
+                    setResidueOrphanOnly((v) => !v)
+                    setResiduePage(1)
+                  }}
                   className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
                     residueOrphanOnly
                       ? 'border-ink-primary bg-selected font-medium text-ink-primary'
@@ -753,12 +849,29 @@ export function StartupView({
                   ariaLabel="残留排序方式"
                   value={residueSort}
                   options={[
-                    { value: 'size', label: '按占用大小 ↓' },
-                    { value: 'count', label: '按项目数 ↓' },
-                    { value: 'name', label: '按名称 A-Z' }
+                    { value: 'size', label: '按占用大小' },
+                    { value: 'count', label: '按项目数' },
+                    { value: 'name', label: '按名称' }
                   ]}
-                  onChange={setResidueSort}
+                  onChange={(next) => {
+                    residueSortState.setSort(next)
+                    setResiduePage(1)
+                  }}
                 />
+                <IconButton
+                  surface="subtle"
+                  label={residueSortState.sortDir === 'asc' ? '当前升序，点击切换降序' : '当前降序，点击切换升序'}
+                  onClick={() => {
+                    residueSortState.toggleDir()
+                    setResiduePage(1)
+                  }}
+                >
+                  {residueSortState.sortDir === 'asc' ? (
+                    <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </IconButton>
                 {orphanResiduePaths.length > 0 && (
                   <Button
                     size="sm"
@@ -814,7 +927,7 @@ export function StartupView({
                       variant="ghost"
                       onClick={() => {
                         const next: Record<string, boolean> = {}
-                        for (const g of purgeCandidateGroups) {
+                        for (const g of runningPurgeBaseGroups) {
                           next[g.groupId] =
                             g.totalMemoryBytes >= 150 * 1024 * 1024 && g.totalCpuPercent < 5
                         }
@@ -839,8 +952,8 @@ export function StartupView({
                 ) : (
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={launchPinnedOnly}
+                    data-composite-row="true"
+                    aria-pressed={launchPinnedOnly}
                     onClick={() => setLaunchPinnedOnly((v) => !v)}
                     className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-2xs transition-colors mg-focus ${
                       launchPinnedOnly
@@ -858,14 +971,14 @@ export function StartupView({
           )}
 
           <div
-            className={`grid grid-cols-2 sm:grid-cols-4 divide-x divide-line-hairline bg-chrome font-num ${
+            className={`grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line-hairline bg-chrome font-num ${
               tab !== 'startup' ? 'border-t border-line-hairline' : ''
             }`}
           >
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'apps'}
+              data-composite-row="true"
+              aria-pressed={tab === 'apps'}
               onClick={() => {
                 setTab('apps')
                 if (installedApps.length === 0) { onRefreshApps() }
@@ -881,8 +994,8 @@ export function StartupView({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'startup'}
+              data-composite-row="true"
+              aria-pressed={tab === 'startup'}
               onClick={() => {
                 setTab('startup')
                 setQuery('')
@@ -902,8 +1015,8 @@ export function StartupView({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'residue'}
+              data-composite-row="true"
+              aria-pressed={tab === 'residue'}
               onClick={() => {
                 setTab('residue')
                 if (residueGroups.length === 0) { onScanResidues() }
@@ -921,8 +1034,8 @@ export function StartupView({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === 'profiles'}
+              data-composite-row="true"
+              aria-pressed={tab === 'profiles'}
               onClick={() => {
                 setTab('profiles')
                 if (installedApps.length === 0) {
@@ -945,13 +1058,38 @@ export function StartupView({
         {tab === 'apps' && (
           <section className="mg-deck flex min-h-0 flex-1 flex-col">
             <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-              <span>应用名称与版本</span>
-              <span>关联数据 / 总占用</span>
+              <SortableHeader
+                label="应用名称与版本"
+                sortKey="name"
+                activeKey={appSort}
+                dir={appSortState.sortDir}
+                onSort={appSortState.toggleSort}
+              />
+              <div className="flex items-center gap-4">
+                <SortableHeader
+                  label="关联数据"
+                  sortKey="related"
+                  activeKey={appSort}
+                  dir={appSortState.sortDir}
+                  align="right"
+                  onSort={appSortState.toggleSort}
+                />
+                <SortableHeader
+                  label="总占用"
+                  sortKey="size"
+                  activeKey={appSort}
+                  dir={appSortState.sortDir}
+                  align="right"
+                  onSort={appSortState.toggleSort}
+                />
+              </div>
             </div>
             <div className="mg-scroll-pane flex-1">
             {loadingApps && installedApps.length === 0 ? (
-              <div className="py-16 text-center text-xs text-ink-tertiary">
-                正在扫描已安装应用及其关联配置、缓存目录…
+              <div className="space-y-2 p-4">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="mg-skeleton h-10 w-full" />
+                ))}
               </div>
             ) : filteredApps.length === 0 ? (
               <EmptyState
@@ -1192,7 +1330,9 @@ export function StartupView({
             trustedLabels={trustedLabels}
             initialServiceId={initialStartupId}
             initialFilter={
-              initialFilter && initialFilter !== 'user' ? (initialFilter as ServiceFilter) : null
+              initialFilter
+                ? ((initialFilter === 'user' ? 'third_party' : initialFilter) as ServiceFilter)
+                : null
             }
             onClearInitialFocus={onClearInitialFocus}
             onRefresh={() => {
@@ -1225,13 +1365,47 @@ export function StartupView({
         {tab === 'residue' && (
           <section className="mg-deck flex min-h-0 flex-1 flex-col">
             <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-              <span>残留归属应用</span>
-              <span>项目数 / 占用空间</span>
+              <SortableHeader
+                label="残留归属应用"
+                sortKey="name"
+                activeKey={residueSort}
+                dir={residueSortState.sortDir}
+                onSort={(k) => {
+                  residueSortState.toggleSort(k)
+                  setResiduePage(1)
+                }}
+              />
+              <div className="flex items-center gap-4">
+                <SortableHeader
+                  label="项目数"
+                  sortKey="count"
+                  activeKey={residueSort}
+                  dir={residueSortState.sortDir}
+                  align="right"
+                  onSort={(k) => {
+                    residueSortState.toggleSort(k)
+                    setResiduePage(1)
+                  }}
+                />
+                <SortableHeader
+                  label="占用空间"
+                  sortKey="size"
+                  activeKey={residueSort}
+                  dir={residueSortState.sortDir}
+                  align="right"
+                  onSort={(k) => {
+                    residueSortState.toggleSort(k)
+                    setResiduePage(1)
+                  }}
+                />
+              </div>
             </div>
             <div className="mg-scroll-pane flex-1">
             {loadingResidue && residueGroups.length === 0 ? (
-              <div className="p-8 text-center text-xs text-ink-tertiary">
-                正在扫描资源库中的历史卸载残留…
+              <div className="space-y-2 p-4">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="mg-skeleton h-10 w-full" />
+                ))}
               </div>
             ) : filteredResidues.length === 0 ? (
               <EmptyState
@@ -1241,7 +1415,7 @@ export function StartupView({
               />
             ) : (
               <div className="divide-y divide-line-hairline">
-                {visibleResidues.map((group) => {
+                {pagedResidues.map((group) => {
                   const selected = activeResidue?.id === group.id
                   return (
                     <div
@@ -1362,20 +1536,19 @@ export function StartupView({
                     </div>
                   )
                 })}
-                {!showAllResidues && filteredResidues.length > 100 && (
-                  <div className="flex justify-center py-2">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setShowAllResidues(true)}
-                    >
-                      显示更多（剩余 {filteredResidues.length - 100} 项）
-                    </Button>
-                  </div>
-                )}
               </div>
             )}
             </div>
+            {filteredResidues.length > 0 && (
+              <TablePagination
+                page={safeResiduePage}
+                totalPages={totalResiduePages}
+                totalItems={filteredResidues.length}
+                startIndex={residueStart}
+                endIndex={residueEnd}
+                onPageChange={setResiduePage}
+              />
+            )}
           </section>
         )}
 
@@ -1383,8 +1556,63 @@ export function StartupView({
         {tab === 'profiles' && (
           <section className="mg-deck flex min-h-0 flex-1 flex-col">
             <div className="flex h-7 shrink-0 items-center justify-between border-b border-line bg-chrome pl-3 pr-4 text-2xs font-medium text-ink-tertiary select-none">
-              <span>{profileMode === 'purge' ? '运行中应用与分类' : '已安装应用'}</span>
-              <span>{profileMode === 'purge' ? 'CPU / 物理内存' : '运行状态 / 分组'}</span>
+              {profileMode === 'purge' ? (
+                <>
+                  <SortableHeader
+                    label="运行中应用与分类"
+                    sortKey="name"
+                    activeKey={purgeSortState.sortKey}
+                    dir={purgeSortState.sortDir}
+                    onSort={purgeSortState.toggleSort}
+                  />
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="CPU"
+                      sortKey="cpu"
+                      activeKey={purgeSortState.sortKey}
+                      dir={purgeSortState.sortDir}
+                      align="right"
+                      onSort={purgeSortState.toggleSort}
+                    />
+                    <SortableHeader
+                      label="物理内存"
+                      sortKey="memory"
+                      activeKey={purgeSortState.sortKey}
+                      dir={purgeSortState.sortDir}
+                      align="right"
+                      onSort={purgeSortState.toggleSort}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <SortableHeader
+                    label="已安装应用"
+                    sortKey="name"
+                    activeKey={launchSortState.sortKey}
+                    dir={launchSortState.sortDir}
+                    onSort={launchSortState.toggleSort}
+                  />
+                  <div className="flex items-center gap-4">
+                    <SortableHeader
+                      label="启动组"
+                      sortKey="pinned"
+                      activeKey={launchSortState.sortKey}
+                      dir={launchSortState.sortDir}
+                      align="right"
+                      onSort={launchSortState.toggleSort}
+                    />
+                    <SortableHeader
+                      label="运行状态"
+                      sortKey="running"
+                      activeKey={launchSortState.sortKey}
+                      dir={launchSortState.sortDir}
+                      align="right"
+                      onSort={launchSortState.toggleSort}
+                    />
+                  </div>
+                </>
+              )}
             </div>
             <div className="mg-scroll-pane flex-1">
               {profileMode === 'purge' ? (
@@ -1520,8 +1748,10 @@ export function StartupView({
                   </div>
                 )
               ) : loadingApps && installedApps.length === 0 ? (
-                <div className="py-16 text-center text-xs text-ink-tertiary">
-                  正在读取已安装应用列表…
+                <div className="space-y-2 p-4">
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <div key={i} className="mg-skeleton h-10 w-full" />
+                  ))}
                 </div>
               ) : launchCandidates.length === 0 ? (
                 <EmptyState
@@ -1953,11 +2183,12 @@ export function StartupView({
                                 size="sm"
                                 variant="danger"
                                 onClick={() =>
-                                  void onStopAppGroup(
-                                    activeInstalledApp.name,
-                                    matchedProc.pids,
-                                    false
-                                  ).then(() => onRefreshApps())
+                                  setConfirmStopApp({
+                                    appName: activeInstalledApp.name,
+                                    pids: matchedProc.pids,
+                                    force: false,
+                                    refreshApps: true
+                                  })
                                 }
                               >
                                 退出应用
@@ -1969,7 +2200,9 @@ export function StartupView({
 
                     {activeInstalledApp.requiresElevation && (
                       <div className="rounded-sm border border-line bg-subtle px-3 py-2 text-2xs text-ink-secondary">
-                        该应用来自 App Store 或为管理员安装，卸载移入隔离箱时将弹出 macOS 触控 ID / 密码授权。
+                        {IS_MAC
+                          ? '该应用来自 App Store 或为管理员安装，卸载移入隔离箱时将弹出 macOS 触控 ID / 密码授权。'
+                          : '该应用需要管理员权限，卸载移入隔离箱时将弹出系统管理员权限确认。'}
                       </div>
                     )}
 
@@ -2208,23 +2441,25 @@ export function StartupView({
                     })}
                   </div>
 
-                  <div className="flex h-11 shrink-0 items-center justify-end gap-1.5 border-t border-line bg-card/90 px-3.5">
+                  <div className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-t border-line bg-card/90 px-3">
+                    <div className="flex shrink-0 items-center gap-1">
+                      <IconButton
+                        surface="subtle"
+                        label={REVEAL_SHORT_LABEL}
+                        onClick={() => onRevealPath(activeInstalledApp.appPath)}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => onOpenAppBundle(activeInstalledApp.appPath)}
+                      >
+                        启动
+                      </Button>
+                    </div>
                     <Button
-                      size="md"
-                      variant="ghost"
-                      onClick={() => onRevealPath(activeInstalledApp.appPath)}
-                    >
-                      {REVEAL_SHORT_LABEL}
-                    </Button>
-                    <Button
-                      size="md"
-                      variant="secondary"
-                      onClick={() => onOpenAppBundle(activeInstalledApp.appPath)}
-                    >
-                      启动应用
-                    </Button>
-                    <Button
-                      size="md"
+                      size="sm"
                       variant="primary"
                       disabled={targetPaths.length === 0}
                       onClick={() =>
@@ -2236,8 +2471,7 @@ export function StartupView({
                         })
                       }
                     >
-                      {bundleChecked ? '卸载并移入隔离箱' : '清理选中项'} (
-                      {formatBytes(targetBytes)})
+                      {bundleChecked ? '卸载隔离' : '清理选中'} ({formatBytes(targetBytes)})
                     </Button>
                   </div>
                 </>
@@ -2267,18 +2501,18 @@ export function StartupView({
                       size="md"
                     />
                     <InspectorPager
-                      index={filteredResidues.findIndex((g) => g.id === activeResidue.id)}
-                      total={filteredResidues.length}
+                      index={pagedResidues.findIndex((g) => g.id === activeResidue.id)}
+                      total={pagedResidues.length}
                       onPrev={() => {
-                        const idx = filteredResidues.findIndex((g) => g.id === activeResidue.id)
+                        const idx = pagedResidues.findIndex((g) => g.id === activeResidue.id)
                         if (idx > 0) {
-                          setSelectedResidueId(filteredResidues[idx - 1].id)
+                          setSelectedResidueId(pagedResidues[idx - 1].id)
                         }
                       }}
                       onNext={() => {
-                        const idx = filteredResidues.findIndex((g) => g.id === activeResidue.id)
-                        if (idx >= 0 && idx < filteredResidues.length - 1) {
-                          setSelectedResidueId(filteredResidues[idx + 1].id)
+                        const idx = pagedResidues.findIndex((g) => g.id === activeResidue.id)
+                        if (idx >= 0 && idx < pagedResidues.length - 1) {
+                          setSelectedResidueId(pagedResidues[idx + 1].id)
                         }
                       }}
                     />
@@ -2426,6 +2660,9 @@ export function StartupView({
                             <div className="mt-1 font-mono-code text-2xs text-ink-tertiary break-all">
                               {entry.path}
                             </div>
+                            {entry.cautionNote && (
+                              <div className="mt-0.5 text-2xs text-warn">{entry.cautionNote}</div>
+                            )}
                           </div>
                         </label>
                         <IconButton label={REVEAL_IN_FM_LABEL} onClick={() => onRevealPath(entry.path)}>

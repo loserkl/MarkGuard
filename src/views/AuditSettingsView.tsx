@@ -15,7 +15,6 @@ import {
   HardDrive,
   Package,
   RotateCcw,
-  Search,
   Settings,
   ShieldCheck,
   Trash2
@@ -42,11 +41,19 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { openContextMenu, type ContextMenuEntry } from '../ui/ContextMenu'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton, InspectorPager } from '../ui/IconButton'
+import {
+  compareStrings,
+  SearchInput,
+  SortableHeader,
+  TablePagination,
+  useTableSort
+} from '../ui/TableKit'
 import { UnderlineTabs } from '../ui/UnderlineTabs'
 
 type AuditTab = 'rollback' | 'sentinel' | 'activity'
 type RecordStatusFilter = 'all' | 'quarantined' | 'restored' | 'purged'
 type EventReadFilter = 'all' | 'unread' | 'read'
+const AUDIT_PAGE_SIZE = 20
 
 interface AuditSettingsViewProps {
   records: RollbackRecord[]
@@ -119,9 +126,35 @@ export function AuditSettingsView({
   const [eventFilter, setEventFilter] = useState<EventReadFilter>('all')
   const [query, setQuery] = useState('')
   const [eventQuery, setEventQuery] = useState('')
+  const [activityQuery, setActivityQuery] = useState('')
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
   const [activeRecordId, setActiveRecordId] = useState<string | null>(null)
   const [activeEventId, setActiveEventId] = useState<string | null>(null)
+  const [activeActivityId, setActiveActivityId] = useState<string | null>(null)
+  const [rollbackPage, setRollbackPage] = useState(1)
+  const [sentinelPage, setSentinelPage] = useState(1)
+  const [activityPage, setActivityPage] = useState(1)
+  const rollbackSort = useTableSort<'name' | 'type' | 'size' | 'status' | 'time'>({
+    defaultKey: 'time',
+    defaultDir: 'desc',
+    defaultDirs: { name: 'asc', type: 'asc', size: 'desc', status: 'asc', time: 'desc' },
+    persistKey: 'audit.rollbackSort',
+    validKeys: ['name', 'type', 'size', 'status', 'time']
+  })
+  const sentinelSort = useTableSort<'title' | 'time' | 'status'>({
+    defaultKey: 'time',
+    defaultDir: 'desc',
+    defaultDirs: { title: 'asc', time: 'desc', status: 'asc' },
+    persistKey: 'audit.sentinelSort',
+    validKeys: ['title', 'time', 'status']
+  })
+  const activitySort = useTableSort<'title' | 'time'>({
+    defaultKey: 'time',
+    defaultDir: 'desc',
+    defaultDirs: { title: 'asc', time: 'desc' },
+    persistKey: 'audit.activitySort',
+    validKeys: ['title', 'time']
+  })
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [purgeTarget, setPurgeTarget] = useState<RollbackRecord | null>(null)
   const [confirmPurgeAll, setConfirmPurgeAll] = useState(false)
@@ -170,8 +203,24 @@ export function AuditSettingsView({
         record: r
       }))
     ]
-    return items.sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 80)
-  }, [serviceHistory, records])
+    const aq = activityQuery.trim().toLowerCase()
+    const filtered = !aq
+      ? items
+      : items.filter(
+          (i) =>
+            i.title.toLowerCase().includes(aq) ||
+            i.detail.toLowerCase().includes(aq) ||
+            i.badge.toLowerCase().includes(aq)
+        )
+    const sign = activitySort.sortDir === 'asc' ? 1 : -1
+    return [...filtered].sort((a, b) => {
+      const cmp =
+        activitySort.sortKey === 'title'
+          ? compareStrings(a.title, b.title)
+          : a.ts.localeCompare(b.ts)
+      return cmp !== 0 ? cmp * sign : b.ts.localeCompare(a.ts)
+    })
+  }, [serviceHistory, records, activityQuery, activitySort.sortKey, activitySort.sortDir])
 
   const copyValue = (key: string, text: string, notice: string) => {
     void copyPlainText(text).then((ok) => {
@@ -191,6 +240,12 @@ export function AuditSettingsView({
     setBusyId(id)
     try {
       await onRollback(id)
+      setSelectedIds((prev) => {
+        if (!(id in prev)) { return prev }
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
     } finally {
       setBusyId(null)
     }
@@ -198,9 +253,16 @@ export function AuditSettingsView({
 
   const handleConfirmPurge = async () => {
     if (!purgeTarget) { return }
-    setBusyId(purgeTarget.id)
+    const pid = purgeTarget.id
+    setBusyId(pid)
     try {
-      await onPurgeRecord(purgeTarget.id)
+      await onPurgeRecord(pid)
+      setSelectedIds((prev) => {
+        if (!(pid in prev)) { return prev }
+        const next = { ...prev }
+        delete next[pid]
+        return next
+      })
       setPurgeTarget(null)
     } finally {
       setBusyId(null)
@@ -232,7 +294,7 @@ export function AuditSettingsView({
 
   const q = query.trim().toLowerCase()
   const filteredRecords = useMemo(() => {
-    return records.filter((r) => {
+    const matched = records.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) { return false }
       if (!q) { return true }
       return (
@@ -241,7 +303,33 @@ export function AuditSettingsView({
         actionTypeLabel(r.actionType).toLowerCase().includes(q)
       )
     })
-  }, [records, statusFilter, q])
+    const statusWeight: Record<string, number> = { quarantined: 0, restored: 1, purged: 2 }
+    const sign = rollbackSort.sortDir === 'asc' ? 1 : -1
+    return [...matched].sort((a, b) => {
+      let cmp = 0
+      if (rollbackSort.sortKey === 'name') { cmp = compareStrings(a.targetLabel, b.targetLabel) }
+      else if (rollbackSort.sortKey === 'type') {
+        cmp = compareStrings(actionTypeLabel(a.actionType), actionTypeLabel(b.actionType))
+      } else if (rollbackSort.sortKey === 'size') { cmp = a.sizeBytes - b.sizeBytes }
+      else if (rollbackSort.sortKey === 'status') {
+        cmp = (statusWeight[a.status] ?? 9) - (statusWeight[b.status] ?? 9)
+      } else { cmp = a.createdAt.localeCompare(b.createdAt) }
+      return cmp !== 0 ? cmp * sign : b.createdAt.localeCompare(a.createdAt)
+    })
+  }, [records, statusFilter, q, rollbackSort.sortKey, rollbackSort.sortDir])
+
+  const totalRollbackPages = Math.max(1, Math.ceil(filteredRecords.length / AUDIT_PAGE_SIZE))
+  const safeRollbackPage = Math.min(rollbackPage, totalRollbackPages)
+  const rollbackStart = filteredRecords.length === 0 ? 0 : (safeRollbackPage - 1) * AUDIT_PAGE_SIZE + 1
+  const rollbackEnd = Math.min(filteredRecords.length, safeRollbackPage * AUDIT_PAGE_SIZE)
+  const pagedRecords = useMemo(
+    () =>
+      filteredRecords.slice(
+        (safeRollbackPage - 1) * AUDIT_PAGE_SIZE,
+        safeRollbackPage * AUDIT_PAGE_SIZE
+      ),
+    [filteredRecords, safeRollbackPage]
+  )
 
   const selectedQuarantinedIds = useMemo(
     () =>
@@ -251,28 +339,76 @@ export function AuditSettingsView({
     [filteredRecords, selectedIds]
   )
 
+  const visibleQuarantinedCount = useMemo(
+    () => filteredRecords.filter((r) => r.status === 'quarantined').length,
+    [filteredRecords]
+  )
+  const allVisibleQuarantinedSelected = useMemo(() => {
+    const visibleQ = filteredRecords.filter((r) => r.status === 'quarantined')
+    return visibleQ.length > 0 && visibleQ.every((r) => selectedIds[r.id])
+  }, [filteredRecords, selectedIds])
+
   const filteredEvents = useMemo(() => {
     const eq = eventQuery.trim().toLowerCase()
-    return events.filter((ev) => {
+    const matched = events.filter((ev) => {
       if (eventFilter === 'unread' && ev.dismissed) { return false }
       if (eventFilter === 'read' && !ev.dismissed) { return false }
       if (!eq) { return true }
       return ev.title.toLowerCase().includes(eq) || ev.detail.toLowerCase().includes(eq)
     })
-  }, [events, eventFilter, eventQuery])
+    const sign = sentinelSort.sortDir === 'asc' ? 1 : -1
+    return [...matched].sort((a, b) => {
+      let cmp = 0
+      if (sentinelSort.sortKey === 'title') { cmp = compareStrings(a.title, b.title) }
+      else if (sentinelSort.sortKey === 'status') { cmp = (a.dismissed ? 1 : 0) - (b.dismissed ? 1 : 0) }
+      else { cmp = a.createdAt.localeCompare(b.createdAt) }
+      return cmp !== 0 ? cmp * sign : b.createdAt.localeCompare(a.createdAt)
+    })
+  }, [events, eventFilter, eventQuery, sentinelSort.sortKey, sentinelSort.sortDir])
+
+  const totalSentinelPages = Math.max(1, Math.ceil(filteredEvents.length / AUDIT_PAGE_SIZE))
+  const safeSentinelPage = Math.min(sentinelPage, totalSentinelPages)
+  const sentinelStart = filteredEvents.length === 0 ? 0 : (safeSentinelPage - 1) * AUDIT_PAGE_SIZE + 1
+  const sentinelEnd = Math.min(filteredEvents.length, safeSentinelPage * AUDIT_PAGE_SIZE)
+  const pagedEvents = useMemo(
+    () =>
+      filteredEvents.slice(
+        (safeSentinelPage - 1) * AUDIT_PAGE_SIZE,
+        safeSentinelPage * AUDIT_PAGE_SIZE
+      ),
+    [filteredEvents, safeSentinelPage]
+  )
+
+  const totalActivityPages = Math.max(1, Math.ceil(recentActivity.length / AUDIT_PAGE_SIZE))
+  const safeActivityPage = Math.min(activityPage, totalActivityPages)
+  const activityStart = recentActivity.length === 0 ? 0 : (safeActivityPage - 1) * AUDIT_PAGE_SIZE + 1
+  const activityEnd = Math.min(recentActivity.length, safeActivityPage * AUDIT_PAGE_SIZE)
+  const pagedActivity = useMemo(
+    () =>
+      recentActivity.slice(
+        (safeActivityPage - 1) * AUDIT_PAGE_SIZE,
+        safeActivityPage * AUDIT_PAGE_SIZE
+      ),
+    [recentActivity, safeActivityPage]
+  )
 
   const activeRecord = useMemo(() => {
-    if (filteredRecords.length === 0) { return null }
-    return filteredRecords.find((r) => r.id === activeRecordId) ?? filteredRecords[0]
-  }, [filteredRecords, activeRecordId])
+    if (pagedRecords.length === 0) { return null }
+    return pagedRecords.find((r) => r.id === activeRecordId) ?? pagedRecords[0]
+  }, [pagedRecords, activeRecordId])
 
   const activeEvent = useMemo(() => {
-    if (filteredEvents.length === 0) { return null }
-    return filteredEvents.find((e) => e.id === activeEventId) ?? filteredEvents[0]
-  }, [filteredEvents, activeEventId])
+    if (pagedEvents.length === 0) { return null }
+    return pagedEvents.find((e) => e.id === activeEventId) ?? pagedEvents[0]
+  }, [pagedEvents, activeEventId])
+
+  const activeActivity = useMemo(() => {
+    if (pagedActivity.length === 0) { return null }
+    return pagedActivity.find((a) => a.id === activeActivityId) ?? pagedActivity[0]
+  }, [pagedActivity, activeActivityId])
 
   useListKeyboardNav({
-    items: filteredRecords,
+    items: pagedRecords,
     activeId: activeRecord?.id ?? null,
     getId: (r) => r.id,
     onSelect: (r) => setActiveRecordId(r.id),
@@ -280,7 +416,7 @@ export function AuditSettingsView({
   })
 
   useListKeyboardNav({
-    items: filteredEvents,
+    items: pagedEvents,
     activeId: activeEvent?.id ?? null,
     getId: (e) => e.id,
     onSelect: (e) => setActiveEventId(e.id),
@@ -559,26 +695,16 @@ export function AuditSettingsView({
             <div className="flex flex-wrap items-center gap-1.5 pb-1.5">
               {tab === 'rollback' ? (
                 <>
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                      strokeWidth={1.75}
-                    />
-                    <input
-                      type="text"
-                      data-view-search="true"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape' && query) {
-                          e.preventDefault()
-                          setQuery('')
-                        }
-                      }}
-                      placeholder="筛选名称或原路径…"
-                      className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-                    />
-                  </div>
+                  <SearchInput
+                    dataViewSearch
+                    value={query}
+                    onChange={(v) => {
+                      setQuery(v)
+                      setRollbackPage(1)
+                    }}
+                    placeholder="筛选名称或原路径…"
+                    className="w-44"
+                  />
                   {(
                     [
                       ['all', '全部', records.length],
@@ -594,7 +720,10 @@ export function AuditSettingsView({
                         type="button"
                         role="tab"
                         aria-selected={active}
-                        onClick={() => setStatusFilter(key)}
+                        onClick={() => {
+                          setStatusFilter(key)
+                          setRollbackPage(1)
+                        }}
                         className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
                           active
                             ? 'border-ink-primary bg-selected font-medium text-ink-primary'
@@ -606,10 +735,10 @@ export function AuditSettingsView({
                       </button>
                     )
                   })}
-                  {activeQuarantineCount > 0 && (
+                  {visibleQuarantinedCount > 0 && (
                     <>
                       <Button size="sm" variant="ghost" onClick={toggleSelectAllQuarantined}>
-                        全选暂存
+                        {allVisibleQuarantinedSelected ? '取消全选' : '全选暂存'}
                       </Button>
                       {selectedQuarantinedIds.length > 0 && (
                         <>
@@ -644,26 +773,16 @@ export function AuditSettingsView({
                 </>
               ) : tab === 'sentinel' ? (
                 <>
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-ink-tertiary"
-                      strokeWidth={1.75}
-                    />
-                    <input
-                      type="text"
-                      data-view-search="true"
-                      value={eventQuery}
-                      onChange={(e) => setEventQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape' && eventQuery) {
-                          e.preventDefault()
-                          setEventQuery('')
-                        }
-                      }}
-                      placeholder="搜索变更标题或详情…"
-                      className="h-7 w-44 rounded-sm border border-line bg-window pl-7 pr-2.5 text-xs text-ink-primary placeholder:text-ink-tertiary mg-focus"
-                    />
-                  </div>
+                  <SearchInput
+                    dataViewSearch
+                    value={eventQuery}
+                    onChange={(v) => {
+                      setEventQuery(v)
+                      setSentinelPage(1)
+                    }}
+                    placeholder="搜索变更标题或详情…"
+                    className="w-44"
+                  />
                   {(
                     [
                       ['all', '全部', events.length],
@@ -676,7 +795,10 @@ export function AuditSettingsView({
                       type="button"
                       role="tab"
                       aria-selected={eventFilter === key}
-                      onClick={() => setEventFilter(key)}
+                      onClick={() => {
+                        setEventFilter(key)
+                        setSentinelPage(1)
+                      }}
                       className={`inline-flex h-7 items-center gap-1 rounded-sm border px-2 text-xs transition-colors mg-focus tabular-nums ${
                         eventFilter === key
                           ? 'border-ink-primary bg-selected font-medium text-ink-primary'
@@ -698,9 +820,21 @@ export function AuditSettingsView({
                   )}
                 </>
               ) : (
-                <span className="text-2xs text-ink-tertiary font-num">
-                  按时间倒序汇总最近 {recentActivity.length} 条服务与回滚操作
-                </span>
+                <>
+                  <SearchInput
+                    dataViewSearch
+                    value={activityQuery}
+                    onChange={(v) => {
+                      setActivityQuery(v)
+                      setActivityPage(1)
+                    }}
+                    placeholder="搜索操作记录或目标…"
+                    className="w-48"
+                  />
+                  <span className="text-2xs text-ink-tertiary font-num">
+                    共 {recentActivity.length} 条服务与回滚操作
+                  </span>
+                </>
               )}
             </div>
           </div>
@@ -710,11 +844,51 @@ export function AuditSettingsView({
             <div className="lg:col-span-8 flex flex-col min-h-72">
               {tab === 'rollback' && (
                 <>
-                  <div className="grid grid-cols-[minmax(0,1fr)_96px_88px_132px] items-center gap-2 border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
-                    <div>项目与原路径</div>
-                    <div className="hidden sm:block">类型</div>
-                    <div className="text-right">大小</div>
-                    <div className="text-right">状态与操作</div>
+                  <div className="mg-grid-rollback h-7 shrink-0 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                    <SortableHeader
+                      label="项目与原路径"
+                      sortKey="name"
+                      activeKey={rollbackSort.sortKey}
+                      dir={rollbackSort.sortDir}
+                      onSort={(k) => {
+                        rollbackSort.toggleSort(k)
+                        setRollbackPage(1)
+                      }}
+                    />
+                    <div className="hidden sm:block">
+                      <SortableHeader
+                        label="类型"
+                        sortKey="type"
+                        activeKey={rollbackSort.sortKey}
+                        dir={rollbackSort.sortDir}
+                        onSort={(k) => {
+                          rollbackSort.toggleSort(k)
+                          setRollbackPage(1)
+                        }}
+                      />
+                    </div>
+                    <SortableHeader
+                      label="大小"
+                      sortKey="size"
+                      activeKey={rollbackSort.sortKey}
+                      dir={rollbackSort.sortDir}
+                      align="right"
+                      onSort={(k) => {
+                        rollbackSort.toggleSort(k)
+                        setRollbackPage(1)
+                      }}
+                    />
+                    <SortableHeader
+                      label="状态 / 操作"
+                      sortKey="status"
+                      activeKey={rollbackSort.sortKey}
+                      dir={rollbackSort.sortDir}
+                      align="right"
+                      onSort={(k) => {
+                        rollbackSort.toggleSort(k)
+                        setRollbackPage(1)
+                      }}
+                    />
                   </div>
                   {filteredRecords.length === 0 ? (
                     <div className="flex flex-1 items-center justify-center py-8">
@@ -729,8 +903,9 @@ export function AuditSettingsView({
                       />
                     </div>
                   ) : (
-                    <div className="divide-y divide-line-hairline max-h-96 overflow-y-auto">
-                      {filteredRecords.map((rec) => {
+                    <>
+                    <div className="mg-scroll-pane divide-y divide-line-hairline max-h-96">
+                      {pagedRecords.map((rec) => {
                         const isSelected = activeRecord?.id === rec.id
                         return (
                           <div
@@ -826,7 +1001,7 @@ export function AuditSettingsView({
                               }
                               openContextMenu(e, items)
                             }}
-                            className={`grid grid-cols-[minmax(0,1fr)_96px_88px_132px] items-center gap-2 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                            className={`mg-grid-rollback px-3 py-2.5 cursor-pointer transition-colors ${
                               isSelected ? 'mg-row-selected' : 'hover:bg-hover'
                             }`}
                           >
@@ -914,32 +1089,71 @@ export function AuditSettingsView({
                         )
                       })}
                     </div>
+                    <TablePagination
+                      page={safeRollbackPage}
+                      totalPages={totalRollbackPages}
+                      totalItems={filteredRecords.length}
+                      startIndex={rollbackStart}
+                      endIndex={rollbackEnd}
+                      onPageChange={setRollbackPage}
+                    />
+                    </>
                   )}
                 </>
               )}
 
               {tab === 'sentinel' && (
                 <>
-                  <div className="grid grid-cols-[minmax(0,1fr)_88px_92px] items-center gap-2 border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
-                    <div>事件与详情</div>
-                    <div className="text-right">时间</div>
-                    <div className="text-right">状态</div>
+                  <div className="grid grid-cols-[minmax(0,1fr)_96px_92px] h-7 shrink-0 items-center gap-2 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                    <SortableHeader
+                      label="事件与详情"
+                      sortKey="title"
+                      activeKey={sentinelSort.sortKey}
+                      dir={sentinelSort.sortDir}
+                      onSort={(k) => {
+                        sentinelSort.toggleSort(k)
+                        setSentinelPage(1)
+                      }}
+                    />
+                    <SortableHeader
+                      label="时间"
+                      sortKey="time"
+                      activeKey={sentinelSort.sortKey}
+                      dir={sentinelSort.sortDir}
+                      align="right"
+                      onSort={(k) => {
+                        sentinelSort.toggleSort(k)
+                        setSentinelPage(1)
+                      }}
+                    />
+                    <SortableHeader
+                      label="状态"
+                      sortKey="status"
+                      activeKey={sentinelSort.sortKey}
+                      dir={sentinelSort.sortDir}
+                      align="right"
+                      onSort={(k) => {
+                        sentinelSort.toggleSort(k)
+                        setSentinelPage(1)
+                      }}
+                    />
                   </div>
                   {filteredEvents.length === 0 ? (
                     <div className="flex flex-1 items-center justify-center py-8">
                       <EmptyState
                         icon={<ShieldCheck className="h-5 w-5" strokeWidth={1.75} />}
-                        title={events.length === 0 ? '暂无启动项变更记录' : '没有匹配的变更记录'}
+                        title={events.length === 0 ? '暂无安全与系统变更记录' : '没有匹配的变更记录'}
                         description={
                           events.length === 0
-                            ? '当有新的开机启动项被写入系统时，会在这里记录时间和路径。'
+                            ? '后台启动项变更、服务异常退出、磁盘与网络状态波动都会自动记录在此。'
                             : '尝试清空搜索词或切换已读筛选。'
                         }
                       />
                     </div>
                   ) : (
-                    <div className="divide-y divide-line-hairline max-h-96 overflow-y-auto">
-                      {filteredEvents.map((ev) => {
+                    <>
+                    <div className="mg-scroll-pane divide-y divide-line-hairline max-h-96">
+                      {pagedEvents.map((ev) => {
                         const isSelected = activeEvent?.id === ev.id
                         return (
                           <div
@@ -1077,15 +1291,43 @@ export function AuditSettingsView({
                         )
                       })}
                     </div>
+                    <TablePagination
+                      page={safeSentinelPage}
+                      totalPages={totalSentinelPages}
+                      totalItems={filteredEvents.length}
+                      startIndex={sentinelStart}
+                      endIndex={sentinelEnd}
+                      onPageChange={setSentinelPage}
+                    />
+                    </>
                   )}
                 </>
               )}
 
               {tab === 'activity' && (
                 <>
-                  <div className="flex items-center justify-between border-b border-line-hairline bg-card-foot px-3.5 py-1.5 text-2xs font-medium text-ink-tertiary select-none">
-                    <span>操作记录与目标</span>
-                    <span>时间 / 撤销</span>
+                  <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-line bg-chrome px-3 text-2xs font-medium text-ink-tertiary select-none">
+                    <SortableHeader
+                      label="操作记录与目标"
+                      sortKey="title"
+                      activeKey={activitySort.sortKey}
+                      dir={activitySort.sortDir}
+                      onSort={(k) => {
+                        activitySort.toggleSort(k)
+                        setActivityPage(1)
+                      }}
+                    />
+                    <SortableHeader
+                      label="时间 / 撤销"
+                      sortKey="time"
+                      activeKey={activitySort.sortKey}
+                      dir={activitySort.sortDir}
+                      align="right"
+                      onSort={(k) => {
+                        activitySort.toggleSort(k)
+                        setActivityPage(1)
+                      }}
+                    />
                   </div>
                   {recentActivity.length === 0 ? (
                     <div className="flex flex-1 items-center justify-center py-8">
@@ -1096,11 +1338,17 @@ export function AuditSettingsView({
                       />
                     </div>
                   ) : (
-                    <div className="divide-y divide-line-hairline max-h-96 overflow-y-auto">
-                      {recentActivity.map((item) => (
+                    <>
+                    <div className="mg-scroll-pane divide-y divide-line-hairline max-h-96">
+                      {pagedActivity.map((item) => {
+                        const isActSelected = activeActivity?.id === item.id
+                        return (
                         <div
                           key={item.id}
+                          data-composite-row="true"
+                          onClick={() => setActiveActivityId(item.id)}
                           onContextMenu={(e) => {
+                            setActiveActivityId(item.id)
                             const items: ContextMenuEntry[] = []
                             if (item.canUndo && item.rollbackId) {
                               items.push({
@@ -1182,7 +1430,9 @@ export function AuditSettingsView({
                             }
                             openContextMenu(e, items)
                           }}
-                          className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs hover:bg-hover transition-colors"
+                          className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-xs transition-colors ${
+                            isActSelected ? 'mg-row-selected' : 'hover:bg-hover'
+                          }`}
                         >
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1217,8 +1467,18 @@ export function AuditSettingsView({
                             )}
                           </div>
                         </div>
-                      ))}
+                        )
+                      })}
                     </div>
+                    <TablePagination
+                      page={safeActivityPage}
+                      totalPages={totalActivityPages}
+                      totalItems={recentActivity.length}
+                      startIndex={activityStart}
+                      endIndex={activityEnd}
+                      onPageChange={setActivityPage}
+                    />
+                    </>
                   )}
                 </>
               )}
@@ -1227,13 +1487,102 @@ export function AuditSettingsView({
             {/* Right Record / Event Inspector */}
             <aside className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-line bg-inspector p-3 flex flex-col justify-between gap-2.5">
               {tab === 'activity' ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center p-4">
-                  <Clock className="h-6 w-6 text-ink-tertiary" strokeWidth={1.75} />
-                  <div className="text-xs font-medium text-ink-primary">统一操作时间线</div>
-                  <p className="text-2xs text-ink-tertiary leading-relaxed">
-                    合并展示近期服务启停日志与可撤销回滚账本，所有支持撤销的记录均可直接在左侧一键恢复。
-                  </p>
-                </div>
+                activeActivity ? (
+                  <>
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-xs font-semibold text-ink-primary break-words">
+                            {activeActivity.title}
+                          </h3>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <Badge tone={activeActivity.ok ? 'safe' : 'danger'}>
+                              {activeActivity.ok ? '执行成功' : '执行失败'}
+                            </Badge>
+                            <Badge tone="neutral">{activeActivity.badge}</Badge>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mg-inset-card p-2.5 space-y-2 text-2xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-ink-tertiary">执行时间</span>
+                          <span className="font-num text-ink-primary">
+                            {formatTimeShort(activeActivity.ts)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-ink-tertiary">操作类型</span>
+                          <span className="text-ink-primary">
+                            {activeActivity.kind === 'service' ? '托管服务操作' : '隔离与回滚账本'}
+                          </span>
+                        </div>
+                        <div className="space-y-1 border-t border-line-hairline pt-2">
+                          <span className="text-ink-tertiary">详情 / 路径</span>
+                          <div className="font-mono-code text-ink-secondary break-all select-all leading-relaxed">
+                            {activeActivity.detail}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-line-hairline pt-2.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          copyValue(
+                            `act-det-${activeActivity.id}`,
+                            `[${formatTimeShort(activeActivity.ts)}] ${activeActivity.title}\n${activeActivity.detail}`,
+                            '已复制操作详情'
+                          )
+                        }
+                      >
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        复制详情
+                      </Button>
+                      {activeActivity.kind === 'service' && activeActivity.serviceId && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => onOpenStartupItem(activeActivity.serviceId!)}
+                        >
+                          定位服务
+                        </Button>
+                      )}
+                      {activeActivity.record && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setTab('rollback')
+                            setStatusFilter('all')
+                            setActiveRecordId(activeActivity.record!.id)
+                          }}
+                        >
+                          查看隔离项
+                        </Button>
+                      )}
+                      {activeActivity.canUndo && activeActivity.rollbackId && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={busyId === activeActivity.rollbackId}
+                          onClick={() => void handleRestore(activeActivity.rollbackId!)}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          撤销恢复
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center p-4">
+                    <Clock className="h-6 w-6 text-ink-tertiary" strokeWidth={1.75} />
+                    <div className="text-xs font-medium text-ink-primary">统一操作时间线</div>
+                    <p className="text-2xs text-ink-tertiary leading-relaxed">
+                      合并展示近期服务启停日志与可撤销回滚账本，所有支持撤销的记录均可直接在左侧一键恢复。
+                    </p>
+                  </div>
+                )
               ) : tab === 'rollback' ? (
                 activeRecord ? (
                   <>
@@ -1255,22 +1604,22 @@ export function AuditSettingsView({
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <InspectorPager
-                            index={filteredRecords.findIndex((r) => r.id === activeRecord.id)}
-                            total={filteredRecords.length}
+                            index={pagedRecords.findIndex((r) => r.id === activeRecord.id)}
+                            total={pagedRecords.length}
                             onPrev={() => {
-                              const idx = filteredRecords.findIndex(
+                              const idx = pagedRecords.findIndex(
                                 (r) => r.id === activeRecord.id
                               )
                               if (idx > 0) {
-                                setActiveRecordId(filteredRecords[idx - 1].id)
+                                setActiveRecordId(pagedRecords[idx - 1].id)
                               }
                             }}
                             onNext={() => {
-                              const idx = filteredRecords.findIndex(
+                              const idx = pagedRecords.findIndex(
                                 (r) => r.id === activeRecord.id
                               )
-                              if (idx >= 0 && idx < filteredRecords.length - 1) {
-                                setActiveRecordId(filteredRecords[idx + 1].id)
+                              if (idx >= 0 && idx < pagedRecords.length - 1) {
+                                setActiveRecordId(pagedRecords[idx + 1].id)
                               }
                             }}
                           />
@@ -1521,18 +1870,18 @@ export function AuditSettingsView({
                           </span>
                         </div>
                         <InspectorPager
-                          index={filteredEvents.findIndex((e) => e.id === activeEvent.id)}
-                          total={filteredEvents.length}
+                          index={pagedEvents.findIndex((e) => e.id === activeEvent.id)}
+                          total={pagedEvents.length}
                           onPrev={() => {
-                            const idx = filteredEvents.findIndex((e) => e.id === activeEvent.id)
+                            const idx = pagedEvents.findIndex((e) => e.id === activeEvent.id)
                             if (idx > 0) {
-                              setActiveEventId(filteredEvents[idx - 1].id)
+                              setActiveEventId(pagedEvents[idx - 1].id)
                             }
                           }}
                           onNext={() => {
-                            const idx = filteredEvents.findIndex((e) => e.id === activeEvent.id)
-                            if (idx >= 0 && idx < filteredEvents.length - 1) {
-                              setActiveEventId(filteredEvents[idx + 1].id)
+                            const idx = pagedEvents.findIndex((e) => e.id === activeEvent.id)
+                            if (idx >= 0 && idx < pagedEvents.length - 1) {
+                              setActiveEventId(pagedEvents[idx + 1].id)
                             }
                           }}
                         />
@@ -1788,7 +2137,10 @@ export function AuditSettingsView({
                 tabIndex={0}
                 onClick={() => onNavigate('storage')}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') { onNavigate('storage') }
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onNavigate('storage')
+                  }
                 }}
                 className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
               >
@@ -1805,7 +2157,10 @@ export function AuditSettingsView({
                 tabIndex={0}
                 onClick={() => onNavigate('startup')}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') { onNavigate('startup') }
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onNavigate('startup')
+                  }
                 }}
                 className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
               >
@@ -1822,7 +2177,10 @@ export function AuditSettingsView({
                 tabIndex={0}
                 onClick={onOpenSettings}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') { onOpenSettings() }
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onOpenSettings()
+                  }
                 }}
                 className="mg-subtile flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-hover mg-focus"
               >
